@@ -3,7 +3,7 @@ import { GameError } from "@/models/GameError";
 import { GameParameters } from "@/models/gameParameters";
 import type { HistoricEntry } from "@/models/handlers/historyHandler";
 import { TargetBuilder } from "@/models/targetBuilder";
-import type { DetailedState } from "@/shared/api";
+import type { DetailedState, SelectionItem } from "@/shared/api";
 import * as helper from "@/utils/gameRequestHelpers";
 import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
 import { toSerializedTranslation } from "@/utils/translation";
@@ -120,6 +120,34 @@ describe("loadGameFromLogs", () => {
     expect(game.pendingMultipleSelections.size).toBe(1);
     const rolledBack = await load(game.getRollbackLog(game.players[0]!));
     expect(rolledBack.pendingMultipleSelections.size).toBe(2);
+  });
+
+  it("replays playing the top card of the loot deck (Glitter Bombs)", async () => {
+    const game = await startGame(["b2-isaac", "b2-lilith"]);
+    const player = game.currentPlayer;
+    while (!game.stack.isEmpty()) {
+      await helper.executeResolveRequest(game, player);
+      await idle();
+    }
+    const glitterBombs = game.decks.treasure.cards.find((c) => c.slug === "box-glitter_bombs")!;
+    helper.executeDebugGainTreasureRequest(game, { cards: [glitterBombs.jsonAPI] }, player);
+    await helper.executeActivateRequest(game, { type: "inPlay", index: player.inPlay.indexOf(glitterBombs), effectIndex: "tap", targetChoices: [] }, player);
+    await helper.executeResolveRequest(game, player);
+    await idle();
+    // No state is serialized here (as in a replay): the top card's effects are only attached when it is activated.
+    const topCard = game.decks.loot.cards[0]!;
+    let choices: SelectionItem[] = [];
+    for (;;) {
+      const response = await helper.executeActivateRequest(game, { type: "topLootCard", index: 0, effectIndex: "tap", targetChoices: choices }, player);
+      if (response.complete) break;
+      choices = [...choices, response.options[0]!];
+    }
+    await helper.executeResolveRequest(game, player);
+    await idle();
+    expect(game.decks.loot.cards[0]).not.toBe(topCard);
+
+    const loaded = await load(game.saveLog);
+    expect(loaded.decks.loot.cards.map((c) => c.slug)).toEqual(game.decks.loot.cards.map((c) => c.slug));
   });
 
   it("replays every seed recorded right after Start", async () => {

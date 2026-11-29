@@ -263,7 +263,8 @@ export class GameStateSerializer {
       charged: true,
       counters: undefined,
       eternal: false,
-      effects: curse.activeEffectList,
+      // Another player's in-play cards only carry effects the viewer may activate (e.g. Possession), never curses.
+      ...(me === owner ? { effects: curse.activeEffectList } : {}),
       capabilities: {
         activate: this.game.actions.canActivate(curse, owner),
       },

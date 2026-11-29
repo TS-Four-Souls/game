@@ -322,6 +322,8 @@ export class TargetBuilder {
         const card = type === "character" ? player.character : type === "topLootCard" ? game.decks["loot"]?.cards[0] : set[itemId];
         if(!card || !(card instanceof ItemCard))
             throw new GameError(`Item not found in player's ${type}.`, toSerializedTranslation("error.itemNotFoundInPlayerInventory", { type: type }));
+        if(type === "topLootCard")
+            game.cardHandler.ensureEffectsAttached(card);
         return card;
     }
 

@@ -510,7 +510,7 @@ export class GameParameters {
       ...(!FORBIDDEN_PREFIXES.includes("box-")
         ? {
             useBOXCards: {
-              text: "Use Box cards?",
+              text: "Use The Unboxing of Isaac cards?",
               value: this.useBOXCards.value,
               translationKey: toSerializedTranslation(
                 "startStep.gameParams.useExpansionCards",
@@ -522,7 +522,7 @@ export class GameParameters {
       ...(!FORBIDDEN_PREFIXES.includes("rwz-")
         ? {
             useRWZCards: {
-              text: "Use Requiem cards?",
+              text: "Use Requiem Warp Zone cards?",
               value: this.useRWZCards.value,
               translationKey: toSerializedTranslation(
                 "startStep.gameParams.useExpansionCards",
