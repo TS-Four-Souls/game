@@ -1,8 +1,8 @@
 import { toSerializedTranslation } from "@/utils/translation";
 import { GameError } from "@/models/GameError";
-import { MonsterCard } from './cards';
+import { BsoulCard, MonsterCard, RoomCard } from './cards';
 import type { Entity } from "./entities/entity";
-import type { Player } from "./entities/player";
+import { Player } from "./entities/player";
 import type { Game } from './game';
 import { DamageOnStack, DeathOnStack, DiceRoll, EffectOnStack, StackElement } from './stackElement';
 import type { TriggerEvent } from "./types/eventTypes";
@@ -208,21 +208,60 @@ export class Stack {
     }
 
     /**
-     * Groups by issuer the elements triggered together by one event so their owners can reorder them.
-     * @param topElements the elements pushed by the listeners of that event (not by nested events).
+     * The controller of a triggered ability: the player controlling its card (item, character, soul, curse),
+     * or the game for monsters, events, rooms and bonus souls.
+     */
+    controllerOf(effect: EffectOnStack): Player | "game" {
+        const card = effect.data.it;
+        const owner = this._game.getOwner(card)
+            ?? (card instanceof MonsterCard ? this._game.players.find(p => p.curses.includes(card)) : undefined);
+        if (owner)
+            return owner;
+        if (card instanceof MonsterCard || card instanceof RoomCard || card instanceof BsoulCard)
+            return "game";
+        return effect.data.issuer instanceof Player ? effect.data.issuer : "game";
+    }
+
+    /**
+     * Orders the triggered abilities put on the stack by one event, then groups them by controller so they can reorder them.
+     * Rulebook (Triggered Abilities): abilities controlled by the game are put on the stack first, in an order the active player
+     * chooses, then those controlled by players, in turn order starting from the active player; each player orders their own.
+     * Since the stack resolves last in first out, the game's abilities resolve last.
+     * Other elements pushed by the event (dice rolls, damage) keep their position.
+     * @param topElements the elements pushed by the listeners of that event (not by nested events), in the order they were pushed.
      */
     reorderStack(currentPlayer: Player, topElements: StackElement[]): void {
-        if(topElements.some(el => el.json.type !== "effect")) // Only effects can be reordered.
+        const effects = topElements.filter((el): el is EffectOnStack => el instanceof EffectOnStack && this._stack.includes(el));
+        if (effects.length === 0)
           return;
-        // Group by issuer
-        const groups: {[issuer: string]: StackElement[]} = {};
-        topElements.forEach((el) => {
-          const effect = el as EffectOnStack;
-          const issuerId = effect.json.issuer.type === "player" ? effect.json.issuer.nameKey.interpolates!["content"] as string: "game";
-          if (!groups[issuerId]) {
-            groups[issuerId] = [];
+        const turnOrder = this._game.turnHandler.turnOrderFrom(currentPlayer);
+        const controllers = new Map(effects.map((el) => [el, this.controllerOf(el)] as const));
+        const rank = (el: EffectOnStack): number => {
+          const controller = controllers.get(el)!;
+          if (controller === "game")
+            return 0;
+          const idx = turnOrder.indexOf(controller);
+          return idx === -1 ? turnOrder.length + 1 : idx + 1;
+        };
+        // Sort within the stack positions the effects already occupy; ties keep the order they were pushed in.
+        const positions = effects.map((el) => this._stack.indexOf(el)).sort((a, b) => a - b);
+        const sorted = effects
+          .map((el, idx) => ({ el, idx, rank: rank(el) }))
+          .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+          .map(({ el }) => el);
+        positions.forEach((position, idx) => {
+          this._stack[position] = sorted[idx]!;
+        });
+
+        // Group by controller
+        const groups: {[controllerId: string]: StackElement[]} = {};
+        sorted.forEach((el) => {
+          const controller = controllers.get(el)!;
+          const controllerId = controller === "game" ? "game" : controller.id;
+          if (!groups[controllerId]) {
+            groups[controllerId] = [];
           }
-          groups[issuerId].push(el); 
+          groups[controllerId].push(el);
         });
     
         // Must not depend on wall-clock time: replays run faster than live play and must rebuild the same groups.

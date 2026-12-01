@@ -19,6 +19,7 @@ export class Effect {
     protected _cleanup: () => void = () => { };
     protected _type: EffectType;
     protected _range: EffectRange;
+    protected _paymentTargetsSelector: TargetsSelector[];
     // protected _cleanup: () => void = () => {};
     constructor(description: string,
         type: EffectType,
@@ -27,6 +28,7 @@ export class Effect {
         targetsSelector: TargetsSelector[] = [{ description: toSerializedTranslation("common.empty"), selector: (issuer: Player, card: Card): Entity[] => [], min: 0, max: 0 }],
         range: EffectRange,
         paymentFunction?: EffectFunction,
+        paymentTargetsSelector: TargetsSelector[] = [],
     ) {
         this._description = description;
         this._type = type;
@@ -35,6 +37,7 @@ export class Effect {
         this._paymentFunction = paymentFunction;
         this._card = card;
         this._range = range;
+        this._paymentTargetsSelector = paymentTargetsSelector;
     }
 
     get card(): Card {
@@ -60,7 +63,12 @@ export class Effect {
         const box = this.range.find(box => box.description.toLowerCase() === targets[0].toLowerCase());
         return box;
     }
+    /** The selectors of every target chosen on activation: the cost's, then the effect's. */
     get targetsSelector(): TargetsSelector[] {
+        return this._paymentTargetsSelector.length === 0 ? this._targetsSelector : [...this._paymentTargetsSelector, ...this._targetsSelector];
+    }
+    /** The selectors of the targets of the effect itself, without those of its cost. */
+    get effectTargetsSelector(): TargetsSelector[] {
         return this._targetsSelector;
     }
     set effectFunction(effectFunction: EffectFunction) {
@@ -108,7 +116,7 @@ export class Effect {
     }
 
     // Target validation methods
-    private chooseOneTargetStillValid(issuer: Player, chooseOneArray: any[]): boolean {
+    private chooseOneTargetStillValid(issuer: Player, chooseOneArray: any[], targetsSelector: TargetsSelector[]): boolean {
         // Flat array format: ["description", ...targets]
         if (!Array.isArray(chooseOneArray) || chooseOneArray.length === 0) return false;
 
@@ -117,7 +125,7 @@ export class Effect {
 
         const targetsList = chooseOneArray.slice(1);
         if (targetsList.length > 0) {
-            for (const admissibleTarget of this._targetsSelector[0]!.selector(issuer, this.card)) {
+            for (const admissibleTarget of targetsSelector[0]!.selector(issuer, this.card)) {
                 if (admissibleTarget.description.toLowerCase() === descr.toLowerCase()) {
                     const selectors = admissibleTarget.admissibleTargets as TargetsSelector[];
                     let admisibleTargetsIndex = 0;
@@ -147,19 +155,23 @@ export class Effect {
         return true;
     }
 
-    targetStillValid(issuer: Player, targets: any[]): boolean {
+    /**
+     * Checks the targets an ability was put on the stack with.
+     * @param targetsSelector the selectors the targets were chosen with (all of them by default).
+     */
+    targetStillValid(issuer: Player, targets: any[], targetsSelector: TargetsSelector[] = this.targetsSelector): boolean {
         if (targets.length === 0) return true;
 
         // Check if the first selector is a choose-one selector
-        if (this._targetsSelector.length > 0) {
-            const firstSelector = this._targetsSelector[0]!;
+        if (targetsSelector.length > 0) {
+            const firstSelector = targetsSelector[0]!;
             const admissibleTargets = firstSelector.selector(issuer, this.card);
 
             // If this is a choose-one selector and targets are provided
             if (admissibleTargets.length > 0 && isChooseOneOptions(admissibleTargets[0])) {
                 // The entire targets array IS the flat choose-one format: ["description", ...targets]
                 if (typeof targets[0] === 'string') {
-                    return this.chooseOneTargetStillValid(issuer, targets);
+                    return this.chooseOneTargetStillValid(issuer, targets, targetsSelector);
                 }
                 return false;
             }
@@ -168,15 +180,15 @@ export class Effect {
         // Regular format validation: [target1, target2, target3]
         let targetIndex = 0;
 
-        for (let i = 0; i < this._targetsSelector.length; i++) {
+        for (let i = 0; i < targetsSelector.length; i++) {
             if (targetIndex >= targets.length) break;
 
-            const selector = this._targetsSelector[i]!;
+            const selector = targetsSelector[i]!;
             const admissibleTargets = selector.selector(issuer, this.card);
 
             if (admissibleTargets.length > 0 && isChooseOneOptions(admissibleTargets[0])) {
                 // Should not reach here with new format
-                return this.chooseOneTargetStillValid(issuer, targets.slice(targetIndex));
+                return this.chooseOneTargetStillValid(issuer, targets.slice(targetIndex), targetsSelector.slice(i));
             } else {
                 // Regular selector - check the next `selector.max` targets
                 for (let j = 0; j < selector.max && targetIndex < targets.length; j++) {
@@ -195,7 +207,6 @@ export class Effect {
 
         return true;
     }
-
 }
 
 export class PassiveEffect extends Effect {
@@ -437,7 +448,7 @@ export class EffectInterface {
                 );
             }
         }
-        return new EffectOnStack(effect.effectFunction, data, effect.description, effect.type, effect.getVisualEffectBoxFromTargets(targets));
+        return new EffectOnStack(effect.effectFunction, data, effect.description, effect.type, effect.getVisualEffectBoxFromTargets(targets), undefined, effect);
     }
 
     /**
@@ -470,7 +481,7 @@ export class EffectInterface {
                 toSerializedTranslation("error.behaviorError", { error: "EffectInterface.tapEffect: issuer is undefined or null." })
             );
         const data = new EffectData(differentSource === undefined ? this.it : differentSource, () => issuer as Player, targets, effect.getVisualEffectBoxFromTargets(targets));
-        return new EffectOnStack(effect.effectFunction, data, effect.description, effect.type, effect.getVisualEffectBoxFromTargets(targets));
+        return new EffectOnStack(effect.effectFunction, data, effect.description, effect.type, effect.getVisualEffectBoxFromTargets(targets), undefined, effect);
     }
     
     get activeEffectList(): ActiveEffectEntry[] {

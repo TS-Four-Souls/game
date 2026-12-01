@@ -8,6 +8,7 @@ import { TargetBuilder } from "./targetBuilder";
 import { trueEffect } from "./effects/activeEffect";
 import { toSerializedTranslation } from "@/utils/translation";
 import type { DamageSource } from "./handlers/entityHandler";
+import type { Effect } from "./effects/effects";
 
 interface StackElementJsonBase {
   id: number;
@@ -628,8 +629,9 @@ export class EffectOnStack extends StackElement {
     protected _type: EffectTypeOnStack;
     protected _visualEffectBox: VisualEffectBox | undefined;
     protected _onCancel: (() => void) | undefined;
+    protected _effect: Effect | undefined;
 
-    constructor(effectFunction: EffectFunction, data: EffectData, description: string, type: EffectTypeOnStack, visualEffectBox?: VisualEffectBox, onCancel?: () => void) {
+    constructor(effectFunction: EffectFunction, data: EffectData, description: string, type: EffectTypeOnStack, visualEffectBox?: VisualEffectBox, onCancel?: () => void, effect?: Effect) {
         super();
         // if(!data)
         //     throw new GameError("EffectOnStack constructor: data is undefined or null.");
@@ -639,8 +641,16 @@ export class EffectOnStack extends StackElement {
         this._type = type;
         this._visualEffectBox = visualEffectBox;
         this._onCancel = onCancel;
+        this._effect = effect;
+    }
+    targetsStillValid(): boolean {
+        if (this._effect === undefined || !(this._data.issuer instanceof Player))
+            return true;
+        return this._effect.targetStillValid(this._data.issuer, this._data.remaining, this._effect.effectTargetsSelector);
     }
     async onResolve(): Promise<boolean> {
+        if (!this.targetsStillValid())
+            return false; // fizzles
         return this._effectFunction(this._data);
     }
 

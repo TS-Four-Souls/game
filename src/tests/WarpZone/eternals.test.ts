@@ -893,7 +893,7 @@ describe("Four Souls+2 Eternal Items", () => {
         const bs = game.obtainCard("b2-two_cents") as LootCard;
         game.cardHandler.addCardToHand(player1, bs);
         game.actions.playCard(player1, 0, []);
-        game.activateItem(player1, eternal, [game.stack.elements[0]!], "tap");
+        await game.activateItem(player1, eternal, [game.stack.elements[0]!], "tap");
         await game.actions.resolveStack();
         await game.actions.resolveStack();
         await game.actions.resolveStack();

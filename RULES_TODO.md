@@ -1,0 +1,160 @@
+# Rules audit — differences between `extended_rules.md` and the engine
+
+Audit of 2026-12-01. Numbers are stable identifiers: don't renumber, tick or annotate instead.
+
+Status: `[ ]` open · `[x]` fixed · `[R]` documented in `extended_rules.md` ("Four Online Souls" section or corrected rule) · `[P]` fix proposed, awaiting decision · `[-]` deferred.
+
+Tags: **Bug** changes outcomes now · **Minor** small deviation · **Simpl.** digital shortcut · **Missing** not implemented · **Added** not in the rules · **Default** a parameter default differs · **Latent** wrong but no current card hits it. ✔ = re-checked in the code, (probe) = reproduced in a test.
+
+Not differences (dropped): cancelling a death heals to 1 HP — matches the rulebook (Cancel, l.419).
+
+## A. Priority, stack, triggers
+
+- [R] 1. **Simpl. ✔** No priority passing: only the active player resolves the stack; others may act any time (`resolveCooldown` defaults to 0); no pass after attack/purchase/end declarations nor between loot step and action phase; "nobody has priority" windows not enforced. → documented as "Four Online Souls" rule.
+- [x] 2. **Bug** Simultaneous triggers not ordered (game first, then players in turn order from the active player). → Fixed: `Stack.reorderStack` sorts the triggered abilities of one event by controller (`Stack.controllerOf`: card owner, or the game for monsters/events/rooms/bonus souls), game at the bottom, then players via `TurnHandler.turnOrderFrom(active player)`; groups by controller (game group owned by the active player); dice rolls/damage in the batch no longer disable it. Remembering a player's chosen order as the next default is intended. Tests: `src/tests/triggerOrder.test.ts`.
+- [-] 3. **Simpl.** Triggers are put on the stack the moment the event fires, not "the next time a player would receive priority"; never batched across events.
+- [-] 4. **Simpl.** Triggered abilities choose targets / "choose one" on resolution (`selectionOnResolve=true` in the trigger parsers) → never fizzle on targets.
+- [x] 5. **Missing (partial)** Fizzle: only loot re-checked its targets on resolve. → Fixed for activated abilities (↷/$ of items, characters, rooms, incl. Possession): `EffectOnStack` keeps its `Effect` and, on resolve, runs `targetStillValid` on the targets the cost didn't consume (`data.remaining`, against `effectTargetsSelector`, i.e. without the cost's selectors); fizzles if invalid. Triggered abilities still choose targets on resolution (see 4); non-attack dice rolls unchanged. Tests: `src/tests/fizzle.test.ts`.
+- [ ] 6. **Minor** "If you do / Otherwise" part: targets chosen at activation, not on resolution (`effectParser.ts:2355`).
+- [ ] 7. **Bug ✔** "then"/period chains stop at the first failing part: `combineSyncEffectFunctions` does `result && effect()` (`activeEffect.ts:3175`). r-flip with no back side: no recharge/discard/loot. Also effectParser 1406, 1707, 1766, 1802, 1927, 2171.
+- [ ] 8. **Bug** Replacement effects use the stack: prevention family pushes cancellable `EffectOnStack` (`passiveEffect.ts` 79–222, 1179, 2435, 3000); "As your turn starts…" parsed as a trigger.
+- [ ] 9. **Minor** Affected player can't choose the order of replacement effects (coin-gain replacements, Bum-bo).
+- [ ] 10. **Bug** Cost inside a ↷ ability paid on resolution: Jar of Flies activatable with 0 counters.
+- [ ] 11. **Bug** Item "can't activate" restrictions not enforced server-side (only rooms / UI) — e.g. room "only activate once a turn".
+- [ ] 12. **Simpl.** Roll- outcome isn't a stack element and runs as the card's issuer, not the roller (`effectParser.ts:770`).
+- [ ] 13. **Minor** Dice: extra `DiceWillRoll` element when some items are in play; roll loops to step 3 even if the value didn't change (`stackElement.ts:270`); "rolls X" skipped if the roll fizzled or changed the turn (`game.ts:483`).
+- [ ] 14. **Minor** Copied ability (Placebo, ? Card) runs inline instead of going on the stack.
+- [ ] 15. **Added** Infinite-loop vote resets the stack; loot step and end of turn are cancellable stack objects.
+- [ ] 16. **Minor** Win checked synchronously on soul gain, not between resolutions.
+- [ ] 17. **Missing** Simultaneous win is never a tie.
+- [ ] 18. **Minor** `win()` doesn't set `isGameOver`; engine keeps accepting actions.
+
+## B. Turn structure
+
+- [ ] 19. **Bug ✔** End phase order: room step (3) and till-end-of-turn expiry (4) run before the hand-size discard (2) (`stackElement.ts:561`, `game.ts:785`).
+- [ ] 20. **Latent** Game-controlled objects never recharged in the recharge step.
+- [ ] 21. **Bug** "Each round" uses the global round: rwz-focus LV2 can give a non-starting player 2 recharges between their own turns.
+- [ ] 22. **Minor** Turn-ending effects do nothing during the end phase; a death in the end phase doesn't restart it.
+
+## C. Attacking
+
+- [ ] 23. **Bug ✔** Monster revealed from the deck never fires "attack declared on this": `on:attack:declared:monster` only emitted for slot monsters (`actionHandler.ts:145`). Pride, Dogma, Rag Mega, Sisters Vis, Grandparent; Ultra Greed's extra attack rolls.
+- [ ] 24. **Minor** g2-pills "monsters you attack" modifier misses deck-revealed monsters.
+- [ ] 25. **Minor** Deck attack: slot chosen before the reveal.
+- [ ] 26. **Minor** Off-by-one slot check (`> length`, `actionHandler.ts:138`); bad index throws after the attack is consumed.
+- [ ] 27. **Minor** Attack cancelled before target choice doesn't consume the attack.
+- [ ] 28. **Possibly intentional** Forced attack on a specific target also clears a separate "any" requirement (test expects it).
+- [ ] 29. **Minor** Attack continues if attacker/target is at 0 HP without dying.
+- [ ] 30. **Minor** Pending `DiceWillRoll` attack rolls survive the end of the attack and fire roll triggers.
+- [ ] 31. **Bug** "Attacking player misses" triggers fire on helpers' misses (r-charmed_globin cancel, rwz-peeper).
+- [ ] 32. **Bug** Simultaneous lethal: player's death resolves first (rule: monster first). Mama Mega pushes player damage on top.
+- [ ] 33. **Latent** Evasion not re-clamped to 1–6 after per-roll modifiers.
+- [ ] 34. **Bug ✔** Ambush: no forced additional attack; slot chosen at play time.
+- [ ] 35. **Bug ✔** Attackable player's evasion = lowest value instead of most recent effect (`player.ts:1047`).
+- [ ] 36. **Missing** Team Up, Familiar, Dig keywords (no current card).
+
+## D. Purchasing
+
+- [ ] 37. **Missing** No trigger window after a purchase target is chosen.
+- [ ] 38. **Minor** Unaffordable choice doesn't end the purchase; cancel only if the default slot is unaffordable; with discounts you can be forced to buy.
+
+## E. Slots and shop
+
+- [ ] 39. **Simpl.** Slots refill instantly, not at the next priority.
+- [ ] 40. **Bug ✔** Monster death steps 5/6 swapped: refill before soul/discard (`entityHandler.ts:338`); `Slots.discardTop` also refills before discarding.
+- [ ] 41. **Minor** Rerolling a shop item that covers a card reveals the covered card instead of the top treasure.
+- [ ] 42. **Bug (probe)** Shop items: "enters play" triggers don't fire on entering a shop slot, fire on purchase instead (Keeper's Box).
+- [ ] 43. **Bug (probe)** "Enters play" effects re-fire on steal/give/swap: Keeper's Box 4→6 slots; "enters play deactivated" deactivates a stolen charged Mom's Shovel (R Key, Eden's Soul); Golden Trinket, Loot Card.
+
+## F. Monster / object death
+
+- [ ] 44. **Minor** No temporary holding zone; monster stays in its slot during steps 2–4.
+- [ ] 45. **Bug ✔** Pre-/post-reward death triggers not distinguished; fixed rewards gained before death triggers resolve; roll rewards resolve before them.
+- [ ] 46. **Minor** `on:death:rewards` fires before roll rewards resolve; shopItem reward goes on the stack (cancellable).
+- [ ] 47. **Bug ✔** Gus's soul never gained; non-monster attackable objects don't follow the monster death steps (`entityHandler.ts:344`).
+- [ ] 48. **Bug** Destroying an attackable item/room outside combat gives no rewards (Punching Bag).
+- [ ] 49. **Minor** "Each time you kill a monster or player" (Head of the Keeper) fires on non-monster kills.
+- [ ] 50. **Latent** No generic "return to slot" for monsters that can't be discarded.
+- [ ] 51. **Minor** Eternal objects can die (death on stack, triggers and rewards fire).
+- [ ] 52. **Bug** Kill doesn't set HP to 0 → preventing a kill-caused death leaves full HP instead of 1.
+- [ ] 53. **Minor** 0 HP only detected after damage/HP payment; death pushed before `on:damage:taken` triggers.
+- [ ] 54. **Minor** Heal allowed while own death is on the stack; cancelling that death then sets exactly 1 HP.
+- [ ] 55. **Minor** Dead players can be healed.
+
+## G. Player death
+
+- [ ] 56. **Bug ✔** Unspecified-timing death triggers run after the penalty (rule: before): Girlfriend, Soulbond ("each time you die"), Golden Idol (victim can destroy it as penalty item), The Nail, Impostor, curse discard.
+- [ ] 57. **Minor ✔** Penalty order: coin lost first; item/loot lost after deactivation.
+- [ ] 58. **Minor** Dying active player's attack/purchase cancelled only after the pre-penalty triggers.
+- [ ] 59. **Bug** Death can be undone after it started resolving: "cancel everything" in the pre-penalty window revives at 1 HP, no penalty/rewards; it also drops the End step → dead active player's turn never ends.
+- [ ] 60. **Minor** Curse discard-on-death doesn't use the stack.
+
+## H. Damage
+
+- [ ] 61. **Bug** "Takes damage" credits the issuer, not the game: XVI The Tower kill counts as "killed by another player" (The Nail), skews stats.
+- [ ] 62. **Bug ✔** "Deal combat damage" triggers (Abel, Brimstone) fire when damage is pushed, even if prevented (`entityHandler.ts:476`).
+- [ ] 63. **Bug ✔** Replacing a character erases marked damage (2-HP player with 1 damage → 2/2) (`cardHandler.ts:1244`).
+
+## I. "Each" ordering and voting
+
+- [ ] 64. **Bug ✔** "Each player dies / takes damage" resolves last seat first, not turn order from the controller (`activeEffect.ts:3890`, 2729, 2774, 3043).
+- [ ] 65. **Minor** Other "each player…" effects start from seat 0, not controller/active player (decides who draws which loot).
+- [ ] 66. **Minor** "Each monster…": no chooser, fixed slot order.
+- [ ] 67. **Minor** "Reroll each item you control": no order choice; "each item in play" seat order from 0; that room runs its steps in reverse of its text (`roomEffects.ts:530`).
+- [ ] 68. **Simpl.** Voting is simultaneous, not in turn order.
+
+## J. Gaining vs giving
+
+- [ ] 69. **Bug ✔** Stealing ¢ / forced giving fire "gain ¢" triggers (+X¢, Bum-bo, Magnet, room "each other player gains that much"); "can't make you lose ¢" blocks steals; steal emits no `on:coin:given` (Social Goals).
+- [ ] 70. **Bug** Giving/stealing a soul fires "gain soul" triggers (Haunted); "can't gain souls" destroys a stolen soul.
+- [ ] 71. **Bug** Reroll grants a treasure even when the destruction was replaced.
+- [ ] 72. **Minor** Multi-card destroy is all-or-nothing.
+- [ ] 73. **Minor** `eachNonActivePlayerDiscardsLoot` bypasses "can't make you discard".
+- [ ] 74. **Low confidence** "Discard x and lose x": coins lost after a partial discard.
+- [ ] 75. **Minor** Eternal doesn't block put-into-discard; `addSoul` clears eternal permanently.
+
+## K. Counters, levels, copying
+
+- [ ] 76. **Bug** Monster counters never removed on leaving play (bounty persists in discard). Note: card at `monsterEffects.ts:681` relies on this.
+- [ ] 77. **Bug** Starting counters not re-applied on re-entry (Dead Cat 9 → 0 → 0); Modeling Clay copies too.
+- [ ] 78. **Minor** Named counters don't count as "counters" (checks read `"normal"`); bounty missing from add/remove list.
+- [ ] 79. **Minor** LV abilities go on the stack when reached; levels stored as generic counters.
+- [ ] 80. **Bug ✔** Pop Pop's loot copy reuses the original's targets/choice and issuer (`activeEffect.ts:1683`).
+- [ ] 81. **Bug ✔** Cancelled loot copy goes into the loot discard as a duplicate (`stackElement.ts:590`).
+- [ ] 82. **Latent** A card that becomes a copy keeps its own passives (r-undefined).
+- [ ] 83. **Missing** HP/ATK/Eternal/Indomitable/level counters; "also named" replaces the name; Indomitable rooms.
+- [ ] 84. **Minor** `gainAbilities` granted ability fails if its source left play.
+
+## L. Zones and card types
+
+- [ ] 85. **Bug (probe)** Flushed/discarded Ambush monster goes to the monster discard as a monster; its loot card is lost.
+- [ ] 86. **Bug (probe)** Event that becomes an item (Grubfather, Golden Idol) is in play and in the monster discard at once.
+- [ ] 87. **Minor** An event's multiple abilities are one stack object.
+- [ ] 88. **Missing** Event leaving play doesn't remove its abilities from the stack (`encounters.ts:312` commented out).
+- [ ] 89. **Minor** The Lost's character stored as a soul object.
+- [ ] 90. **Minor** Characters flagged Eternal; in-play list excludes souls → Marbles can't target souls/characters.
+- [ ] 91. **Minor** Envy and Sloth bonus souls gained via the stack; if cancelled, never gainable.
+- [ ] 92. **Low confidence** A card leaving and returning as the same object wouldn't fizzle.
+
+## M. Setup and variants
+
+- [ ] 93. **Minor (probe)** Starting room enters play after dealing (comment: for Laser Eye); Dice Room 2 → 3 cards instead of 6.
+- [ ] 94. **Minor** Eden's start trigger after dealing; starting loot dealt via the loot action (fires loot events).
+- [ ] 95. **Bug ✔** Mini-draft uses seat order, not turn order (wrong when Cain goes first).
+- [ ] 96. **Default** Mini-draft off (rules recommend it for 1v1).
+- [ ] 97. **Default** 3+ player filter skipped in custom deck mode.
+
+## N. Solo, co-op, challenges
+
+- [ ] 98. **Default** Bonus souls on in co-op (rules: none).
+- [ ] 99. **Default** Coin donation allowed, also between co-op characters (rules: no free giving).
+- [ ] 100. **Default** Timer off; when on it applies in any mode, and its countdown overwrites the `timer` setting.
+- [ ] 101. **Minor** "Room unchanged for a whole round" discard can fire a turn early.
+- [ ] 102. **Missing** Optional souls-per-character cap.
+- [ ] 103. **Added** Teams in general (2v2…).
+- [ ] 104. **Missing** Four Souls Challenges (`slots/challenge.ts` is a stub).
+- [ ] 105. **Missing** Eden Only variant (workaround: pick Eden for everyone).
+
+## Other bugs found (not rule differences)
+
+- [ ] 106. `giveCoins` throws when coin donation is off, even for card-forced transfers (`game.ts:1162`); `initializeBonusSouls` throws with < 3 bonus souls; toggling `nbPlayerCardRestriction` doesn't recompute deck counts.

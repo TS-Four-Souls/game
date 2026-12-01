@@ -1573,3 +1573,16 @@ If you still can’t find an answer, the site also allows you to submit a questi
 **Business Development (Maestro Media)** – Javon Frazier, Dustin Wessel, Matthew Hoffman, Lucy Martinez, Rachel Weisberg, Wade Piche, Michał Zwierzyński, Charlie Gill, Cody Underwood
 
 **Testers** – Jackson Moore, Tyler Glaiel, Danielle McMillen, George Fan, Eli Evans, Acacia Evans, Jay Lewis, Graeme Little, Leon Masters, Dan Zaelit, Cole O’Brien, Doug O’Brien, Crystal Evans, Joe Evans, Alex Austin, Caitlyn Yantis, Peach McMillen, & special thanks to our playtesters from the Maestro Media discord server.
+
+## Four Online Souls
+
+This section lists where the online implementation deliberately differs from the rules above. When a rule here conflicts with an earlier section, this section takes precedence.
+
+### Priority
+
+The game doesn't track **priority** (see **Priority**). Responding is left to the players:
+
+  * Any player can play loot cards and activate abilities at any time they are allowed to by the other rules (e.g. a loot play available, the item is charged), without waiting to receive priority.
+  * Only the active player resolves the top of the stack. Before resolving, the active player should give the other players a fair chance to respond. The **resolve cooldown** game parameter can enforce a minimum delay between the last action and a resolution.
+  * Declaring an attack, a purchase, or the end of the turn doesn't pass priority: the active player chooses the target directly, and the end phase starts immediately. The same applies between the loot step and the action phase, and between the steps of the start and end phases.
+  * When the stack is empty, the game moves on to the next step of the turn without waiting for every player to pass. The action phase is unchanged: it only ends when the active player ends their turn, or an ability ends it.

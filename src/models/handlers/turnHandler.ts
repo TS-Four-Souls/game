@@ -57,8 +57,16 @@ export class TurnHandler {
     }
 
     get priorityOrder(): Player[] {
-        const idx = this._baseOrder.findIndex(p => p.id === this.current.id);
-        return this._baseOrder.slice(idx).concat(this._baseOrder.slice(0, idx));
+        return this.turnOrderFrom(this.current);
+    }
+
+    /** Every player in turn order, starting with the given player. */
+    turnOrderFrom(player: Player): Player[] {
+        const order = this._baseOrder.length > 0 ? this._baseOrder : this._game.players;
+        const idx = order.findIndex(p => p.id === player.id);
+        if (idx === -1)
+            return [...order];
+        return order.slice(idx).concat(order.slice(0, idx));
     }
 
     get current(): Player {

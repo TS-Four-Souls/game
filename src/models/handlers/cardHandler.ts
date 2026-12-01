@@ -1182,9 +1182,10 @@ export class CardHandler {
           isPlayableLoot ? "active" : effectType,
           card,
           effectParsed.effectFunction,
-          [...paymentParsed.targetSelectors, ...effectParsed.targetSelectors],
+          effectParsed.targetSelectors,
           card.getEffectRange(idx),
           paymentParsed.effectFunction,
+          paymentParsed.targetSelectors,
         );
         card.addEffect(effect);
       } else if(effectType === "active") {

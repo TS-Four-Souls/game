@@ -1212,10 +1212,9 @@ export class Game {
     }
     if (count > 0 && dispatch)
       this.dispatch();
-    // If more than one element was pushed by this event, calls stack reordering.
-    // Players can reorder their own effects if they have multiple.
-    // Current player can also reorder game effects if multiple are triggered at the same time.
-    // Game effects are always resolved before player effects, and player effects are resolved in turn order starting from the current player.
+    // If more than one element was pushed by this event, orders the triggered abilities and groups them by controller.
+    // Game abilities are put on the stack first (so they resolve last), then each player's, in turn order starting from the current player.
+    // Players can reorder their own abilities if they have multiple; the current player can reorder the game's.
     const pushed = pushedByThisEvent.filter((el) => this.stack.elements.includes(el));
     if(pushed.length > 1)
       this.stack.reorderStack(this.currentPlayer, pushed);
