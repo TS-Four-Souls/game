@@ -127,14 +127,14 @@ Not differences (dropped): cancelling a death heals to 1 HP — matches the rule
 
 ## L. Zones and card types
 
-- [ ] 85. **Bug (probe)** Flushed/discarded Ambush monster goes to the monster discard as a monster; its loot card is lost.
-- [ ] 86. **Bug (probe)** Event that becomes an item (Grubfather, Golden Idol) is in play and in the monster discard at once.
-- [ ] 87. **Minor** An event's multiple abilities are one stack object.
-- [ ] 88. **Missing** Event leaving play doesn't remove its abilities from the stack (`encounters.ts:312` commented out).
-- [ ] 89. **Minor** The Lost's character stored as a soul object.
-- [ ] 90. **Minor** Characters flagged Eternal; in-play list excludes souls → Marbles can't target souls/characters.
-- [ ] 91. **Minor** Envy and Sloth bonus souls gained via the stack; if cancelled, never gainable.
-- [ ] 92. **Low confidence** A card leaving and returning as the same object wouldn't fizzle.
+- [x] 85. **Bug (probe)** Flushed/discarded Ambush monster went to the monster discard as a monster; its loot card was lost. → Fixed: `Card.standsFor` marks a copy standing in for another card; `cardHandler.discard` and the `Deck` add methods send the original to its own discard instead (`cardHandler.discardStandIn`). The ambush's special on-death listener is removed. Tests: `src/tests/standIns.test.ts`.
+- [x] 86. **Bug (probe)** Event that becomes an item (Grubfather, Golden Idol; also Balrog, Brea, Nightmare Tick) was in play and in the monster discard at once. → Fixed: `turnMonsterIntoItem` keeps the monster card out of the discard and the item stands for it; when the item leaves play, the monster card goes to the monster discard. Tests: `src/tests/standIns.test.ts`.
+- [~] 87. **Minor** An event's multiple abilities are one stack object. → Omitted: low impact (5 events; only Fuck Bloat's order could matter).
+- [~] 88. **Missing** Event leaving play doesn't remove its abilities from the stack (`encounters.ts:312` commented out). → Omitted: unreachable — event slots can't be chosen or flushed while their event resolves.
+- [x] 89. **Minor** The Lost's character was stored as a soul object (shown among the soul cards). → Fixed: the character is no longer added to `player.souls`; `Player.totalSouls` adds the character's soul value. Test: `src/tests/misc.test.ts` (Character souls).
+- [x] 90. **Minor** Characters are flagged Eternal (kept on purpose: it keeps them out of item selectors); "cards in play" excluded souls → Marbles couldn't target characters or souls. → Fixed: Marbles' selector (`selectNonEternalCardInPlay`) also offers characters and targetable souls. Test: `src/tests/Requiem/treasures.test.ts`.
+- [x] 91. **Minor** Envy and Sloth bonus souls gained via the stack; if cancelled, never gainable. → Fixed: a cancelled Envy/Sloth effect marks the soul `granted` (given, no longer gainable, shown as such). Test: `src/tests/Requiem/bonusSouls.test.ts`.
+- [~] 92. **Low confidence** A card leaving and returning as the same object wouldn't fizzle. → Omitted.
 
 ## M. Setup and variants
 

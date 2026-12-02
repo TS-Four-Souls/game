@@ -683,10 +683,11 @@ export class Player extends Entity {
   /**
    * Calculates the total number of souls the player has collected.
    * Each soul card may be worth more than 1 soul.
+   * A character with a soul value (The Lost) adds it, without being a soul (rulebook, Character Cards).
    * @returns Total soul count from all soul cards
    */
   get totalSouls(): number {
-    let total = 0;
+    let total = this.hasCharacter ? this.character.soul : 0;
     for (const soul of this.souls) {
       total += soul.soul;
     }

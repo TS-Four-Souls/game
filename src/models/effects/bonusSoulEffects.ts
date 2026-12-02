@@ -134,7 +134,8 @@ function soulOfEnvyEffect(game: Game, card: Card): OffEffectFunction {
             game.cardHandler.addSoul(selected as Player, card);
             return true;
         }
-        addPassiveEffectToStack(game, effect, new EffectData(card, ()=> eventData.eventIssuer, []), "Soul of Envy effect");
+        // Cancelled, the soul is not gained but counts as given: it can't be gained any more.
+        addPassiveEffectToStack(game, effect, new EffectData(card, ()=> eventData.eventIssuer, []), "Soul of Envy effect", undefined, () => { (card as BsoulCard).granted = true; });
         cleanup();
     });
     return offEffect;
@@ -221,7 +222,8 @@ function soulOfSlothEffect(game: Game, card: Card): OffEffectFunction {
             game.cardHandler.addSoul(selected as Player, card);
             return true;
         };
-        addPassiveEffectToStack(game, effect, new EffectData(card, ()=> eventData.eventIssuer, []), "Soul of Sloth effect");
+        // Cancelled, the soul is not gained but counts as given: it can't be gained any more.
+        addPassiveEffectToStack(game, effect, new EffectData(card, ()=> eventData.eventIssuer, []), "Soul of Sloth effect", undefined, () => { (card as BsoulCard).granted = true; });
         cleanup();
     });
 

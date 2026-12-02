@@ -1,3 +1,4 @@
+import { EffectOnStack } from "@/models/stackElement";
 import type { LootCard } from "@/models/cards";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Game } from "../../models/game";
@@ -64,6 +65,29 @@ describe("Four Souls+2 Loot Cards", () => {
         await game.actions.resolveStack(); // Resolve any stack effects
         expect(player2.totalSouls).toBe(1);
         expect(player2.targetableSouls.map(c => c.slug)).toContain("r-soul_of_envy");
+    });
+
+    it("Soul of Envy - if gaining it is cancelled, it counts as given", async () => {
+        ({ game, player1, player2 } = await setupBonusSoulsTestGame("r-soul_of_envy"));
+        const soul1 = game.obtainCard("b2-lost_soul")! as LootCard;
+        game.entityHandler.addLootPlay(player1, 2);
+        for (const soul of [soul1, game.cardHandler.copyCard(soul1), game.cardHandler.copyCard(soul1)] as LootCard[])
+            game.cardHandler.addCardToHand(player1, soul);
+        for (let i = 0; i < 3; i++) {
+            game.actions.playCard(player1, 0, []);
+            await game.actions.resolveStack();
+            await game.actions.resolveStack();
+        }
+        expect(player1.totalSouls).toBe(3);
+        const envy = game.cardHandler.bonusSouls!.find(c => c.slug === "r-soul_of_envy")!;
+        const envyEffect = game.stack.elements.find(el => el instanceof EffectOnStack && el.data.it === envy)!;
+        expect(envyEffect).toBeDefined();
+
+        game.stack.cancelElement(envyEffect);
+
+        expect(envy.granted).toBe(true);
+        expect(player1.targetableSouls).not.toContain(envy);
+        expect(player2.targetableSouls).not.toContain(envy);
     });
 
 it("Soul of Lust - each time a player kills a monster, put a counter on this. - 6 counters", async () => {

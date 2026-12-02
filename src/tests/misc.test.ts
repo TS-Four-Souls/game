@@ -210,6 +210,7 @@ describe("Character souls", () => {
         expect(player1.character.slug).toBe("g2-the_lost");
         expect(player1.totalSouls).toBe(before + player1.character.soul);
         expect(player1.targetableSouls).not.toContain(player1.character);
+        expect(player1.souls).not.toContain(player1.character); // a character with a soul value is not a soul
         expect(soulsGained).toBe(0);
         expect(game.reachedEnd).toBe(false);
     });

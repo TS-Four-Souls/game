@@ -39,6 +39,7 @@ class Card {
     protected _eternal: boolean = false;
     protected _flipped: boolean = false;
     protected _canBeDiscarded: boolean = true;
+    standsFor: Card | undefined = undefined;
     protected _canBeActivated: boolean = true;
     protected _cleanup: (() => void)[] = [];
     /** Cleaners keeping the copy state of becomesCopyOf (restore points, copy durations): unsubscribeAbilities keeps them. */
@@ -819,13 +820,9 @@ class CharacterCard extends ItemCard {
         const owner = issuerProvider();
         owner.addHealthPoints(this._healthPoints);
         owner.addAttackPoints(this._attackPoints);
-        if(this.soul > 0)
-            (owner as Player).addSoul(this);
         this.cleaners.push(() => {
             owner.addHealthPoints(-this._healthPoints);
             owner.addAttackPoints(-this._attackPoints);
-            if(this.soul > 0)
-                (owner as Player).removeSoul(this);
         });
     }
     onRemoveFromPlay(): void {
@@ -1233,6 +1230,8 @@ class Deck<T extends Card> {
         this.addCardAtPosFromTop(card, this._order.length);
     }
     addCardAtPosFromTop(card: T, positionFromTop: number): void {
+        if (card.standsFor !== undefined)
+            return this._game.cardHandler.discardStandIn(card);
         assertCardMatchesDeck(this._type, card);
         if(positionFromTop > this._order.length)
             this.resetDiscard();
@@ -1246,6 +1245,8 @@ class Deck<T extends Card> {
     }
 
     addDiscardTop(card: T): void {
+        if (card.standsFor !== undefined)
+            return this._game.cardHandler.discardStandIn(card);
         assertCardMatchesDeck(this._type, card);
         this._discard.push(card.id);
     }

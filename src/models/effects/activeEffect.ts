@@ -4134,15 +4134,6 @@ export function ambushEffect(game: Game): SyncEffectFunction {
             if(idx === -1)
                 throw new GameError("Invalid slot for ambushEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid slot for ambushEffect"}));
             game.cardHandler.ambush(data.issuer, slot, data.it);
-            const monsterCard = game.encounters.cardsOnTop[idx]!;
-            // add the on death of the monster, the loot card is discarded.
-            passive.onAnyEventEffect("on:death:monster", [() => {
-                if(data.it instanceof LootCard === false) return false;
-                game.decks.loot.addDiscardTop(data.it);
-                data.it.cleanup();
-                return true;
-            }], game, "ambush", 
-                (ef: EffectData, ev: OnDeathMonsterData) => {return ev.eventIssuer instanceof Monster && ev.eventIssuer.card === monsterCard;})(new EffectData(data.it, () => data.issuer, [], data.visualEffectBox));
         }
         return true;
     };

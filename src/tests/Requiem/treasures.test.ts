@@ -470,6 +470,30 @@ describe("Requiem Loots ", () => {
             expect(room.counters.value("normal")).toBe(2);
         });
 
+        it("marbles on a character or a soul (both are non-eternal cards in play)", async () => {
+            let item = game.obtainCard("r-marbles") as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            const character = player2.character;
+            const soul = game.obtainCard("b2-lost_soul") as LootCard;
+            soul.soul = 1;
+            game.cardHandler.addSoul(player2, soul);
+            game.select = async (player: Player, min: number, max: number, Options: any[]) => {
+                return {selected: [Options[Options.length - 1]], remaining: Options};
+            };
+
+            game.cardHandler.addToCounter(player1, character, "normal", 1);
+            game.cardHandler.recharge(item);
+            await game.activateItem(player1, item, [character], "tap");
+            await game.actions.resolveStack();
+            expect(character.counters.value("normal")).toBe(2);
+
+            game.cardHandler.addToCounter(player1, soul, "normal", 1);
+            game.cardHandler.recharge(item);
+            await game.activateItem(player1, item, [soul], "tap");
+            await game.actions.resolveStack();
+            expect(soul.counters.value("normal")).toBe(2);
+        });
+
         it("magic_skin", async () => {
             let item = game.obtainCard("r-magic_skin") as ItemCard;
             expect(item).toBeDefined();

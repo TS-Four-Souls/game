@@ -343,6 +343,8 @@ export class CardHandler {
 
   /** Sends a card to its owner deck discard pile. */
   discard(card: Card): void {
+    if (card.standsFor !== undefined)
+      return this.discardStandIn(card);
     if(!card.canBeDiscarded) return;
     const eventData = { eventIssuer: null, card };
     this.game.emit("on:card:discarded:before", eventData);
@@ -353,6 +355,14 @@ export class CardHandler {
     deck.addDiscardTop(card);
   }
 
+
+  /** A copy standing in for another card (see Card.standsFor) leaves play: the original card goes to its own discard. */
+  discardStandIn(standIn: Card): void {
+    const original = standIn.standsFor!;
+    standIn.standsFor = undefined;
+    original.cleanup();
+    this.discard(original);
+  }
 
   /**
    * Transfers a card between players.
@@ -423,6 +433,8 @@ export class CardHandler {
     const itemJson = { ...monster.json, type: CardType.Treasure, effectOutcome: effectOutcomes } as TreasureCardType;
     const itemTMP = createCardFromJson(this.decks.treasure._set.length, this.allocateCardGlobalId(), itemJson);
     const item = this.copyCard(itemTMP, player) as ItemCard;
+    monster.afterEffect = "nothing"; // the monster card is the item now: it goes to discard when the item leaves play.
+    item.standsFor = monster;
     this.addInPlay(player, item);
     return item;
   }
@@ -998,6 +1010,8 @@ export class CardHandler {
     const monster = this.copyCard(monsterTMP) as MonsterCard;
     this.game.decks.monster.addTopPosition(monster);
     this.game.encounters.draw(index);
+    monster.standsFor = loot; // when the monster leaves its slot (killed, discarded...), the loot card goes to the loot discard.
+    monster.afterEffect = "discard"; // killed, it is discarded like any monster (redirected to the loot card).
   }
 
   handleLootCardEffectResolution(elem: LootCardEffect): void {
