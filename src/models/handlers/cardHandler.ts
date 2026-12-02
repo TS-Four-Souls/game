@@ -829,7 +829,7 @@ export class CardHandler {
    */
   initializeBonusSouls(): void {
     if(this.decks["bsoul"]._order!.length !== 0 && this.game.gameParameters.playWithBonusSouls.value) {
-      this._bonusSouls = this.decks["bsoul"]!.drawSeveral(3);
+      this._bonusSouls = this.decks["bsoul"]!.drawSeveral(Math.min(3, this.decks["bsoul"]._order!.length));
       for (const soul of this._bonusSouls) {
         soul.cleanup = bSoulEffectParser(soul, this.game);
       }

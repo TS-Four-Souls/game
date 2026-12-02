@@ -146,15 +146,15 @@ Not differences (dropped): cancelling a death heals to 1 HP — matches the rule
 
 ## N. Solo, co-op, challenges
 
-- [ ] 98. **Default** Bonus souls on in co-op (rules: none).
-- [ ] 99. **Default** Coin donation allowed, also between co-op characters (rules: no free giving).
-- [ ] 100. **Default** Timer off; when on it applies in any mode, and its countdown overwrites the `timer` setting.
-- [ ] 101. **Minor** "Room unchanged for a whole round" discard can fire a turn early.
-- [ ] 102. **Missing** Optional souls-per-character cap.
-- [ ] 103. **Added** Teams in general (2v2…).
-- [ ] 104. **Missing** Four Souls Challenges (`slots/challenge.ts` is a stub).
-- [ ] 105. **Missing** Eden Only variant (workaround: pick Eden for everyone).
+- [R] 98. **Default** Bonus souls on in co-op (rules: none). → Intended: fixed parameter set, players change defaults. Documented (Four Online Souls › Game Parameters).
+- [R] 99. **Default** Coin donation allowed, also between co-op characters (rules: no free giving). → Intended: fixed parameter set, players change defaults. Documented (Four Online Souls › Game Parameters).
+- [R] 100. **Default** Timer off; when on it applies in any mode, and its countdown overwrites the `timer` setting. → Intended: fixed parameter set, players change defaults. Documented (Four Online Souls › Game Parameters).
+- [x] 101. **Minor** "Room unchanged for a whole round" discard could fire a turn early when the room appeared mid-turn (that partial turn counted). → Fixed: `Rooms.registerTurnStart` (called in `startTurn` and for skipped turns) records the rooms in place; a turn only counts if the room was there when it started. Tests: `src/tests/coopRooms.test.ts`.
+- [R] 102. **Missing** Optional souls-per-character cap. → Not enforced, documented (Four Online Souls › Unavailable Modes).
+- [R] 103. **Added** Teams in general (2v2…). → Documented (Four Online Souls › Teams).
+- [R] 104. **Missing** Four Souls Challenges (`slots/challenge.ts` is a stub). → Documented (Four Online Souls › Unavailable Modes).
+- [R] 105. **Missing** Eden Only variant (workaround: pick Eden for everyone). → Documented (Four Online Souls › Unavailable Modes).
 
 ## Other bugs found (not rule differences)
 
-- [ ] 106. `giveCoins` throws when coin donation is off, even for card-forced transfers (`game.ts:1162`); `initializeBonusSouls` throws with < 3 bonus souls; toggling `nbPlayerCardRestriction` doesn't recompute deck counts.
+- [x] 106. `giveCoins` threw when coin donation was off, even for card-forced transfers (Auction) → only voluntary gifts are refused now (`game.ts`). `initializeBonusSouls` threw (game over) with < 3 bonus souls → draws the ones available (`cardHandler.ts`). Tests: `src/tests/parameterEdgeCases.test.ts`. (Dropped: the reported "toggling `nbPlayerCardRestriction` doesn't recompute deck counts" was wrong — `setParameterByKey` recomputes; checked.)

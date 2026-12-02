@@ -12,6 +12,8 @@ export class Rooms extends Slots<RoomCard> {
     _game: Game; // Game type
     /** Tracks, per slot, the current top card's identity and which players have completed a turn since it last changed. */
     private _stability: { cardId: number | undefined; playersSinceChange: Set<string> }[];
+    /** Per slot, the top card when the current turn started: a turn only counts toward a room's stability if the room was there for all of it. */
+    private _topAtTurnStart: (number | undefined)[] = [];
 
     constructor(nbRooms: number, deck: Deck<RoomCard>, game: Game) {
         super(nbRooms, deck);
@@ -38,9 +40,14 @@ export class Rooms extends Slots<RoomCard> {
         this._stability[position] = { cardId: card.globalId, playersSinceChange: new Set() };
     }
 
+    /** Called when a turn starts (or is skipped): records the rooms in place for the whole turn. */
+    registerTurnStart(): void {
+        this._topAtTurnStart = this._slots.map((_, i) => this.roomIn(i)?.globalId);
+    }
+
     /**
      * Called once at the end of each player's turn. For each room whose top card is unchanged
-     * since the last call, records that this player has had a turn with it in place.
+     * since the last call, records that this player has had a whole turn with it in place.
      * @returns Rooms whose top card has now remained unchanged through a whole round (every player had a turn).
      */
     registerTurnEndForStability(playerId: string | undefined, totalPlayers: number): RoomCard[] {
@@ -53,7 +60,7 @@ export class Rooms extends Slots<RoomCard> {
                 tracking.cardId = top.globalId;
                 tracking.playersSinceChange = new Set();
             }
-            if (playerId !== undefined) {
+            if (playerId !== undefined && this._topAtTurnStart[i] === top.globalId) {
                 tracking.playersSinceChange.add(playerId);
             }
             if (tracking.playersSinceChange.size >= totalPlayers) {

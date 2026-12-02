@@ -1586,3 +1586,21 @@ The game doesn't track **priority** (see **Priority**). Responding is left to th
   * Only the active player resolves the top of the stack. Before resolving, the active player should give the other players a fair chance to respond. The **resolve cooldown** game parameter can enforce a minimum delay between the last action and a resolution.
   * Declaring an attack, a purchase, or the end of the turn doesn't pass priority: the active player chooses the target directly, and the end phase starts immediately. The same applies between the loot step and the action phase, and between the steps of the start and end phases.
   * When the stack is empty, the game moves on to the next step of the turn without waiting for every player to pass. The action phase is unchanged: it only ends when the active player ends their turn, or an ability ends it.
+
+### Game Parameters
+
+A game is set up with a fixed set of parameters, chosen when the room is created. Their default values are the same whatever the game mode, and the players can change them before starting. In particular:
+
+  * Bonus souls are used by default, including in solitaire and co-op games (see **Solitaire/Co-op Mode**, where none are used).
+  * Players can give ¢ to each other at any time by default, including between co-op characters (see **Bartering** and **Solitaire/Co-op Mode**). Disabling coin donation only forbids these voluntary gifts: abilities that make a player give ¢ still apply.
+  * The timer is off by default. When it is set, it applies to any game, not only solitaire and co-op games.
+
+### Teams
+
+Players can be grouped into teams. A team wins when the total soul value controlled by its players reaches the soul value needed to win, and every other team loses. Co-op is played with every player on the same team, and the rules specific to co-op (e.g. discarding a room that hasn't changed for a whole round) apply when all players are on one team.
+
+### Unavailable Modes
+
+Four Souls Challenges (see **Four Souls Challenges**) and the Eden Only variant (see **Variants**) are not available.
+
+In solitaire and co-op games, the optional limit on the number of souls each character can control (see **Solitaire/Co-op Mode**, Playing the Game) is not enforced. Harder difficulties can still be played by changing the soul value needed to win.

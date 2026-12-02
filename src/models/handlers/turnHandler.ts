@@ -39,6 +39,7 @@ export class TurnHandler {
         {
             const idx = this._skipTurnNextRoundList.findIndex(p => p.id === nextPlayer.id);
             this._skipTurnNextRoundList.splice(idx, 1);
+            this._game.rooms?.registerTurnStart();
             this._game.removeStaleRooms(nextPlayer);
             this.endTurn();
         }

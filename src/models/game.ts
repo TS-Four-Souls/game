@@ -716,6 +716,7 @@ export class Game {
     {
       room.owner = this.currentPlayer;
     }
+    this.rooms?.registerTurnStart();
     this.entityHandler.monsterDiedThisTurn = false;
     const player = this.currentPlayer;
     const itemsToRecharge = [...player.unchargedItems];
@@ -1159,7 +1160,8 @@ export class Game {
    * Proposes a coin transfer that target player may accept/decline.
    */
   async giveCoins(from: Player, to: Player, amount: number, forcedBy: Card | null = null): Promise<boolean> {
-    if(this.gameParameters.allowCoinDonation.value === false)
+    // The parameter only forbids voluntary gifts: a card forcing a transfer (e.g. an auction) still applies.
+    if(forcedBy === null && this.gameParameters.allowCoinDonation.value === false)
       throw new GameError("Giving coins is not allowed in this game.",
         toSerializedTranslation("error.givingCoinsNotAllowed")
       );
