@@ -10,7 +10,9 @@ import { toSerializedTranslation } from "@/utils/translation";
  */
 export function miniDraft(game: Game): void {
     game.addPromise((async (): Promise<boolean> => {
-        for( const players of [game.players, game.players.toReversed()]) {
+        // Turn order from the first player (Cain may have changed it), then reversed for the second item.
+        const turnOrder = game.turnHandler.turnOrderFrom(game.currentPlayer);
+        for( const players of [turnOrder, turnOrder.toReversed()]) {
             const drawn: TreasureCard[] = game.decks.treasure.drawSeveral(game.players.length + 1);
             for(const player of players) {
                 const card = (await game.select(player, 1, 1, drawn, toSerializedTranslation("pending.obtainItem"), "miniDraft")).selected[0]!;

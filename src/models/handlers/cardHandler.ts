@@ -869,6 +869,22 @@ export class CardHandler {
   }
 
   /**
+   * Deals loot cards to a player (setup). Dealing is not looting: no "loot" ability triggers.
+   */
+  dealLoot(player: Player, number: number): void {
+    const lootDeck = this.decks["loot"]!;
+    this.game.addAnimation({
+      id: this.game.nextAnimationId,
+      type: "drawLoot",
+      nb: number,
+      player: player.id,
+    })
+    for (let i = 0; i < number; i++)
+      this.addCardToHand(player, lootDeck.draw()!);
+    this.game.dispatch();
+  }
+
+  /**
    * Add a card to a player's hand and emit the appropriate event.
    * this.game is the centralized method for all hand additions.
    */

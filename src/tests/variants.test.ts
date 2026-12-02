@@ -6,6 +6,29 @@ import type { DeckConfigPatch } from "@/shared/api";
 import { mockGameSelections } from "./testHelpers";
 
 describe("Game variants", () => {
+    // Rulebook (Two-Player Mini-Draft): the first player picks first, then each other player in turn order;
+    // for the second item, the player who picked last picks first, then the others in reverse turn order.
+    it("mini-draft follows the turn order, also when Cain makes the second seat go first", async () => {
+        const parameters = new GameParameters(() => {});
+        parameters.setParameterByKey("miniDraft", true);
+        const game = new Game("mini-draft-turn-order", parameters);
+        mockGameSelections(game);
+        const pickOrder: string[] = [];
+        const select = game.select.bind(game);
+        game.select = (async (player, min, max, options, description, reason, ...rest) => {
+            if (reason === "miniDraft") pickOrder.push(player.id);
+            return select(player, min, max, options, description, reason, ...rest);
+        }) as typeof game.select;
+
+        await game.start([
+            { issuer: "P1", character: "b2-isaac", team: Team.Team1 },
+            { issuer: "P2", character: "b2-cain", team: Team.Team2 }, // Cain: "If you control this as the game starts, you go first."
+        ], false);
+
+        expect(game.currentPlayer.id).toBe("P2");
+        expect(pickOrder).toEqual(["P2", "P1", "P1", "P2"]);
+    });
+
     it("does not put the random-character placeholder into the character deck", () => {
         const game = new Game("mulligan-placeholder-not-in-deck");
         mockGameSelections(game);

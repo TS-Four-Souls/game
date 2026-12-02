@@ -1594,6 +1594,7 @@ A game is set up with a fixed set of parameters, chosen when the room is created
   * Bonus souls are used by default, including in solitaire and co-op games (see **Solitaire/Co-op Mode**, where none are used).
   * Players can give ¢ to each other at any time by default, including between co-op characters (see **Bartering** and **Solitaire/Co-op Mode**). Disabling coin donation only forbids these voluntary gifts: abilities that make a player give ¢ still apply.
   * The timer is off by default. When it is set, it applies to any game, not only solitaire and co-op games.
+  * With a custom deck, the cards chosen are used as they are: cards with the 3+ player only symbol are kept even in a solo or 2-player game (see **3+ Player Only Symbol**).
 
 ### Teams
 

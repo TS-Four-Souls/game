@@ -608,12 +608,18 @@ export class ActionHandler {
     this.game.dispatch();
   }
 
-  /** Cancels purchase mode when purchasing is no longer valid.
-   * Checks if the first item in the shop can not be purchased.
-   * It assumes that: all shop items have the same price, and that the top deck item is not cheaper.
+  /**
+   * choosing a target the player can't pay for ends the purchase.
+   * So the player may back out when at least one target (a shop item or the top of the treasure deck) can't be purchased.
    */
+  canCancelPurchase(player: Player): boolean {
+    const targets: (number | "top")[] = [...this.game.shop.itemsInShop.keys(), "top"];
+    return targets.some((index) => this.canPurchase(player, index) !== true);
+  }
+
+  /** Cancels purchase mode when the player may back out (see canCancelPurchase), or when forced. */
   cancelPurchase(player: Player, force: boolean = false): void {
-    if(force || this.canPurchase(player) !== true)
+    if(force || this.canCancelPurchase(player))
       {
         player.purchaseEnded();
         player.stats.nbPurchaseCancelled++;

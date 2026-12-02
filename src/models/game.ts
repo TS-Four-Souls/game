@@ -54,7 +54,8 @@ export const TURN_STEPS = [
   "on:turn:end",
   "till:turn:end",
 ] as const satisfies readonly TriggerEvent[];
-export type TurnStep = (typeof TURN_STEPS)[number];
+/** "settingUp" from the creation of the game until its first turn starts. */
+export type TurnStep = (typeof TURN_STEPS)[number] | "settingUp";
 const END_PHASE_STEPS: readonly TurnStep[] = ["as:turn:end", "on:turn:end", "till:turn:end"];
 
 /*
@@ -80,7 +81,7 @@ export class Game {
   private _historicHandler: HistoricHandler = new HistoricHandler(this);
   private _gameOver: boolean = false;
   private _isWon: boolean = false;
-  private _turnStep: TurnStep = TURN_STEPS[0];
+  private _turnStep: TurnStep = "settingUp";
   /** Turn whose start-of-turn steps (recharge, start triggers, loot step) may still proceed. */
   private _turnStructureTurnId: number = -1;
   private _gameStateSerializer: GameStateSerializer;
@@ -222,6 +223,10 @@ export class Game {
 
   get currentPlayer(): Player {
     return this.turnHandler.current;
+  }
+  /** Until the first turn starts (e.g. while the starting room's abilities resolve): refilled monster slots follow the setup rule. */
+  get isSettingUp(): boolean {
+    return this._turnStep === "settingUp";
   }
   /**
    * @param direction the direction to look for a player
@@ -541,12 +546,7 @@ export class Game {
     this.gameParameters.playWithRooms.value = this.gameParameters.playWithRooms.value && this.decks["room"] !== undefined && this.decks["room"]._order!.length > 0;
     // fill empty spot may call game.encounters, so it must be called after this._encounters initialization.
     this._encounters.fillEmptySpots(true);
-    // initialize resources here so room laser eye does not deal damage before the first turn starts.
-    for (const player of this.players) {
-      this.gainTreasure(player, this.gameParameters.treasuresOnStart.value);
-      this.loot(player, this.gameParameters.lootOnStart.value);
-      this.gainCoins(player, this.gameParameters.coinsOnStart.value, "gift");
-    }
+    // The starting resources are dealt by atGameStartDecisions, after the start-of-game abilities (rulebook setup order).
     if(this.gameParameters.playWithRooms.value === true)
     {
       this._rooms = new Rooms(
@@ -606,12 +606,17 @@ export class Game {
   }
 
   async atGameStartDecisions(): Promise<void> {
+    // Rulebook setup order: the starting room's "when this enters play" abilities resolve immediately (no one has priority
+    // during setup), then the characters' start-of-game abilities, and only then are loot and ¢ dealt.
+    await this.resolveEntireStack();
     await this.mulliganCharacters();
     // No user interaction on this trigger, use on:game:stat. This is for Cain.
     this.emit("on:game:start:before", {});
     this.assignColorsToPlayers();
     this.entityHandler.healEveryone();
     this.emit("on:game:start", {}); // Eden starting item choice
+    await this.awaitPromises();
+    this.dealStartingResources();
     if(this.gameParameters.miniDraft.value)
       miniDraft(this); // Add resolutions to game.promises.
     await this.awaitPromises();
@@ -619,6 +624,15 @@ export class Game {
       await this.startTurn();
     });
     // this.DEBUG_startOfGameSetup();
+  }
+
+  /** Setup: deals each player their starting treasures, loot cards and ¢. Dealing loot is not looting. */
+  private dealStartingResources(): void {
+    for (const player of this.players) {
+      this.gainTreasure(player, this.gameParameters.treasuresOnStart.value);
+      this.cardHandler.dealLoot(player, this.gameParameters.lootOnStart.value);
+      this.gainCoins(player, this.gameParameters.coinsOnStart.value, "gift");
+    }
   }
 
   DEBUG_startOfGameSetup() {
@@ -699,7 +713,7 @@ export class Game {
     this._selectionHandler.resetPendingSelections();
     this._stackSubsetCallbacks = [];
     this._isWon = false;
-    this._turnStep = TURN_STEPS[0];
+    this._turnStep = "settingUp";
     this._turnStructureTurnId = -1;
   }
 

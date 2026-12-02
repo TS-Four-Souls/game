@@ -2,7 +2,7 @@
 
 Audit of 2026-12-01. Numbers are stable identifiers: don't renumber, tick or annotate instead.
 
-Status: `[ ]` open · `[x]` fixed · `[R]` documented in `extended_rules.md` ("Four Online Souls" section or corrected rule) · `[P]` fix proposed, awaiting decision · `[-]` deferred.
+Status: `[ ]` open · `[x]` fixed · `[R]` documented in `extended_rules.md` ("Four Online Souls" section or corrected rule) · `[P]` fix proposed, awaiting decision · `[-]` deferred · `[~]` omitted (won't fix).
 
 Tags: **Bug** changes outcomes now · **Minor** small deviation · **Simpl.** digital shortcut · **Missing** not implemented · **Added** not in the rules · **Default** a parameter default differs · **Latent** wrong but no current card hits it. ✔ = re-checked in the code, (probe) = reproduced in a test.
 
@@ -55,8 +55,8 @@ Not differences (dropped): cancelling a death heals to 1 HP — matches the rule
 
 ## D. Purchasing
 
-- [ ] 37. **Missing** No trigger window after a purchase target is chosen.
-- [ ] 38. **Minor** Unaffordable choice doesn't end the purchase; cancel only if the default slot is unaffordable; with discounts you can be forced to buy.
+- [~] 37. **Missing** No trigger window after a purchase target is chosen. → Omitted: no card reacts between choosing the target and paying.
+- [x] 38. **Minor** Backing out of a declared purchase was only allowed if the first shop slot was unaffordable; with a shop discount (shop cheaper than the top of the deck) the player was forced to buy. → Fixed: `actionHandler.canCancelPurchase` allows it when any target (shop slot or top) is unaffordable (also used by the bot). Choosing an unaffordable target is still rejected rather than ending the purchase — same outcome. Tests: `src/tests/purchaseCancel.test.ts`.
 
 ## E. Slots and shop
 
@@ -138,11 +138,11 @@ Not differences (dropped): cancelling a death heals to 1 HP — matches the rule
 
 ## M. Setup and variants
 
-- [ ] 93. **Minor (probe)** Starting room enters play after dealing (comment: for Laser Eye); Dice Room 2 → 3 cards instead of 6.
-- [ ] 94. **Minor** Eden's start trigger after dealing; starting loot dealt via the loot action (fires loot events).
-- [ ] 95. **Bug ✔** Mini-draft uses seat order, not turn order (wrong when Cain goes first).
-- [ ] 96. **Default** Mini-draft off (rules recommend it for 1v1).
-- [ ] 97. **Default** 3+ player filter skipped in custom deck mode.
+- [x] 93. **Minor (probe)** Starting room entered play after dealing (workaround for Laser Eye); Dice Room 2 → 3 cards instead of 6. → Fixed with 94: the room is placed and its "enters play" abilities resolve before dealing.
+- [x] 94. **Minor** Eden's start trigger ran after dealing; starting loot was dealt via the loot action (fired loot events). → Fixed: `cardHandler.dealLoot` (no loot events); `atGameStartDecisions` resolves the starting room's abilities, then start-of-game abilities (Eden, Cain), then `dealStartingResources`, then the mini-draft. During setup (turn step `"settingUp"`, until the first turn starts), refilled monster slots follow the setup rule: events go to the bottom (e.g. Dice Room 5/6 discarding the monsters). Saved-log replays unaffected (draws don't consume random values). Tests: `src/tests/setupOrder.test.ts`.
+- [x] 95. **Bug ✔** Mini-draft uses seat order, not turn order (wrong when Cain goes first). → Fixed: `miniDraft` uses `turnHandler.turnOrderFrom(currentPlayer)` and its reverse. Test: `src/tests/variants.test.ts`.
+- [~] 96. **Default** Mini-draft off (rules recommend it for 1v1). → Omitted.
+- [R] 97. **Default** 3+ player filter skipped in custom deck mode. → Intended: a custom deck is used as chosen. Documented (Four Online Souls › Game Parameters).
 
 ## N. Solo, co-op, challenges
 

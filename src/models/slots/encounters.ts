@@ -65,10 +65,12 @@ export class Encounters extends Slots<MonsterCard> {
      * Creates Monster entities for each drawn card.
      *
      * @param eventsBottom - If true, filters out EVENT type encounters during filling.
-     *                       This is used during initial setup to ensure only monsters appear.
-     *                       If false, events are added to the stack and resolved.
+     *                       This is used during setup to ensure only monsters appear (rulebook: events put in
+     *                       monster slots during setup go to the bottom of the deck), also when the starting room
+     *                       refills the slots (e.g. Dice Room 5). If false, events are added to the stack and resolved.
      */
     override fillEmptySpots(eventsBottom = false): void {
+        eventsBottom ||= this._game.isSettingUp;
         for (let i = 0; i < this._slots.length; i++) {
             // An indomitable card goes to a new slot instead, so keep drawing until this slot is filled.
             while (this._slots[i]!.length == 0) {

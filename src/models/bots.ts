@@ -179,7 +179,7 @@ export class CancelPurchaseAction extends Action {
 
     isFeasible(game: Game): boolean {
         const me = this.me;
-        return game.actions.canPurchase(this.me) !== true && me.isEngagedInPurchase;
+        return game.actions.canCancelPurchase(this.me) && me.isEngagedInPurchase;
     }
 }
 

@@ -11,7 +11,12 @@ describe("Co-op: a room unchanged for a whole round is discarded", () => {
     let player2: Player;
 
     beforeEach(async () => {
-        const setup = await setupTestGame({ characters: ["b2-isaac", "b2-cain"], rooms: true });
+        const setup = await setupTestGame({
+            characters: ["b2-isaac", "b2-cain"],
+            rooms: true,
+            monsters: ["b2-fly", "b2-fatty"], // plain monsters: no forced attack or turn trigger
+            monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
+        });
         game = setup.game;
         player1 = setup.player1;
         player2 = setup.player2!;
