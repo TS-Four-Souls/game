@@ -54,6 +54,7 @@ class Card {
     protected _identityHash: string | null = null;
     protected _flipData: FlipData | undefined = undefined;
     protected _counterHandler = new CounterHandler();
+    startingCountersGiven = false;
     protected _separatorIds: CardEffectsRanges;
     protected _nameOverrides: { name: string, origin: Card }[] = [];
     protected _effectTextNumbers: EffectTextNumber[] = [];
@@ -503,7 +504,11 @@ class Card {
             cleanup: [...this._cleanup], // Store a COPY of the cleanup array
             owner: this._owner,
             flipData: this._flipData,
+            startingCountersGiven: this.startingCountersGiven,
         };
+        // A copy of an item that starts with counters starts with them (rules, Counters).
+        if (otherCard !== this)
+            this.startingCountersGiven = false;
 
         // Don't cleanup here - we need to preserve the original effectInterface state
         // Cleanup will happen in restore() for the copied effects only
@@ -557,6 +562,7 @@ class Card {
             else
                 this._effectInterface = originalState.effectInterface;
             this._flipData = originalState.flipData;
+            this.startingCountersGiven = originalState.startingCountersGiven;
             restoreSubclassState();
             this._tags.lastCopiedRestoreOriginalStateIndex = prevIdx; // Restore the previous index for potential nested copies
             this._tags.restore = undefined;
@@ -926,6 +932,10 @@ class MonsterCard extends Card {
     get afterEffect(): "discard" | "nothing" | "handled"{
         return this._afterEffect;
     }
+    /** Back to the default placement once a death or encounter used the current one. */
+    resetAfterEffect(): void {
+        this._afterEffect = this.isCurse ? "nothing" : "discard"; // Curses handle their own placement in player.curses
+    }
     set afterEffect(value: "discard" | "nothing" | "handled") {
         this._afterEffect = value;
     }
@@ -1243,6 +1253,7 @@ class Deck<T extends Card> {
         if (card.standsFor !== undefined)
             return this._game.cardHandler.discardStandIn(card);
         assertCardMatchesDeck(this._type, card);
+        card.counters.clear(); // a card in a deck isn't in play: no counters.
         if(positionFromTop > this._order.length)
             this.resetDiscard();
         const posFromEnd = Math.max(this._order.length - positionFromTop, 0);
@@ -1258,6 +1269,7 @@ class Deck<T extends Card> {
         if (card.standsFor !== undefined)
             return this._game.cardHandler.discardStandIn(card);
         assertCardMatchesDeck(this._type, card);
+        card.counters.clear(); // a card in a discard pile isn't in play: no counters.
         this._discard.push(card.id);
     }
 
@@ -1654,6 +1666,10 @@ export class CounterHandler{
     }
     hasCounter(type: CounterType): boolean{
         return this.counters.get(type)?.hasCounter ?? false;
+    }
+    /** Forgets every counter (none is defined anymore). Doesn't emit counter events. */
+    clear(): void{
+        this.counters.clear();
     }
 
     get json(): SerializedCounter[] | undefined{

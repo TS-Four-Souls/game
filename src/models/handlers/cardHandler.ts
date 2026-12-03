@@ -253,8 +253,13 @@ export class CardHandler {
    */
   obtainMonsterSoulOrDiscard(monster: Monster, player: Player = this.game.currentPlayer): void {
     const card = monster.card;
-    if(card.afterEffect === "handled" || card.afterEffect === "nothing")
-      return; // Card is already handled by its afterEffect, so do nothing here.
+    if(card.afterEffect === "handled" || card.afterEffect === "nothing") {
+      // Card is already handled by its afterEffect, so do nothing here. That only applies to this death:
+      // killed again later (e.g. Ballos back from the discard), it goes to the discard or souls as usual.
+      card.resetAfterEffect();
+      return;
+    }
+    card.counters.clear(); // it leaves play (its death triggers, which may read them, have resolved).
     if (card.rewards?.soul !== undefined) {
       if (typeof card.rewards?.soul !== "number")
         throw new GameError("Monster soul reward must be a number.", toSerializedTranslation("error.monsterSoulMustBeNumber"));
@@ -463,6 +468,7 @@ export class CardHandler {
    */
   async addCurse(player: Player, card: MonsterCard): Promise<void> {
     this.ensureEffectsAttached(card);
+    card.counters.clear();
     player.addCurse(card);
     await card.onPlay(player, []);
     this.game.dispatch();
@@ -473,6 +479,7 @@ export class CardHandler {
    */
     removeCurse(player: Player, card: MonsterCard): void {
     card.cleanup();
+    card.counters.clear();
     player.removeCurse(card);
     this.game.dispatch();
   }
@@ -592,11 +599,15 @@ export class CardHandler {
   removeInPlay(player: Player, card: ItemCard, removeCounter=true, changeOfControl=false): boolean {
     if (changeOfControl)
       card.unsubscribeAbilities();
-    else
+    else {
       card.cleanup();
-    if(removeCounter)
+      card.startingCountersGiven = false; // it starts with its counters again if it re-enters play.
+    }
+    if(removeCounter) {
       for(const counterType of card.counters.counterOwned)
         this.addToCounter(this.game.currentPlayer, card, counterType, -(card.counters.getIfDefined(counterType) || 0));
+      card.counters.clear();
+    }
     const removed = player.removeInPlay(card);
     if (removed)
       this.game.emit("on:item:removed:after", { eventIssuer: player, card }, false);

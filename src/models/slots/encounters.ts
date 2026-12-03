@@ -291,6 +291,7 @@ export class Encounters extends Slots<MonsterCard> {
                         if (event.afterEffect === "discard")
                             this._deck.addDiscardTop(event); // remove the card once the effect is resolved.
                     }
+                    event.resetAfterEffect(); // "handled"/"nothing" only applied to this encounter.
                 }, false); // the event resolved: cancelling the stack (e.g. Broken Ankh, Pitfall!) must not leave it in its slot.
                 return true;
             },
@@ -313,6 +314,8 @@ export class Encounters extends Slots<MonsterCard> {
             toClean.card.cleanup();
             // this._game.stack.clearEffectsFromEntity(toClean);
         }
+        // The card enters play as a new object: counters it had when it left play (e.g. covered, flushed) are gone.
+        card.counters.clear();
         if (card.encounterType !== MonsterType.EVENT) {
             const monster = new Monster(card, this);
             this._monstersInPlay[index] = monster;

@@ -188,7 +188,9 @@ describe("Requiem Rooms", () => {
         expect(room.counters.value("normal")).toBe(3);
         game.rollDice(player1, room);
         await game.actions.resolveStack();
-        expect(room.counters.value("normal")).toBe(4);
+        // 4th goal: the room is put into discard, where it has no counters.
+        expect((game.decks[room.type].discard as any[]).includes(room)).toBe(true);
+        expect(room.counters.counterOwned).toEqual([]);
 
         expect(player1.inPlay.length).toBe(6);
         expect(player2.inPlay.length).toBe(3);

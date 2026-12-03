@@ -3863,13 +3863,16 @@ export function addOrRemoveCounterOnCardEffect(game: Game, amount: number, type:
         youMayEffectHanging[0] = false;
         if(!card)
             return false;
-        const AllCountersTypes: CounterType[] = ["normal", "golden", "spider", "gut"];
-        const counterTypes = type === "alreadyOnIt" ? card.counters.counterOwned : AllCountersTypes;
+        // "Put a counter" (Playdough Cookie) puts a generic counter; "remove one" may remove any counter on it (rules, Counters).
+        const counterTypes: CounterType[] = type === "alreadyOnIt"
+            ? card.counters.counterOwned
+            : ["normal", ...card.counters.counterOwned.filter(t => t !== "normal")];
         const selectedType = (await data.selectAndRecord(game, data.issuer, 1, 1, counterTypes, 
             qq("pending.counterTypeToAddOrRemoveCountersFrom"), data.serializedCardAndBox, true, true)).selected[0];
         if(selectedType === undefined)
             return false;
-        const toAdd = (await data.selectAndRecord(game, data.issuer, 1, 1, [-amount, amount], qq("pending.doYouWantToAddOrRemoveCounters", { value: amount, CounterType: selectedType }), data.serializedCardAndBox, true, true)).selected[0] as number;
+        const canAdd = type === "alreadyOnIt" || selectedType === "normal";
+        const toAdd = (await data.selectAndRecord(game, data.issuer, 1, 1, canAdd ? [-amount, amount] : [-amount], qq("pending.doYouWantToAddOrRemoveCounters", { value: amount, CounterType: selectedType }), data.serializedCardAndBox, true, true)).selected[0] as number;
         if(toAdd === undefined)
             return false;
         if (card.counters.value(selectedType) > 0 || (type === "any" && toAdd > 0)) {

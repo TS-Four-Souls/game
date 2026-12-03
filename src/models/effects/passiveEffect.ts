@@ -731,9 +731,10 @@ export function lvlXaddListenerEffect(
     lvl: number,
     game: Game): SyncEffectFunction {
 
+    // LV abilities are abilities the object has at that level (rules, Levels), not triggers: they apply as soon as
+    // the level is reached, without using the stack (they can't be cancelled).
     return (data: EffectData) => {
         let active = false;
-        let pendingStackId: number | null = null;
         // Cleaners registered by the level effects themselves, owned here so they can be run when the level drops.
         let levelCleaners: (() => void)[] = [];
 
@@ -754,37 +755,19 @@ export function lvlXaddListenerEffect(
             active = false;
         };
 
-        const removePending = (): void => {
-            if (pendingStackId === null) return;
-            const index = game.stack.elements.findIndex(element => element.stackId === pendingStackId);
-            if (index !== -1)
-                game.stack.removeAt(index);
-            pendingStackId = null;
-        };
-
         if (data.it.counters.value("normal") >= lvl)
             activate();
 
         const offCounter = game.emitter.on("on:counter:modified", (eventData: OnCounterModifiedData) => {
             if (data.issuer !== eventData.eventIssuer && data.it !== eventData.receiver) return;
-            const reached = data.it.counters.value("normal") >= lvl;
-            if (reached && !active && pendingStackId === null) {
-                const effect: EffectFunction = async () => {
-                    pendingStackId = null;
-                    if (data.it.counters.value("normal") >= lvl)
-                        activate();
-                    return true;
-                };
-                pendingStackId = addPassiveEffectToStack(game, effect, data, `Level ${lvl} effect`);
-            } else if (!reached) {
-                removePending();
+            if (data.it.counters.value("normal") >= lvl)
+                activate();
+            else
                 deactivate();
-            }
         });
 
         data.it.cleaners.push(() => {
             offCounter();
-            removePending();
             deactivate();
         });
         return true;
@@ -3724,8 +3707,10 @@ export function startWithNCountersEffect(
     game: Game
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        if(!data.it.counters.isDefined("normal"))
-            game.cardHandler.addToCounter(data.issuer, data.it, "normal", n);
+        if(data.it.startingCountersGiven)
+            return true;
+        data.it.startingCountersGiven = true;
+        game.cardHandler.addToCounter(data.issuer, data.it, "normal", n);
         return true;
     };
 }

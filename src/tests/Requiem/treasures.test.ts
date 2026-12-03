@@ -1203,18 +1203,12 @@ describe("Requiem Loots ", () => {
         await game.actions.resolveStack();
         await game.actions.resolveStack();
         expect(game.currentPlayer.id).toBe(player2.id);
+        game.entityHandler.addHealth(player1, 5); // LV8's damage may target player1: only the LV10 roll kills.
         await game.endTurn();
-        await game.actions.resolveStack();
-        game.cancelStack();
         game.random = () => 0.01;
-        await game.actions.resolveStack();
-        expect(game.currentPlayer.id).toBe(player1.id);
-        expect(game.stack.isEmpty()).toBe(false);
-        expect(game.stack.peek()!).toBeInstanceOf(DiceRoll);
-        await game.actions.resolveStack();
-        await game.actions.resolveStack();
-        await game.actions.resolveStack();
-        await game.actions.resolveStack();
+        // LV8 (deal 1 damage) and LV10 (roll, 1-3: you die) trigger together at the start of the turn.
+        for (let i = 0; i < 20 && !game.stack.isEmpty() && player1.stats.nbDeaths === 0; i++)
+            await game.actions.resolveStack();
         expect(player1.coins).toBe(0);
         // The death ends player1's turn: count it rather than check isDead, which the next turn resets.
         expect(player1.stats.nbDeaths).toBe(1);
