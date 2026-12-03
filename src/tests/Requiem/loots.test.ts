@@ -108,6 +108,31 @@ describe("Requiem Loots ", () => {
         expect(roll.value).toBe(2);
     });
 
+    it("golden trinket: a granted ability on the stack still resolves after Golden Trinket left play", async () => {
+        // Rulebook (Abilities): an ability on the stack still takes effect if its source leaves play before it resolves.
+        const loot = game.obtainCard("r-golden_trinket") as LootCard;
+        game.cardHandler.addCardToHand(player1, loot);
+        const sack = game.obtainCard("b2-sack_of_pennies") as ItemCard; // "[Tap Effect] Gain 1¢."
+        game.cardHandler.addInPlay(player1, sack);
+        game.actions.playCard(player1, player1.hand.cards.indexOf(loot), []);
+        game.select = async (player: Player, min: number, max: number, Options: any[]) => {
+            if(Options.includes(sack))
+                return {selected: [sack], remaining: []};
+            return {selected: [Options[0]], remaining: []};
+        }
+        await game.actions.resolveStack();
+        await game.actions.resolveStack();
+        expect(sack.counters.value("golden")).toBe(1);
+        const coins = player1.coins;
+
+        await game.activateItem(player1, loot, [loot.tags.copiedCards[0]]);
+        game.cardHandler.destroyCardsOrSouls([loot]); // in response, Golden Trinket leaves play
+        expect(player1.inPlay).not.toContain(loot);
+        await game.resolveEntireStack();
+
+        expect(player1.coins).toBe(coins + 1);
+    });
+
     it("golden trinket trigger all its tap effect at once", async () => {
         let loot = game.obtainCard("r-golden_trinket") as LootCard;
         game.cardHandler.addCardToHand(player1, loot);

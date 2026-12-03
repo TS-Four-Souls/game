@@ -1349,22 +1349,16 @@ export class CardHandler {
     if(!(gainer.hasTapEffect()))
     {
       gainer.canBeActivated = true;
-        gainer.addEffect(new Effect("Choose a card to use its effect.",
+        const grantedAbility = new Effect("Choose a card to use its effect.",
             "active",
             gainer,
             async (effectData: EffectData) => {
               const effectIssuer = effectData.issuer;
                 if(effectIssuer instanceof Player === false)
                     throw new GameError("Effect issuer must be a player.", toSerializedTranslation("error.effectIssuerMustBePlayer"));
-                if(effectIssuer.inPlay.includes(gainer) === false)
-                  return false; // the card must be still in play to use its effect.
                 const card = effectData.next;
                 if(!(card instanceof ItemCard)) {
                     throw new GameError("gainAbilitiesUntilEffect target must be an ItemCard.", toSerializedTranslation("error.behaviorError", {error: "gainAbilitiesUntilEffect target must be an ItemCard."}));
-                }
-                if(!(gainer.tags.copiedCards as ItemCard[]).includes(card)) {
-                  return false;
-                    throw new GameError("You can only choose cards granted by this effect.", toSerializedTranslation("error.canOnlyChooseCardsGrantedByGameEffect"));
                 }
                 card.owner = effectIssuer;
                 const effectsWithValidTargets = card.activeEffectList.filter(e => {
@@ -1402,7 +1396,11 @@ export class CardHandler {
                 return true;
             }
         ,[copiedSelector], [{startIndex: 0, endIndex: 0, description: "Choose a card to use its effect."}]
-    ));
+    );
+        // The chosen card only models "this has the abilities of that card": it is not a target, so the ability
+        // doesn't fizzle if the card is no longer granted when it resolves (it was checked on activation).
+        grantedAbility.checksTargetsOnResolve = false;
+        gainer.addEffect(grantedAbility);
     }
     const copied = this.copyCard(toCopy, issuer) as ItemCard;
     copied.parentCard = gainer.slug;

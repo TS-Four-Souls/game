@@ -664,7 +664,7 @@ export function becomesCopyOfItemIndefinitelyEffect(game: Game): SyncEffectFunct
         // Transform this card to become the copy, with effect attachment
         thisItem.becomesCopyOf(itemToCopy, (card) => {
             game.cardHandler.attachEffectsToCard(card, true);
-        }, emitCopyChanged(game, thisItem));
+        }, emitCopyChanged(game, thisItem), true);
         data.it.tags.restoreIndefinite = data.it.tags.restore;
         data.it.tags.restore = undefined;
         // Re-subscribe the new effects with the current owner
@@ -689,7 +689,7 @@ export function becomesCopyOfItemUntilEndOfTurnEffect(game: Game): SyncEffectFun
         // Transform this card to become the copy and get the restore function
         const { restore } = thisItem.becomesCopyOf(itemToCopy, (card) => {
             game.cardHandler.attachEffectsToCard(card, true);
-        }, emitCopyChanged(game, thisItem));
+        }, emitCopyChanged(game, thisItem), true);
         let restored = false;
         let unsubscribe = (): void => {};
         const restoreOnce = (): void => {
@@ -732,7 +732,7 @@ export function becomesCopyOfItemUntilStartOfYourNextTurnAndRechargeEffect(game:
         // Transform this card to become the copy and get the restore function
         const { restore } = thisItem.becomesCopyOf(itemToCopy, (card) => {
             game.cardHandler.attachEffectsToCard(card, true);
-        }, emitCopyChanged(game, thisItem));
+        }, emitCopyChanged(game, thisItem), true);
         let restored = false;
         let unsubscribe = (): void => {};
         const restoreOnce = (): void => {
@@ -743,8 +743,8 @@ export function becomesCopyOfItemUntilStartOfYourNextTurnAndRechargeEffect(game:
         
         // Re-subscribe the new effects
         thisItem.onAddInPlay(() => owner);
-        // Subscribe to end of turn event to restore the original card
-        unsubscribe = game.emitter.on("on:turn:start", (eventData: OnTurnEndData) => {
+        // The copy ends as the next turn starts, before its "at the start of your turn" abilities trigger (e.g. Undefined's own).
+        unsubscribe = game.emitter.on("on:turn:start:before:recharge:step", (eventData: OnTurnEndData) => {
             if (eventData.eventIssuer === owner) {
                 restoreOnce();
             }
@@ -1674,33 +1674,25 @@ export function flipDiceRollEffect(game: Game): SyncEffectFunction {
     };
 }
 
-export function copyNonTrinketNonAmbushLootOnStackEffect(game: Game): SyncEffectFunction {
-    return (data: EffectData) => {
+export function copyNonTrinketNonAmbushLootOnStackEffect(game: Game): AsyncEffectFunction {
+    return async (data: EffectData) => {
         const ef = data.next as LootCardEffect;
         const card = ef.card;
         if(!(card instanceof LootCard)) return false;
         if( card.trinket) return false;
-        const newTargets = [...ef.targets];
-        // await TargetBuilder.buildTargetsOnResolve(game, eventIssuer, card, "tap");
-        
-        // Create the effect that will execute when the stack resolves
-        // const effect = async (effectData: EffectData): Promise<boolean> => {
-            // if (!(effectData.issuer instanceof Player)) return false;
-            try{
-                const copy = game.cardHandler.copyCard(card, ef.issuer) as LootCard; 
-                copy.parentCard = data.it.slug;
-                copy.afterEffect = "nothing";
-                const lootCardEffect = new LootCardEffect(ef.issuer, copy, newTargets);
-                game.addToStack(lootCardEffect);
-                return true;
-            } catch (error) {
-                return false;
-            }
-        // };
-        
-        // // Add to stack instead of executing immediately
-        // addPassiveEffectToStack(game, effect, data, "Copy loot card effect");
-        return true;
+        if (!(data.issuer instanceof Player)) return false;
+        // Rulebook (Copying a Loot): the player copying the loot controls the copy, and its targets and choices
+        // are not copied: they are decided again as the copy is put on the stack.
+        try{
+            const newTargets = await TargetBuilder.buildTargetsOnResolve(game, data.issuer, card, "tap");
+            const copy = game.cardHandler.copyCard(card, data.issuer) as LootCard;
+            copy.parentCard = data.it.slug;
+            copy.afterEffect = "nothing";
+            game.addToStack(new LootCardEffect(data.issuer, copy, newTargets));
+            return true;
+        } catch (error) {
+            return false;
+        }
     };
 }
 export function putCountersOnMonsterEffect(amount: number, type: CounterType, game: Game): SyncEffectFunction {   
@@ -2564,7 +2556,7 @@ export function becomesCopyOfEternalItemLosesEternalEffect(game: Game): SyncEffe
         data.it.setEternal(false);
         data.it.becomesCopyOf(target, (card) => {
             game.cardHandler.attachEffectsToCard(card, true);
-        }, emitCopyChanged(game, data.it));
+        }, emitCopyChanged(game, data.it), true);
         // Subscribe the copied effects with the current owner
         data.it.onAddInPlay(() => owner);
         return true;

@@ -922,6 +922,8 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
     // Number-robust parsing for standard effects.
     // Keep this limited to cases where the extracted number(s) are actually used by the returned effect.
     switch (nr.normalizedMasked) {
+        case "copy a non-trinket, non-ambush loot being played":
+            return {effectFunction: active.copyNonTrinketNonAmbushLootOnStackEffect(game), targetSelectors: selectLootOnStack(game, 1, 1, false, false)};
         case "force a player to discard x loot card":
         case "force a player to discard x loot cards":
             return { effectFunction: active.discardNLootCardsEffect(nr.nextNumber(), game, true, "next"), targetSelectors: selectPlayer(game) };
@@ -1916,8 +1918,6 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(passive.noPriorityPassesOnYourTurnEffect(game));
         case "other players can't play loot cards or activate items till end of turn":
             return logic.noTargetSyncEffect(passive.noPriorityPassesTillEndOfTurnEffect(game));
-        case "copy a non-trinket, non-ambush loot being played":
-            return {effectFunction: active.copyNonTrinketNonAmbushLootOnStackEffect(game), targetSelectors: selectLootOnStack(game, 1, 1, false, false)};
         case "the next time you play a non-trinket, non-ambush loot card this turn, copy it":
             return logic.noTargetSyncEffect(passive.copyNextNonTrinketNonAmbushLootThisTurnEffect(game));
         case "ambush":

@@ -589,7 +589,8 @@ export class LootCardEffect extends StackElement {
         await this._card.onPlay(this.issuer, this.targets)();
     }
     override onCancel(game: Game): void {
-      game.decks.loot.addDiscardTop(this._card);
+      if (this._card.canBeDiscarded)
+        game.decks.loot.addDiscardTop(this._card);
     }
     get visualEffectBox(): VisualEffectBox | undefined{
       if(typeof this.targets[0] === "string")
@@ -644,7 +645,7 @@ export class EffectOnStack extends StackElement {
         this._effect = effect;
     }
     targetsStillValid(): boolean {
-        if (this._effect === undefined || !(this._data.issuer instanceof Player))
+        if (this._effect === undefined || !this._effect.checksTargetsOnResolve || !(this._data.issuer instanceof Player))
             return true;
         return this._effect.targetStillValid(this._data.issuer, this._data.remaining, this._effect.effectTargetsSelector);
     }

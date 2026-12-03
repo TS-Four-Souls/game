@@ -387,6 +387,12 @@ class Card {
      * Lost abilities (loseAllAbilities) are regained, as when the card leaves play.
      */
     unsubscribeAbilities(): void {
+        this.unsubscribeOwnAbilities();
+        this.regainAbilities();
+    }
+
+    /** unsubscribeAbilities, without regaining lost abilities (loseAllAbilities). */
+    private unsubscribeOwnAbilities(): void {
         this._unsubscribeCount++;
         const list = [...this._cleanup];
         let lastKept = -1;
@@ -403,7 +409,6 @@ class Card {
         }
         if (this._cleanup.length === list.length)
             this._cleanup.length = lastKept + 1;
-        this.regainAbilities();
     }
 
     private regainAbilities(): void {
@@ -473,10 +478,14 @@ class Card {
      * @param otherCard - The card to copy
      * @param attachEffects - Optional callback to attach effects to this card
      * @param onCopyChange - Optional callback, called once the card became the copy and once restore() restored it
+     * @param losesOwnAbilities - True when the card "becomes a copy" (rulebook, Copying: it loses its own abilities meanwhile),
+     * false when it only gains the other card's abilities (e.g. Is You). The own abilities are unsubscribed now, restore() subscribes them again.
      * @returns restore() undoes the copy (no-op once undone) and returns true when it subscribed the restored abilities
-     * itself, because they were unsubscribed meanwhile (unsubscribeAbilities).
+     * itself, because they were unsubscribed (losesOwnAbilities, or meanwhile by unsubscribeAbilities).
      */
-    becomesCopyOf(otherCard: Card, attachEffects?: (card: Card) => void, onCopyChange?: () => void): { originalState: any, restore: () => boolean } {
+    becomesCopyOf(otherCard: Card, attachEffects?: (card: Card) => void, onCopyChange?: () => void, losesOwnAbilities: boolean = false): { originalState: any, restore: () => boolean } {
+        if (losesOwnAbilities)
+            this.unsubscribeOwnAbilities();
         // verify that the card is still in play.
         // Store original state including cleanup array
         // console.log(`becomesCopyOf called on ${this.name} to copy ${otherCard.name}. Current tags: ${JSON.stringify(this.effectOutcomes)}. Current cleanup length: ${this._cleanup.length}.`);
@@ -569,9 +578,10 @@ class Card {
             for (const cleaner of this._cleanup.slice(originalState.cleanup.length))
                 this._copyCleaners.delete(cleaner);
             this._cleanup = this._cleanup.slice(0, originalState.cleanup.length); // Restore original cleanup array
-            // The restored abilities were unsubscribed meanwhile (e.g. change of control): subscribe them for the current controller.
+            // The restored abilities were unsubscribed (when the card became the copy, or meanwhile, e.g. change of control):
+            // subscribe them for the current controller.
             const owner = this._owner;
-            const resubscribe = this._unsubscribeCount !== unsubscribeCount && owner !== undefined;
+            const resubscribe = (losesOwnAbilities || this._unsubscribeCount !== unsubscribeCount) && owner !== undefined;
             if (resubscribe)
                 this.onAddInPlay(() => owner);
             onCopyChange?.();

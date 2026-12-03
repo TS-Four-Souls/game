@@ -119,11 +119,11 @@ Not differences (dropped): cancelling a death heals to 1 HP — matches the rule
 - [ ] 77. **Bug** Starting counters not re-applied on re-entry (Dead Cat 9 → 0 → 0); Modeling Clay copies too.
 - [ ] 78. **Minor** Named counters don't count as "counters" (checks read `"normal"`); bounty missing from add/remove list.
 - [ ] 79. **Minor** LV abilities go on the stack when reached; levels stored as generic counters.
-- [ ] 80. **Bug ✔** Pop Pop's loot copy reuses the original's targets/choice and issuer (`activeEffect.ts:1683`).
-- [ ] 81. **Bug ✔** Cancelled loot copy goes into the loot discard as a duplicate (`stackElement.ts:590`).
-- [ ] 82. **Latent** A card that becomes a copy keeps its own passives (r-undefined).
-- [ ] 83. **Missing** HP/ATK/Eternal/Indomitable/level counters; "also named" replaces the name; Indomitable rooms.
-- [ ] 84. **Minor** `gainAbilities` granted ability fails if its source left play.
+- [x] 80. **Bug ✔** Pop Pop's loot copy reused the original's targets/choice and issuer. → Fixed: the copy is controlled by Pop Pop's controller, who chooses its targets/choice as it is put on the stack (`TargetBuilder.buildTargetsOnResolve`, like Blank Card). Test: `src/tests/lootCopy.test.ts`.
+- [x] 81. **Bug ✔** Cancelled loot copy went into the loot discard as a duplicate. → Fixed: `LootCardEffect.onCancel` only discards cards that can be discarded (copies can't). Test: `src/tests/lootCopy.test.ts`.
+- [x] 82. **Latent** A card that becomes a copy kept its own triggered/static abilities. → Fixed: `becomesCopyOf(..., losesOwnAbilities)` unsubscribes them for "becomes a copy" effects (Modeling Clay, Diplopia, Lil Delirium, Undefined, Birthright) and `restore()` subscribes them again; "gains the abilities" (Is You) keeps them. Undefined's copy now ends at the very start of the turn so its own start-of-turn ability triggers. Test: `src/tests/mechanics/complexCopyBehavior.test.ts`.
+- [~] 83. **Missing** HP/ATK/Eternal/Indomitable/level counters; "also named" replaces the name; Indomitable rooms. → Omitted: no current card uses them.
+- [x] 84. **Minor** An ability granted by Glitch/Golden Trinket did nothing if its source had left play. → Fixed: the granted ability resolves anyway (its "choose a card" isn't a target: `Effect.checksTargetsOnResolve = false`, no fizzle). Test: `src/tests/Requiem/loots.test.ts`.
 
 ## L. Zones and card types
 

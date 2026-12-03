@@ -188,6 +188,31 @@ let game: Game;
         expect(game.stack.size).toBe(1);
     });
 
+    it("a card that becomes a copy loses its own abilities till the copy ends (Undefined)", async () => {
+        // Rulebook (Copying): a card that becomes a copy loses its previous abilities for the duration.
+        // Undefined: "[Tap Effect] ... This becomes a copy of that item till the start of your next turn." + "At the start of your turn, you may put a shop item into discard."
+        const undefinedCard = game.obtainCard("r-undefined") as ItemCard;
+        game.cardHandler.addInPlay(player1, undefinedCard);
+        const sack = game.obtainCard("b2-sack_of_pennies") as ItemCard; // no start-of-turn ability
+        game.decks.treasure.addTopPosition(sack);
+        game.shop.discardTop(0);
+        expect(game.shop.itemsInShop[0]).toBe(sack);
+        const ownTriggers = () => game.stack.elements.filter((el) => (el as { data?: { it?: unknown } }).data?.it === undefinedCard).length;
+
+        game.cardHandler.recharge(undefinedCard);
+        await game.activateItem(player1, undefinedCard, [sack], "tap");
+        await game.actions.resolveStack();
+        expect(undefinedCard.name).toBe(sack.name);
+
+        game.emit("on:turn:start", { eventIssuer: player1 }); // while a copy: Undefined's own ability doesn't trigger
+        expect(ownTriggers()).toBe(0);
+
+        game.emit("on:turn:start:before:recharge:step", { eventIssuer: player1, itemsToRecharge: [], charactersToRecharge: [] }); // the copy ends
+        expect(undefinedCard.name).toBe("Undefined");
+        game.emit("on:turn:start", { eventIssuer: player1 }); // its own ability is back
+        expect(ownTriggers()).toBe(1);
+    });
+
     it("copying an attackable card.", async () => {
         const a = game.obtainCard("b2-modeling_clay") as ItemCard;
         const b = game.obtainCard("r-punching_bag") as ItemCard;

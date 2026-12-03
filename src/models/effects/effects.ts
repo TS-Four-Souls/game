@@ -20,6 +20,7 @@ export class Effect {
     protected _type: EffectType;
     protected _range: EffectRange;
     protected _paymentTargetsSelector: TargetsSelector[];
+    checksTargetsOnResolve: boolean = true;
     // protected _cleanup: () => void = () => {};
     constructor(description: string,
         type: EffectType,
