@@ -112,7 +112,7 @@ export function eachNonActivePlayerDiscardsLootEffect(game: Game): AsyncEffectFu
     return async (data: EffectData) => {
         const choices = await data.selectMultipleAndRecord(
             game,
-            game.players.filter(p => p !== game.currentPlayer && p.hand.length > 0).map(p => ({ 
+            game.players.filter(p => p !== game.currentPlayer && p.hand.length > 0 && game.cardHandler.canBeMadeToDiscardLoot(p, "effect")).map(p => ({ 
                 player: p,
                 min: 1,
                 max: 1,
@@ -124,7 +124,8 @@ export function eachNonActivePlayerDiscardsLootEffect(game: Game): AsyncEffectFu
         );
         for(const choice of choices) {
             if(choice.selected.length === 0) continue;
-            game.cardHandler.discard(choice.selected[0]!);
+            const player = game.entityHandler.getPlayerById(choice.playerId);
+            game.cardHandler.discardFromHandAtIndex(player, player.hand.cards.indexOf(choice.selected[0]!), "effect");
         }
         return true;
     };
@@ -807,7 +808,8 @@ export function eachOtherPlayerDiscardsLootEffect(game: Game): AsyncEffectFuncti
         for (const playerChoice of playersChoices) {
             const player = game.entityHandler.getPlayerById(playerChoice.playerId);
             const index = player.hand.cards.indexOf(playerChoice.selected[0]!);
-            success = success && game.cardHandler.discardFromHandAtIndex(player, index, "effect");
+            // Every player discards, even after one couldn't.
+            success = game.cardHandler.discardFromHandAtIndex(player, index, "effect") && success;
         }
         return success;
     }

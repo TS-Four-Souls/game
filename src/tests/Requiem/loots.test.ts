@@ -108,6 +108,56 @@ describe("Requiem Loots ", () => {
         expect(roll.value).toBe(2);
     });
 
+    describe("golden trinket: items with gold counters controlled by another player", () => {
+        // "This has the abilities of other items with gold counters on them": any item in play, whoever controls it.
+        async function playTrinket(): Promise<LootCard> {
+            const loot = game.obtainCard("r-golden_trinket") as LootCard;
+            game.cardHandler.addCardToHand(player1, loot);
+            game.actions.playCard(player1, player1.hand.cards.indexOf(loot), []);
+            await game.resolveEntireStack();
+            expect(player1.inPlay).toContain(loot);
+            return loot;
+        }
+        function inPlay(player: Player, slug: string): ItemCard {
+            const card = game.obtainCard(slug) as ItemCard;
+            game.cardHandler.addInPlay(player, card);
+            return card;
+        }
+        const copies = (loot: LootCard): string[] => ((loot.tags.copiedCards ?? []) as ItemCard[]).map(c => c.slug);
+
+        it("copies an opponent's item that already has a gold counter", async () => {
+            const brimstone = inPlay(player2, "b2-brimstone"); // +1 [ATK]
+            game.cardHandler.addToCounter(player2, brimstone, "golden", 1);
+            const atk = player1.attackPoints;
+            const loot = await playTrinket();
+            expect(copies(loot)).toContain("b2-brimstone");
+            expect(player1.attackPoints).toBe(atk + 1);
+        });
+
+        it("copies an opponent's item when it gets a gold counter, and stops when it loses it", async () => {
+            const loot = await playTrinket();
+            const brimstone = inPlay(player2, "b2-brimstone");
+            const atk = player1.attackPoints;
+            game.cardHandler.addToCounter(player2, brimstone, "golden", 1);
+            expect(copies(loot)).toContain("b2-brimstone");
+            expect(player1.attackPoints).toBe(atk + 1);
+            game.cardHandler.addToCounter(player2, brimstone, "golden", -1);
+            expect(copies(loot)).not.toContain("b2-brimstone");
+            expect(player1.attackPoints).toBe(atk);
+        });
+
+        it("keeps copying an item with a gold counter that changes control, and stops when it leaves play", async () => {
+            const loot = await playTrinket();
+            const brimstone = inPlay(player1, "b2-brimstone");
+            game.cardHandler.addToCounter(player1, brimstone, "golden", 1);
+            expect(copies(loot)).toContain("b2-brimstone");
+            game.cardHandler.stealItemAnywhere(player2, brimstone);
+            expect(copies(loot)).toContain("b2-brimstone");
+            game.cardHandler.destroyCardsOrSouls([brimstone]);
+            expect(copies(loot)).not.toContain("b2-brimstone");
+        });
+    });
+
     it("golden trinket: a granted ability on the stack still resolves after Golden Trinket left play", async () => {
         // Rulebook (Abilities): an ability on the stack still takes effect if its source leaves play before it resolves.
         const loot = game.obtainCard("r-golden_trinket") as LootCard;

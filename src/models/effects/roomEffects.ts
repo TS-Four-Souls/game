@@ -22,6 +22,7 @@ export function preventGainSoulsEffect(game: Game, issuerType: "all" | "issuer")
 
         offGainSoulBefore = game.emitter.on("on:soul:gained:before", (eventData) => {
             const { eventIssuer, soul } = eventData;
+            if (eventData.given) return; // "can't gain souls": being given one isn't gaining it
             if(issuerType === "issuer" && eventIssuer !== data.issuer) return;
             if (soul) {
                 eventData.soul = null;
@@ -580,6 +581,7 @@ export function skipNextTurnOnSoulGainEffect(game: Game): SyncEffectFunction {
         let offGainSoul: (() => void) | null = null;
         offGainSoul = game.emitter.on("on:soul:gained", (eventData) => {
             const { eventIssuer, soul } = eventData;
+            if (eventData.given) return; // "each time a player gains a soul": not when given or stolen
             game.turnHandler.skipNextTurn(eventIssuer as Player);
         });
 

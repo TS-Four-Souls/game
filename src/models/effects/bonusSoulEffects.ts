@@ -4,6 +4,7 @@ import { Game } from '../game';
 import { GameError } from "@/models/GameError";
 import type {
     OnCoinGainedData,
+    OnCoinGivenData,
     OnDeathBeforePenaltyData,
     OnDeathMonsterData,
     OnEnterPlayAfterData,
@@ -75,21 +76,25 @@ function soulOfGluttonyEffect(game: Game, card: Card): OffEffectFunction {
 }
 
 function soulOfGreedEffect(game: Game, card: Card): OffEffectFunction {
-    let offEffect: (() => void) | null = null;
+    let offGain: (() => void) | null = null;
+    let offGiven: (() => void) | null = null;
 
     const cleanup = (): void => {
-        offEffect?.();
-        offEffect = null;
+        offGain?.();
+        offGain = null;
+        offGiven?.();
+        offGiven = null;
     };
 
-    // Listen for the next damage event on this player
-    offEffect = game.emitter.on("on:coin:gained:after", (eventData: OnCoinGainedData) => {
-        const { eventIssuer, coinGained } = eventData;
-        if (eventIssuer.coins < 25) return;
-        game.cardHandler.addSoul(eventIssuer, card);
+    // "Have 25¢": checked when a player gains ¢ or is given ¢ (gift, steal).
+    const check = (player: Player): void => {
+        if (player.coins < 25) return;
+        game.cardHandler.addSoul(player, card);
         if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
-    });
-    return offEffect;
+    };
+    offGain = game.emitter.on("on:coin:gained:after", (eventData: OnCoinGainedData) => check(eventData.eventIssuer));
+    offGiven = game.emitter.on("on:coin:given", (eventData: OnCoinGivenData) => check(eventData.target));
+    return cleanup;
 }
 
 function soulOfGuppyEffect(game: Game, card: Card): OffEffectFunction {

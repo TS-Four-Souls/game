@@ -152,6 +152,11 @@ export interface OnSoulGainedOrRemovedData {
   eventIssuer: Player;
   soul: Card | null;
   prevented?: boolean;
+  /**
+   * on:soul:gained(:before) only: the soul is given to the player (give, steal), not gained (rules, Gaining and Giving).
+   * Abilities about gaining a soul ignore it; abilities about controlling souls (counts, win) don't.
+   */
+  given?: boolean;
 }
 
 /** Data emitted when a character is set */
@@ -378,11 +383,13 @@ export interface OnLootPlayedData {
 /**
  * eventIssuer gives coins to target. 
  */
+/** eventIssuer gives amount ¢ to target (a gift, a forced give or a steal): not a gain of ¢ (rules, Gaining and Giving). */
 export interface OnCoinGivenData {
   eventIssuer: Player;
   target: Player;
   amount: number;
-  forced: Card | null;
+  /** The card making the player give (or stealing) the ¢, null for a voluntary gift. */
+  forcedBy: Card | null;
 }
 
 /** Data emitted before the game starts */

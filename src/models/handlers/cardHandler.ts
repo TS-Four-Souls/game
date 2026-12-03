@@ -11,6 +11,7 @@ import {
   MonsterCard,
   MonsterType,
   TreasureCard,
+  type RoomCard,
   createCardFromJson,
   createEmptyDecksCollection,
   isDeckType,
@@ -348,6 +349,8 @@ export class CardHandler {
 
   /** Sends a card to its owner deck discard pile. */
   discard(card: Card): void {
+    if (card.eternal && this.isInPlay(card))
+      return; // Eternal: can't be put into discard (it only works in play).
     if (card.standsFor !== undefined)
       return this.discardStandIn(card);
     if(!card.canBeDiscarded) return;
@@ -360,6 +363,13 @@ export class CardHandler {
     deck.addDiscardTop(card);
   }
 
+
+  /** Whether a card is in play: a player's item, soul or curse, a monster in a slot, or an active room. */
+  isInPlay(card: Card): boolean {
+    return this.game.players.some(p => p.inPlay.includes(card as ItemCard) || p.souls.includes(card) || p.curses.includes(card as MonsterCard))
+      || this.game.encounters.visible.includes(card as MonsterCard)
+      || (this.game.rooms?.activeRooms.includes(card as RoomCard) ?? false);
+  }
 
   /** A copy standing in for another card (see Card.standsFor) leaves play: the original card goes to its own discard. */
   discardStandIn(standIn: Card): void {
@@ -375,7 +385,7 @@ export class CardHandler {
   give(from: Player, to: Player, card: Card): boolean {
     if (from.targetableSouls.includes(card)) {
       this.removeSoul(from, card);
-      this.addSoul(to, card);
+      this.addSoul(to, card, true);
       return true;
     }
     
@@ -556,18 +566,27 @@ export class CardHandler {
    * Note that loot cards can not be destroyed.
    */
   destroyCardsOrSouls(cards: Card[]): boolean {
+    return this.destroyAndGetDestroyed(cards) !== null;
+  }
+
+  /**
+   * Destroys cards (see destroyCardsOrSouls).
+   * @returns the cards actually destroyed: a replacement effect (e.g. "if this would be destroyed, ... instead") may
+   * have saved some. null if the destruction is invalid.
+   */
+  destroyAndGetDestroyed(cards: Card[]): Card[] | null {
     if (cards.length === 0 || cards.some((card) => card === undefined) || cards.some((card) => card.eternal === true) || cards.some((card) => card.type === "loot" && card.soul === 0 && (card as LootCard).trinket === false))
-      return false;
+      return null;
     // You can not destroy a card that is already destroyed.
     for(const card of cards)
       if(this.decks[card.type].discard.includes(card as any))
-        return false;
+        return null;
     // console.log("Destroying cards:", cards.map(c => c.name));
     const eventData = { eventIssuer: null, cards };
     this.game.emit("on:item:destroyed", eventData);
     cards = eventData.cards;
     if(cards.length === 0)
-      return true;
+      return [];
     cards.forEach((card) => {
       if(card instanceof ItemCard)
         if(this.game.shop.removeCard(card)) {
@@ -588,7 +607,7 @@ export class CardHandler {
     });
 
     this.game.dispatch();
-    return true;
+    return cards;
   }
 
   /**
@@ -623,7 +642,8 @@ export class CardHandler {
     if (owner && !owner.inPlay.includes(card)) {
       throw new GameError("Owner does not have the specified card in play.", toSerializedTranslation("error.ownerDoesNotHaveCardInPlay"));
     }
-    const success = this.game.getOwner(card, "soul") ? false : this.destroyCardsOrSouls([card]);
+    // "Destroy it and, if you do, gain +1 treasure": nothing if a replacement effect saved it.
+    const success = this.game.getOwner(card, "soul") ? false : (this.destroyAndGetDestroyed([card])?.includes(card) ?? false);
     if(owner && success)
       {
         // owner.removeInPlay(card);
@@ -948,6 +968,13 @@ export class CardHandler {
     return card;
   }
 
+  /** Whether an ability (or the death penalty, per reason) can make the player discard a loot card (e.g. Rib of Greed). */
+  canBeMadeToDiscardLoot(player: Player, reason: "death" | "effect" | "paiement" | "overload" | "other"): boolean {
+    const eventData = { eventIssuer: player, indice: [0], reason };
+    this.game.emit("on:loot:discard:before", eventData, false); // a check: no dispatch.
+    return eventData.indice[0] !== -1;
+  }
+
   /** Discards one hand card by index to the loot discard pile. 
    * @return true if the discard was successful.
   */
@@ -1059,11 +1086,15 @@ export class CardHandler {
   /**
    * Gives a soul card to a player.
    */
-  addSoul(player: Player, soulCard: Card): void {
+  /** @param given the soul is given or stolen, not gained (see OnSoulGainedOrRemovedData.given). */
+  addSoul(player: Player, soulCard: Card, given: boolean = false): void {
+    // Souls are never eternal here; the card gets its Eternal back when it stops being a soul (removeSoul).
+    soulCard.eternalOutsideSoul ??= soulCard.eternal;
     soulCard.setEternal(false);
-    const eventData: OnSoulGainedOrRemovedData = { eventIssuer: player, soul: soulCard };
+    const eventData: OnSoulGainedOrRemovedData = { eventIssuer: player, soul: soulCard, given };
     this.game.emit("on:soul:gained:before", eventData);
     if(eventData.soul === null) {
+      soulCard.restoreEternalOutsideSoul();
       // A prevented bonus soul stays available; any other prevented soul is discarded instead of leaving the game.
       if (eventData.prevented && !(soulCard instanceof BsoulCard))
         this.discard(soulCard);
@@ -1092,13 +1123,14 @@ export class CardHandler {
       throw new GameError("Target player does not have the specified soul.", toSerializedTranslation("error.targetPlayerDoesNotHaveSoul"));
     }
     this.removeSoul(target, soul);
-    this.addSoul(player, soul);
+    this.addSoul(player, soul, true); // stealing is the target giving it
   }
   /** Removes a soul card from player and runs cleanup triggers. */
   removeSoul(player: Player, card: Card): boolean {
     const result = player.removeSoul(card);
     if(result)
       {
+        card.restoreEternalOutsideSoul();
         card.cleanup();
         this.game.emit("on:soul:removed", { eventIssuer: player, soul: card });
       }

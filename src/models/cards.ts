@@ -55,6 +55,8 @@ class Card {
     protected _flipData: FlipData | undefined = undefined;
     protected _counterHandler = new CounterHandler();
     startingCountersGiven = false;
+    /** Its Eternal before it became a soul (souls aren't eternal here): given back when it stops being a soul. */
+    eternalOutsideSoul: boolean | undefined = undefined;
     protected _separatorIds: CardEffectsRanges;
     protected _nameOverrides: { name: string, origin: Card }[] = [];
     protected _effectTextNumbers: EffectTextNumber[] = [];
@@ -250,6 +252,11 @@ class Card {
     }
     get eternal(): boolean {
         return this._eternal;
+    }
+    restoreEternalOutsideSoul(): void {
+        if (this.eternalOutsideSoul === undefined) return;
+        this._eternal = this.eternalOutsideSoul;
+        this.eternalOutsideSoul = undefined;
     }
     setEternal(eternal: boolean): void {
         this._eternal = eternal;

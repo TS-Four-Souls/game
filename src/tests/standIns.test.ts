@@ -69,7 +69,9 @@ describe("Cards standing in as another type go back to their own discard", () =>
         expect(item).toBeDefined();
         expect(game.decks.monster.discard).not.toContain(grubfather);
 
-        game.cardHandler.discard(item); // Grubfather is eternal: no effect makes it leave play, discard it directly
+        // Grubfather is eternal (can't be put into discard while in play) and no effect makes it leave play: take it out of play first.
+        game.cardHandler.removeInPlay(player, item);
+        game.cardHandler.discard(item);
         expect(game.decks.monster.discard).toContain(grubfather);
         expect(count(game.decks.treasure.discard, "rwz-grubfather")).toBe(0);
     });

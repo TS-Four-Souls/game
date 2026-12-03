@@ -1278,6 +1278,7 @@ export function whenThisSoulIsGainedEffect(game: Game, effects: EffectFunction[]
 
         offGainSoul = game.emitter.on("on:soul:gained", (eventData: OnSoulGainedOrRemovedData) => {
             const { eventIssuer, soul } = eventData;
+            if (eventData.given) return; // "when a player gains this soul": not when given or stolen
             if(soul !== data.it) return;
             const effect = async (effectData: EffectData): Promise<boolean> => {
                 for(const eff of effects) {

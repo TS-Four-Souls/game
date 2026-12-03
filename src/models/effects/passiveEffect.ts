@@ -2371,7 +2371,9 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
         if(!(data.it instanceof ItemCard)) return false;
         if(!data.issuer || !(data.issuer instanceof Player)) return false;
         const issuer = data.issuer;
-        const goldenItems = issuer.inPlay.filter(item => item !== data.it && item.counters.value("golden") > 0);
+        // "Other items with gold counters on them": any item in play, whoever controls it.
+        const isInPlay = (item: ItemCard): boolean => game.players.some(p => p.inPlay.includes(item));
+        const goldenItems = game.players.flatMap(p => p.inPlay).filter(item => item !== data.it && item.counters.value("golden") > 0);
         data.it.swapEffectInterfaces();
         for (const item of goldenItems) {
             game.cardHandler.gainAbilities(issuer, data.it, item);
@@ -2382,8 +2384,9 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
             if (counterName !== "golden") return;
             if(!(data.it instanceof ItemCard)) return;
             if(!(receiver instanceof ItemCard)) return;
-            if (receiver === data.it || !issuer.inPlay.includes(receiver)) return;
+            if (receiver === data.it) return;
             if (receiver.counters.value("golden") > 0 && previousValue === 0) {
+                if (!isInPlay(receiver)) return;
                 game.cardHandler.gainAbilities(issuer, data.it, receiver);
             }
             else if(newValue === 0 && previousValue > 0) {
@@ -2449,6 +2452,7 @@ export function redirectSoulGainEffect(game: Game): SyncEffectFunction {
         
         offSoulGain = game.emitter.on("on:soul:gained:before", (eventData) => {
             const { eventIssuer, soul } = eventData;
+            if (eventData.given) return; // "would gain this soul": not when given or stolen
             if (eventIssuer !== game.currentPlayer) return;
             if(data.issuer.card !== soul) return;
             eventData.soul = null; // Prevent the soul from being gained by the original target for now.

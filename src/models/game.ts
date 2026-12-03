@@ -1159,13 +1159,15 @@ export class Game {
   }
 
 
-  /** Steals up to the requested number of coins from target player. */
+  /**
+   * Steals up to the requested number of coins from target player: the target gives them (rules, Steal).
+   * It isn't a gain nor a loss of ¢ (no "gain ¢" or "lose ¢" abilities), only a give (on:coin:given).
+   */
   stealCoins(player: Player, target: Player, amount: number, source: Card): string {
     this.assert.gameOngoing();
     this.assert.positiveNumber(amount);
 
-    const stolenCoins = this.loseCoins(target, amount, true, "effect");
-    this.gainCoins(player, stolenCoins, source);
+    const stolenCoins = this.transferCoins(target, player, Math.min(amount, target.coins), source);
 
     return `You have stolen ${stolenCoins} coins from ${target.id}.\n`;
   }
@@ -1197,6 +1199,17 @@ export class Game {
     if (from.coins < amount || amount <= 0) {
       return false;
     }
+    from.stats.coinsGiven += this.transferCoins(from, to, amount, forcedBy);
+    return true;
+  }
+
+  /**
+   * Moves ¢ from one ¢ pool to another (give, steal): not a gain nor a loss of ¢ (rules, Gaining and Giving),
+   * so only "give" abilities see it (on:coin:given), and "while you have x¢" checks listen to it too.
+   * @returns the number of ¢ given.
+   */
+  private transferCoins(from: Player, to: Player, amount: number, forcedBy: Card | null): number {
+    if (amount <= 0) return 0;
     this.addAnimation({
       id: this.nextAnimationId,
       type: "giveCoins",
@@ -1204,11 +1217,12 @@ export class Game {
       recipient: to.id,
       count: amount
     });
-    this.loseCoins(from, amount, true, "gift");
-    this.gainCoins(to, amount, forcedBy ? forcedBy : "gift");
-    this.emit("on:coin:given", { eventIssuer: from, target: to, amount, forcedBy });
+    const given = from.loseCoins(amount, true);
+    to.gainCoins(given);
+    to.stats.nbCoinsGained += given;
+    this.emit("on:coin:given", { eventIssuer: from, target: to, amount: given, forcedBy });
     this.dispatch();
-    return true;
+    return given;
   }
   ////////////////////////////////////// Misc //////////////////////////////////////
 

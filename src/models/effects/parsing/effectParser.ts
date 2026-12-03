@@ -1498,7 +1498,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
                     [game.entityHandler.addAttackDiceModifier.bind(game.entityHandler)],
                     diceMod,
                     (entity: Entity) => entity instanceof Player && entity.coins === coinCount,
-                    ["on:coin:gained:after", "on:coin:lost:after"],
+                    ["on:coin:gained:after", "on:coin:lost:after", "on:coin:given"],
                     game,
                     false,
                 ));
