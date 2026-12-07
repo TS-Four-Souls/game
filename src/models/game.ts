@@ -224,6 +224,20 @@ export class Game {
   get currentPlayer(): Player {
     return this.turnHandler.current;
   }
+
+  /**
+   * The order of "each player" effects (rules, Each): turn order, starting with the player who controls the ability,
+   * or the active player if the game controls it (a monster, a room, a bonus soul...).
+   * Deaths and damage are put on the stack in the reverse of this order, so they resolve in it ({@link eachPlayerStackOrder}).
+   */
+  eachPlayerOrder(controller: Entity | null = null): Player[] {
+    return this.turnHandler.turnOrderFrom(controller instanceof Player ? controller : this.currentPlayer);
+  }
+
+  /** eachPlayerOrder reversed: the order to put "each player dies / takes damage" on the stack, so they resolve in turn order. */
+  eachPlayerStackOrder(controller: Entity | null = null): Player[] {
+    return this.eachPlayerOrder(controller).toReversed();
+  }
   /** Until the first turn starts (e.g. while the starting room's abilities resolve): refilled monster slots follow the setup rule. */
   get isSettingUp(): boolean {
     return this._turnStep === "settingUp";
@@ -1124,6 +1138,13 @@ export class Game {
     }
     this.dispatch();
     return `New amount of coins: ${player.coins} coins.\n`;
+  }
+
+  /** How many ¢ the player would lose (after "can't make you lose ¢" and the like), without losing them. */
+  coinsThatWouldBeLost(player: Player, coins: number, reason: LoseCoinsReason = "other"): number {
+    const eventData = { eventIssuer: player, coinToLose: coins, reason };
+    this.emit("on:coin:lost:before", eventData, false); // a check: no dispatch
+    return Math.max(0, Math.min(eventData.coinToLose, player.coins));
   }
 
   /** Removes coins from a player and emits coin lost trigger. */

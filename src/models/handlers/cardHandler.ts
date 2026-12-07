@@ -1317,11 +1317,18 @@ export class CardHandler {
    */
   setCharacter(player: Player, character: CharacterCard): void {
     const previousCharacter = player.hasCharacter ? player.character : null;
+    const oldMax = player.healthPoints;
+    const oldCurrent = player.currentHealthPoints;
     this.ensureEffectsAttached(character);
     // Add the new character before cleaning the old one, so health never drops to 0 in between.
     character.onAddInPlay(() => player);
     previousCharacter?.cleanup();
     player.character = character;
+    if (previousCharacter !== null && oldCurrent > 0) {
+      // Marked damage stays with the player (rules, Damage); if the max HP is lower, empty HP are lost first.
+      const newMax = player.healthPoints;
+      player.setCurrentHealthPoints(newMax >= oldMax ? newMax - (oldMax - oldCurrent) : Math.min(oldCurrent, newMax));
+    }
     this.game.emit("on:character:set", { eventIssuer: player, previousCharacter });
     this.game.dispatch();
   }

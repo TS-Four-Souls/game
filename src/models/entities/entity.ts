@@ -5,8 +5,14 @@ import { GameError } from "@/models/GameError";
 import { toSerializedTranslation } from "@/utils/translation";
 import type { DamageSource } from "../handlers/entityHandler";
 
+/**
+ * Who deals damage or kills: an entity, or the game itself (rules, Damage: "X takes damage" is dealt by the game;
+ * Destroy and Kill: "X dies" is the game killing it).
+ */
+export type DamageDealer = Entity | "game";
+
 interface DamageObj {
-  dealer: Entity | null;
+  dealer: DamageDealer | null;
   with: DamageSource | null;
   damage: number;
 }
@@ -57,7 +63,7 @@ export abstract class Entity {
     this._baseAttackPoints = _attackPoints;
   }
 
-  receiveDamage(damage: number, dealer: Entity | null = null, abilityCard: DamageSource | null = null, isDamage: boolean = true): boolean {
+  receiveDamage(damage: number, dealer: DamageDealer | null = null, abilityCard: DamageSource | null = null, isDamage: boolean = true): boolean {
     if(damage <= 0) return true;
     if(isDamage) // paying HP is not damage
       this._damageTakenThisTurn.push({dealer: dealer!, with: abilityCard!, damage: damage});
@@ -121,6 +127,11 @@ export abstract class Entity {
   
   get healthPoints(): number {
     return this._healthPoints;
+  }
+
+  /** Sets the current HP directly (neither damage nor healing), e.g. to keep marked damage when the character changes. */
+  setCurrentHealthPoints(value: number): void {
+    this._currentHealthPoints = Math.max(0, Math.min(value, this._healthPoints));
   }
 
   addHealthPoints(amount: number): void {

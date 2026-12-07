@@ -2,7 +2,7 @@
 // as opposed to a passive effect which is triggered by a game event.
 
 
-import { type OnAttackDeclaredData, type OnDeathMonsterData, type OnRollData } from "@/models/types/eventTypes";
+import { type OnAttackDeclaredData, type OnDeathBeforePenaltyData, type OnDeathMonsterData, type OnRollData } from "@/models/types/eventTypes";
 import {
     findEffectTextNumbers,
     findValidEffectTextNumberReplacements,
@@ -95,7 +95,7 @@ export function loseCoinsEffect(game: Game, amount: number): SyncEffectFunction 
 export function eachPlayerRollsSkipNextTurnEffect(game: Game, minRoll: number, maxRoll: number): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        for (const player of game.players) {
+        for (const player of game.eachPlayerOrder(data.issuer)) {
             const roll = game.rollDice(player, data.it);
             roll.attachEffect(
                 [1,2,3,4,5,6].map((value) => (data: EffectData): boolean => {
@@ -790,7 +790,7 @@ export function eachOtherPlayerDiscardsLootEffect(game: Game): AsyncEffectFuncti
         if (data.issuer instanceof Player === false) return false;
         const issuer = data.issuer;
         const choices = [];
-        for (const player of game.players) {
+        for (const player of game.eachPlayerOrder(data.issuer)) {
             if (player !== issuer && player.hand.length > 0) {
                 choices.push({
                 player,
@@ -1070,7 +1070,8 @@ export function shopItemAuctionEffect(game: Game, minPrice: number): AsyncEffect
         let highestBidder: Player | null = null;
         let countSinceLastBid = 0;
         while(countSinceLastBid !== game.players.length - 1) {
-            for (const player of game.players) {
+            // "In turn order, other players may top the high bid."
+            for (const player of game.eachPlayerOrder(data.issuer)) {
                 if (player === data.issuer || countSinceLastBid === game.players.length - 1) continue;
                 const possibleBids = [0];
                 for(const val of [highestBid + 1, highestBid + 3, highestBid + 5])
@@ -1799,7 +1800,7 @@ export function discardLootOrTakeDamageEffect(game: Game, damage: number): Async
         if(data.issuer instanceof Player === false) return false;
         const player = data.issuer;
         if(player.hand.length === 0) {
-            game.entityHandler.dealDamage(player, player, data.cardAndBox, damage);
+            game.entityHandler.takeDamage(player, data.cardAndBox, damage);
             return true;
         }
         const card = (await data.selectAndRecord(game, player, 1, 1, player.hand.cards, qq("pending.cardToDiscard"), data.serializedCardAndBox, true, true)).selected[0];
@@ -1829,7 +1830,7 @@ export function killCurrentPlayerEffect(game: Game): SyncEffectFunction {
 export function takeDamageAndAddCounterEffect(game: Game, damageAmount: number, counterAmount: number): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        game.entityHandler.dealDamage(data.issuer, data.issuer, data.cardAndBox, damageAmount,
+        game.entityHandler.takeDamage(data.issuer, data.cardAndBox, damageAmount,
             (data: EffectData) => 
             {
                 game.cardHandler.addToCounter(data.issuer, data.it, "normal", 1);
@@ -2256,7 +2257,7 @@ export function voteToDamagePlayersOrMonstersEffect(game: Game, damage: number):
         });
         for(const winner of winners)
         {
-            game.entityHandler.dealDamage(data.issuer, winner, data.cardAndBox, damage);
+            game.entityHandler.takeDamage(winner, data.cardAndBox, damage); // "takes x damage": dealt by the game
         }
         return true;
     };
@@ -2722,9 +2723,10 @@ export function healEffect(game: Game, amount: number): SyncEffectFunction {
 
 export function killAllXEffect(game: Game, x: "player" | "monster", excludeSelf: boolean = false): SyncEffectFunction {
     return (data: EffectData) => {
-        const set = x === "player" ? game.players : game.monsters;
-        // A monster's "each player dies" (e.g. Dogma) is a kill by the monster, not by the player who triggered it.
-        const killer = x === "player" && data.it instanceof MonsterCard && data.it.entity && !data.it.entity.isDead ? data.it.entity : data.issuer;
+        // Players die in turn order from the controller (rules, Each): put on the stack in reverse.
+        const set = x === "player" ? game.eachPlayerStackOrder(data.issuer) : game.monsters;
+        // "Each player / monster dies": the game kills them (rules, Destroy and Kill), not the ability's controller.
+        const killer = "game";
         for (const entity of set) {
             if(entity !== data.issuer || !excludeSelf)
                 game.entityHandler.kill(killer, entity, data.cardAndBox);
@@ -2748,17 +2750,21 @@ export function eachPlayerRollsXTimesEffect(game: Game, nbRolls: number, nbTreas
             const maxRoll = Math.max(...res.values());
             const minRoll = Math.min(...res.values());
 
-            for (const [player, total] of res.entries()) {
+            for (const player of game.eachPlayerOrder(data.issuer)) {
+                const total = res.get(player);
+                if (total === undefined) continue;
                 if(total === maxRoll)
                     game.gainTreasure(player, nbTreasure);
-                if(total === minRoll)
-                    game.entityHandler.kill(data.it.entity ?? player, player, data.cardAndBox);
                 game.gainCoins(player, nbCoins, data.it);
             }
+            // Deaths resolve in turn order: put on the stack in reverse.
+            for (const player of game.eachPlayerStackOrder(data.issuer))
+                if(res.get(player) === minRoll)
+                    game.entityHandler.kill("game", player, data.cardAndBox); // "dies": the game kills them
             return true;
         };
         passive.addPassiveEffectToStack(game, effect, data, "", data.visualEffectBox);
-        for (const player of game.players)
+        for (const player of game.eachPlayerOrder(data.issuer))
             for (let i = 0; i < nbRolls; i++)
                 rolls.push(game.rollDice(player, data.it));
         return true;
@@ -2767,7 +2773,7 @@ export function eachPlayerRollsXTimesEffect(game: Game, nbRolls: number, nbTreas
 
 export function killAllPlayer(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        for(const player of game.players)
+        for(const player of game.eachPlayerStackOrder(data.issuer))
             if(!player.isDead)
                 game.entityHandler.kill(data.issuer, player, data.cardAndBox);
         return true;
@@ -2776,7 +2782,7 @@ export function killAllPlayer(game: Game): SyncEffectFunction {
 
 export function eachPlayerLosesCoinsEffect(game: Game, amount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        for (const player of game.players) {
+        for (const player of game.eachPlayerOrder(data.issuer)) {
                 game.loseCoins(player, amount, true, "effect");
         }
         return true;
@@ -2990,7 +2996,7 @@ export function cancelAtIndexEffect(game: Game): SyncEffectFunction {
 
 export function playerWithCharaNamedLootX(game: Game, name: string, nbLoots: number): SyncEffectFunction {
     return (data: EffectData) => {
-        for(const player of game.players)
+        for(const player of game.eachPlayerOrder(data.issuer))
             if(player.character.name === name)
                 game.loot(player, nbLoots, "other");
         return true;
@@ -3007,7 +3013,8 @@ export function voteOnFirstDeath(game: Game): SyncEffectFunction {
             offTurnStart?.();
             offTurnStart = null;
         });
-        passive.onAnyEventEffect("on:death:after-penalty", [voteToKillPlayers(game, 1, true)], game, "", (ef: EffectData, eventData: any) => {
+        // No timing given: before the death penalty (rules, Player Death).
+        passive.onAnyEventEffect("on:death:before-penalty", [voteToKillPlayers(game, 1, true)], game, "", (ef: EffectData, eventData: OnDeathBeforePenaltyData) => {
             // Only player deaths count (monsters emit this event too), and only the first one each turn.
             if (!(eventData.eventIssuer instanceof Player) || triggeredThisTurn) return false;
             triggeredThisTurn = true;
@@ -3034,11 +3041,12 @@ export function voteToKillPlayers(game: Game, nbVotes: number, onlyLivingPlayers
 }
 
 // deal 1 damage to each other player.
-export function dealDamageToEachOtherPlayerEffect(game: Game, dmg: number): SyncEffectFunction {
+/** @param byGame "each other player takes x damage": dealt by the game (rules, Damage). */
+export function dealDamageToEachOtherPlayerEffect(game: Game, dmg: number, byGame: boolean = false): SyncEffectFunction {
     return (data: EffectData) => {
-        for (const player of game.players) {
+        for (const player of game.eachPlayerStackOrder(data.issuer)) {
             if (player !== data.issuer) {
-                game.entityHandler.dealDamage(data.issuer, player, data.cardAndBox, dmg);
+                game.entityHandler.dealDamage(byGame ? "game" : data.issuer, player, data.cardAndBox, dmg);
             }
         }
         return true;
@@ -3433,7 +3441,8 @@ export function preventDeathHealFullCancelAttackEffect(game: Game): SyncEffectFu
     };
 }
 
-export function dealRollDamageEffect(s: string, game: Game): SyncParsedEffect {
+/** "Roll- deal damage to them equal to the result" (dealt by you), or "they take damage equal to the result" (byGame). */
+export function dealRollDamageEffect(s: string, game: Game, byGame: boolean = false): SyncParsedEffect {
     return {
         effectFunction: (data: EffectData): boolean => {
             if (data.issuer instanceof Player === false) return false;
@@ -3443,7 +3452,7 @@ export function dealRollDamageEffect(s: string, game: Game): SyncParsedEffect {
             const roll = game.rollDice(data.issuer, data.it);
             roll.attachEffect([...Array(6).keys()].map((i) =>
                 (data: EffectData): boolean => {
-                    game.entityHandler.dealDamage(data.issuer, data.next as Entity, data.cardAndBox, i + 1);
+                    game.entityHandler.dealDamage(byGame ? "game" : data.issuer, data.next as Entity, data.cardAndBox, i + 1);
                     return true;
                 }), data.it, [target]);
             return true;
@@ -3466,7 +3475,7 @@ export function takeDamageGainCoinsEffect(s: string, damage: number, coins: numb
             }
             return false;
         }
-        game.entityHandler.dealDamage(data.issuer, data.issuer, data.cardAndBox, damage, callback);
+        game.entityHandler.takeDamage(data.issuer, data.cardAndBox, damage, callback);
         return true;
     };
 }
@@ -3574,7 +3583,7 @@ export function revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect(game: Game):
         })));
         if(target.trinket || target.effectOutcomes.some(outcome => outcome.includes("Ambush")))
             return false;
-        for(const player of game.players) {
+        for(const player of game.eachPlayerOrder(data.issuer)) {
             const copy = game.cardHandler.copyCard(target) as LootCard;
             // A player who can't play it (no legal target) or declines doesn't play the copy.
             if(TargetBuilder.validTargetExists(game, player, copy, "tap") !== true) continue;
@@ -3637,7 +3646,7 @@ export function nonActivePlayerHelpFight(game: Game): SyncEffectFunction {
                     game.entityHandler.entityRewards(eventIssuer, helper, false, "other")
                     return true;
                 };
-                passive.addPassiveEffectToStack(game, effect, data, `${helper.id} also gains rewards from killing ${target.id}.`);
+                passive.addPassiveEffectToStack(game, effect, data, `${helper.id} also gains rewards from killing ${target === "game" ? "it" : target.id}.`);
                 cleanup();
             });
             // resolveDeath marks the monster dead before ending combat, so a dead monster is handled by offDeath.
@@ -3712,7 +3721,7 @@ export function eachPlayerMayDiscardOrTakeDamageEffect(game: Game, damage: numbe
             return true;
         passive.addPassiveEffectToStack(game, eachPlayerMayDiscardOrTakeDamageEffect(game, damage, repeatUntil, state, unchangedRounds), data, `Each player may discard a card or take ${damage} damage until there are ${repeatUntil} players left alive.`);
         let choices = [];
-        for (const player of game.players) {
+        for (const player of game.eachPlayerOrder(data.issuer)) {
             if (player.isDead) continue;
             choices.push(
                 {
@@ -3721,9 +3730,10 @@ export function eachPlayerMayDiscardOrTakeDamageEffect(game: Game, damage: numbe
                 });
         }
         await Promise.all(choices.map(async (c) => c.promise));
-        for (const { player, promise } of choices) {
+        // Damage resolves in turn order: put on the stack in reverse.
+        for (const { player, promise } of choices.toReversed()) {
             if ((await promise).selected.length === 0) {
-                game.entityHandler.dealDamage(player, player, {card: data.cardAndBox.card, visualEffectBox: null as any}, damage);
+                game.entityHandler.takeDamage(player, {card: data.cardAndBox.card, visualEffectBox: null as any}, damage);
             }else{
                 game.cardHandler.discardFromHandAtIndex(player, player.hand.cards.indexOf((await promise).selected[0] as LootCard));
             }
@@ -3749,7 +3759,7 @@ export function deathTargetEffect(game: Game, sets: ("player" | "monster")[][] =
                 if(setText.includes("monster")) set.push(...game.monsters.filter((m) => m.isDead === false));
                 const target = await data.selectAndRecord(game, issuer as Player, 1, 1, set, qq("pending.targetToKill"), data.serializedCardAndBox, true, true);
                 if(target.selected.length === 0) return false;
-                game.entityHandler.death(target.selected[0] as Entity, issuer,data.cardAndBox);
+                game.entityHandler.death(target.selected[0] as Entity, "game", data.cardAndBox); // "that player dies": the game kills them
             }
             return true;
         }
@@ -3760,7 +3770,7 @@ export function deathTargetEffect(game: Game, sets: ("player" | "monster")[][] =
 
 export function dieEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        game.entityHandler.death(data.issuer, data.issuer,data.cardAndBox);
+        game.entityHandler.death(data.issuer, "game", data.cardAndBox); // "you die": the game kills you
         return true;
     };
 }
@@ -3810,7 +3820,7 @@ export function conditionalLootBasedOnCountersEffect(game: Game, amountToLoot: n
 
 export function eachPlayerGainsCoinsEffect(game: Game, amount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        for (const player of game.players) {
+        for (const player of game.eachPlayerOrder(data.issuer)) {
             game.gainCoins(player, amount, data.it);
         }
         return true;
@@ -3819,7 +3829,7 @@ export function eachPlayerGainsCoinsEffect(game: Game, amount: number): SyncEffe
 
 export function eachPlayerLootsEffect(game: Game, amount: number, includeIssuer: boolean = true): SyncEffectFunction {
     return (data: EffectData) => {
-        for (const player of game.players) {
+        for (const player of game.eachPlayerOrder(data.issuer)) {
             if(includeIssuer || player !== data.issuer)
                 game.loot(player, amount);
         }
@@ -3884,20 +3894,22 @@ export function addOrRemoveCounterOnCardEffect(game: Game, amount: number, type:
     };
 }
 
-export function dealDamageToEachPlayerEffect(game: Game, amount: number, includeActivePlayer: boolean = true): SyncEffectFunction {
+/** @param byGame "each player takes x damage": dealt by the game (rules, Damage), not by the ability's controller. */
+export function dealDamageToEachPlayerEffect(game: Game, amount: number, includeActivePlayer: boolean = true, byGame: boolean = false): SyncEffectFunction {
     return (data: EffectData) => {
-        for (const player of game.players) {
+        for (const player of game.eachPlayerStackOrder(data.issuer)) {
             if (!includeActivePlayer && player === game.currentPlayer) continue;
-            game.entityHandler.dealDamage(data.issuer, player, data.cardAndBox, amount);
+            game.entityHandler.dealDamage(byGame ? "game" : data.issuer, player, data.cardAndBox, amount);
         }
         return true;
     };
 }
 
-export function dealDamageToEachMonsterEffect(game: Game, amount: number): SyncEffectFunction {
+/** @param byGame "each monster takes x damage": dealt by the game (rules, Damage). */
+export function dealDamageToEachMonsterEffect(game: Game, amount: number, byGame: boolean = false): SyncEffectFunction {
     return (data: EffectData) => {
         for (const monster of [...game.monsters]) {
-            game.entityHandler.dealDamage(data.issuer, monster, data.cardAndBox, amount);
+            game.entityHandler.dealDamage(byGame ? "game" : data.issuer, monster, data.cardAndBox, amount);
         }
         return true;
     };
@@ -3905,12 +3917,13 @@ export function dealDamageToEachMonsterEffect(game: Game, amount: number): SyncE
 
 export function dealDamageToEachMonsterAndPlayerEffect(game: Game, amount: number, includeActivePlayer: boolean = true): SyncEffectFunction {
     return (data: EffectData) => {
-        for (const monster of [...game.monsters]) {
-            game.entityHandler.dealDamage(data.issuer, monster, data.cardAndBox, amount);
-        }
-        for (const player of game.players) {
+        // Monsters first, then players in turn order (rules, Each): put on the stack in reverse.
+        for (const player of game.eachPlayerStackOrder(data.issuer)) {
             if (!includeActivePlayer && player === game.currentPlayer) continue;
             game.entityHandler.dealDamage(data.issuer, player, data.cardAndBox, amount);
+        }
+        for (const monster of [...game.monsters]) {
+            game.entityHandler.dealDamage(data.issuer, monster, data.cardAndBox, amount);
         }
         return true;
     };
@@ -3932,7 +3945,7 @@ export function chooseOneOfListEffect(game: Game, selectors: TargetsSelector, se
 export function takeDamageEffect(game: Game, amount: number, CurrentPlayerIfIssuerIsMonster: boolean = false): SyncEffectFunction {
     return (data: EffectData) => {
         const issuer = CurrentPlayerIfIssuerIsMonster && data.issuer instanceof Monster ? game.currentPlayer : data.issuer;
-        game.entityHandler.dealDamage(issuer, issuer, data.cardAndBox, amount);
+        game.entityHandler.takeDamage(issuer, data.cardAndBox, amount);
         return true;
     };
 }
@@ -3961,9 +3974,10 @@ export function discardHandEffect(game: Game): SyncEffectFunction {
     };
 }
 
-export function dealDamageToTargetEffect(game: Game, amount: number, selectionOnResolve: false, selectors: TargetsSelector[], issuerType: "issuer" | "current"): SyncEffectFunction
-export function dealDamageToTargetEffect(game: Game, amount: number, selectionOnResolve: boolean, selectors: TargetsSelector[], issuerType: "issuer" | "current"): AsyncEffectFunction
-export function dealDamageToTargetEffect(game: Game, amount: number, selectionOnResolve: boolean = false, selectors: TargetsSelector[] = [], issuerType: "issuer" | "current" = "issuer"): EffectFunction {
+/** @param byGame "that player takes x damage": dealt by the game (rules, Damage), not by the ability's controller. */
+export function dealDamageToTargetEffect(game: Game, amount: number, selectionOnResolve: false, selectors: TargetsSelector[], issuerType: "issuer" | "current", byGame?: boolean): SyncEffectFunction
+export function dealDamageToTargetEffect(game: Game, amount: number, selectionOnResolve: boolean, selectors: TargetsSelector[], issuerType: "issuer" | "current", byGame?: boolean): AsyncEffectFunction
+export function dealDamageToTargetEffect(game: Game, amount: number, selectionOnResolve: boolean = false, selectors: TargetsSelector[] = [], issuerType: "issuer" | "current" = "issuer", byGame: boolean = false): EffectFunction {
     return async (data: EffectData) => {
         let target = data.next;
         const issuer = issuerType === "current" ? game.currentPlayer : data.issuer;
@@ -3985,7 +3999,7 @@ export function dealDamageToTargetEffect(game: Game, amount: number, selectionOn
         }
         if(!(target instanceof Entity))
             throw new GameError(`Invalid target for dealDamageToTargetEffect (${target}), all: ${data.targets}, source: ${data.it.slug}, issuer: ${issuer.id}, resolve on: ${selectionOnResolve}, selectors: ${selectors.length}`, toSerializedTranslation("error.behaviorError", { error: `Invalid target for dealDamageToTargetEffect (${target}), all: ${data.targets}, source: ${data.it.slug}, issuer: ${issuer.id}, resolve on: ${selectionOnResolve}, selectors: ${selectors.length}`}));
-        game.entityHandler.dealDamage(data.issuer, target, data.cardAndBox, amount);
+        game.entityHandler.dealDamage(byGame ? "game" : data.issuer, target, data.cardAndBox, amount);
         return true;
     };
 }
@@ -4159,7 +4173,7 @@ export function returnThisLootToHand(game: Game): SyncEffectFunction {
 export function eachOtherPlayerLootsGivesYouOneEffect(game: Game, amount: number): AsyncEffectFunction {
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        for (const player of game.players) {
+        for (const player of game.eachPlayerOrder(data.issuer)) {
             if (player !== data.issuer) {
                 const choice = (await data.selectAndRecord(game, player, 1, 1, [qq("common.yes"), qq("common.no")], qq("pending.doYouWantToLootCards", { value: amount, player: data.issuer.id }), data.serializedCardAndBox, true, true)).selected[0];
                 if(choice !== undefined && choice.key === "common.yes")

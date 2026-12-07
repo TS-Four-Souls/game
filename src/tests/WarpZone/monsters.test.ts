@@ -605,7 +605,7 @@ describe("Warp Zone Treasures", () => {
         expect(game.stack.peek() instanceof DamageOnStack).toBe(true);
         const damage = game.stack.peek() as DamageOnStack;
         expect(damage.damage[0]!).toBe(3);
-        expect(damage.from).toBe(mob);
+        expect(damage.from).toBe("game"); // "each player takes 3 damage": dealt by the game
         game.entityHandler.addHealth(player1, 10, "other");
         game.entityHandler.addHealth(player2, 10, "other");
         await game.resolveEntireStack();

@@ -1,5 +1,5 @@
-import type { StackReorderingInfo as ApiStackReorderingInfo, DamageOnStackJson, DeathOnStackJson, DiceRollJson, DiceWillRollJson, StackElementJson, LootStepJson, EffectOnStackJson, LootCardOnStackJson, VisualEffectBox, EndOfTurnJson } from "@/shared/api";
-import type { Entity } from "./entities/entity";
+import type { StackReorderingInfo as ApiStackReorderingInfo, DamageDealerType, DamageOnStackJson, DeathOnStackJson, DiceRollJson, DiceWillRollJson, StackElementJson, LootStepJson, EffectOnStackJson, LootCardOnStackJson, VisualEffectBox, EndOfTurnJson } from "@/shared/api";
+import type { DamageDealer, Entity } from "./entities/entity";
 import { type Game } from "./game";
 import { GameError } from "@/models/GameError";
 import { EffectData, LootCard, Card, type EffectFunction, MonsterCard } from "./cards";
@@ -380,18 +380,44 @@ export class DiceRoll extends StackElement {
   }
 }
 
+/**
+ * JSON of who deals damage or kills. The game ("X takes damage", "X dies") is shown with the identity of the card
+ * whose ability it is (e.g. XVI The Tower).
+ */
+function dealerJson(dealer: DamageDealer, source: DamageSource): DamageDealerType {
+  if (dealer !== "game") return dealer.json;
+  const card = source instanceof DiceRoll ? source.card : source.card;
+  return {
+    type: "game",
+    color: "#808080",
+    nameKey: card?.nameKey ?? toSerializedTranslation("common.content", { content: "Game" }),
+    slug: card?.slug ?? "game",
+    globalId: card?.globalId ?? -1,
+    orientation: card?.type === "room" ? "landscape" : "portrait",
+  };
+}
+
+/** Name of who deals damage or kills, for the logs. */
+function dealerName(dealer: DamageDealer): string {
+  return dealer === "game" ? "The game" : dealer.id;
+}
+
 export class DamageOnStack extends StackElement {
 
-  from: Entity;
+  from: DamageDealer;
   receiver: Entity;
   damage: number[];
   _source: DamageSource;
   _targets: any[] = [];
   _effect: EffectFunction | null = null;
+  /** Who the attached effect belongs to, if not the dealer (e.g. the game deals "take x damage and gain x¢"). */
+  _effectIssuer: Entity | null = null;
   game: Game;
+  /** Combat damage (from an attack roll): "deals combat damage" abilities trigger when it is dealt, as it resolves. */
+  combat: boolean = false;
 
   constructor(
-    from: Entity,
+    from: DamageDealer,
     receiver: Entity,
     damage: number[],
     source: DamageSource,
@@ -404,8 +430,9 @@ export class DamageOnStack extends StackElement {
     this._source = source;
     this.game = game;
   }
-  attachEffect(effect: EffectFunction, source: DamageSource, targets: any[] = []): void {
+  attachEffect(effect: EffectFunction, source: DamageSource, targets: any[] = [], issuer: Entity | null = null): void {
     this._effect = effect;
+    this._effectIssuer = issuer;
     this._source = source;
     this._targets = targets;
   }
@@ -413,9 +440,10 @@ export class DamageOnStack extends StackElement {
   async onResolve(): Promise<void> {
     if(this._effect) {
       const card = this._source.card!;
-      if(this.from instanceof Player === false)
+      const from = this._effectIssuer ?? this.from;
+      if(from instanceof Player === false)
         throw new GameError("Damage effect issuer is not a player", toSerializedTranslation("error.behaviorError", { error: "Damage effect issuer is not a player" }));
-      await this._effect(new EffectData(card, () => this.from, [this, this._targets]));
+      await this._effect(new EffectData(card, () => from, [this, this._targets]));
     }
   }
   override get json(): DamageOnStackJson {
@@ -423,7 +451,7 @@ export class DamageOnStack extends StackElement {
     const box = this._source instanceof DiceRoll ? undefined : this._source.visualEffectBox;
     return {
       type: "damage",
-      from: this.from.json, 
+      from: dealerJson(this.from, this._source),
       receiver: this.receiver.json, 
       damage: this.damage[0]!, 
       source: sourceName,
@@ -432,20 +460,20 @@ export class DamageOnStack extends StackElement {
     };
   }
   override get debugLogs(): string {
-    return `${this.from.id} deals ${this.damage[0]} damage to ${this.receiver.id} (${this.receiver.currentHealthPoints})HP with source ${this._source instanceof DiceRoll ? "Dice Roll" : this._source.card.name} (Targets: ${TargetBuilder.convertToSelectionItems(this._targets)})`;
+    return `${dealerName(this.from)} deals ${this.damage[0]} damage to ${this.receiver.id} (${this.receiver.currentHealthPoints})HP with source ${this._source instanceof DiceRoll ? "Dice Roll" : this._source.card.name} (Targets: ${TargetBuilder.convertToSelectionItems(this._targets)})`;
   }
 };
 
 export class DeathOnStack extends StackElement {
 
   receiver: Entity;
-  from: Entity;
+  from: DamageDealer;
   source: DamageSource; 
   game: Game;
 
   constructor(
     receiver: Entity,
-    from: Entity,
+    from: DamageDealer,
     source: DamageSource,
     game: Game
   ) {
@@ -471,7 +499,7 @@ export class DeathOnStack extends StackElement {
     return {
       type: "death",
       receiver: this.receiver.json,
-      from: this.from.json,
+      from: dealerJson(this.from, this.source),
       source: sourceName,
       visualEffectBox: box,
       ...super.baseJson,
@@ -479,7 +507,7 @@ export class DeathOnStack extends StackElement {
   }
   override get debugLogs(): string {
     const sourceName = this.source instanceof DiceRoll ? "Dice Roll" : this.source.card.name;
-    return `${this.from.id} kills ${this.receiver.id} with source ${sourceName}`;
+    return `${dealerName(this.from)} kills ${this.receiver.id} with source ${sourceName}`;
   }
 };
 

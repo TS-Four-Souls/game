@@ -605,16 +605,32 @@ describe("Four Souls+2 Treasures", () => {
         await game.actions.declareAttackOnEntity(player1, game.encounters.monsterIn(0)!);
         game.random = () => 0.99;
         game.actions.attackRoll(player1);
-        await game.actions.resolveStack();
+        await game.actions.resolveStack(); // the roll: combat damage on the stack
         game.select = (_issuer, _min, _max, opts, _optional) => {
             return { selected: [game.encounters.monsterIn(1)!], remaining: [] } as any;
         }
-        await game.actions.resolveStack();
+        await game.actions.resolveStack(); // the combat damage is dealt: The Wiz triggers
+        await game.actions.resolveStack(); // The Wiz's ability
         const next = game.stack.peek() as DamageOnStack;
         expect(next).not.toBeNull();
         expect(next).toBeInstanceOf(DamageOnStack);
         expect(next.receiver).toEqual(game.encounters.monsterIn(1)!);
         expect(next.from).toEqual(player1);
+    });
+
+    it("fsp2-the_wiz - prevented combat damage isn't dealt: no trigger", async () => {
+        const card1 = game.obtainCard("fsp2-the_wiz") as TreasureCard;
+        game.cardHandler.addInPlay(player1, card1);
+        const target = game.encounters.monsterIn(0)!;
+        game.emitter.on("on:damage:would-take", (e) => { if (e.eventIssuer === target) e.damageArray[0] = 0; });
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, target);
+        game.random = () => 0.99;
+        game.actions.attackRoll(player1);
+        await game.actions.resolveStack(); // the roll: combat damage on the stack
+        expect(game.stack.peek()).toBeInstanceOf(DamageOnStack);
+        await game.actions.resolveStack(); // prevented
+        expect(game.stack.isEmpty()).toBe(true);
     });
 
     it("fsp2-abaddon - +3 [ATK], Each time you take damage, die!", async () => {

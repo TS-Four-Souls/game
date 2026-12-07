@@ -188,7 +188,7 @@ export function preventDeathGainTreasureCancelAttackAndHealEffect(game: Game, x:
 
 export function eachPlayerRollLowestOrTiedForLowestDiesEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        const targets = game.players.filter(p => !p.isDead);
+        const targets = game.eachPlayerOrder(data.issuer).filter(p => !p.isDead);
         const dices:DiceRoll[] = [];
         if(data.issuer instanceof Monster === false)
             throw new GameError("eachPlayerRollLowestOrTiedForLowestDiesEffect can only be applied when the issuer is a monster.",
@@ -196,8 +196,9 @@ export function eachPlayerRollLowestOrTiedForLowestDiesEffect(game: Game): SyncE
         const effect:EffectFunction = (effectData: EffectData) => {
             const lowestValue = Math.min(...dices.map(d => d.value));
             const playersToDie = dices.filter((dice) => dice.value === lowestValue).map(d => d.issuer);
-            for(const player of playersToDie) {
-                game.entityHandler.kill(data.issuer, player, data.cardAndBox);
+            // Deaths resolve in turn order: put on the stack in reverse.
+            for(const player of game.eachPlayerStackOrder(data.issuer).filter(p => playersToDie.includes(p))) {
+                game.entityHandler.kill("game", player, data.cardAndBox); // "dies": the game kills them
             }
             return true;
         }
@@ -360,7 +361,7 @@ export function OnDamageByActivePlayerRollDealDamageEffect(game: Game, numbers: 
                         for(let i=0; i < ranges.length; i++) {
                             if(n >= ranges[i]![0]! && n <= ranges[i]![1]!) {
                                 for (const t of groups[i]!) {
-                                    game.entityHandler.dealDamage(data.issuer as Entity, t as Entity, data.cardAndBox, dmgs[i]!);
+                                    game.entityHandler.takeDamage(t as Entity, data.cardAndBox, dmgs[i]!); // "they / each player / this take(s) x damage"
                                 }
                             }
                         }
@@ -512,6 +513,7 @@ export function noCombatDamageOnAttackRollEffect(game: Game, rollValues: number[
             const { eventIssuer, target, source, damageArray } = eventData;
             if(source instanceof Card) return;
             if (data.issuer !== eventIssuer) return;
+            if (target === "game") return; // combat damage: never dealt by the game
             const roll = source as DiceRoll;
             if(!rollValues.includes(roll.value)) return;
             const player = target instanceof Player ? target : eventIssuer;
@@ -891,6 +893,7 @@ export function onlyTakesCombatDamageOnAttackRollEffect(game: Game, values: numb
             if (data.issuer !== eventIssuer) return;
             if(!(source instanceof DiceRoll)) return;
             if(source.attackRoll !== true) return;
+            if (target === "game") return; // combat damage: never dealt by the game
             if(target.attackDiceModifier + ((target as Player).diceModifier || 0 ) + 1 > Math.max(...values)) 
             {
                 const effect = (effectData: EffectData): boolean => {
@@ -1406,10 +1409,11 @@ export function killPlayerToTheEffect(game: Game, direction: "left" | "right"): 
     };
 }
 
-export function dealDamageToPlayerToTheEffect(game: Game, damage: number, direction: "left" | "right"): SyncEffectFunction {
+/** @param byGame "the player to your left takes x damage": dealt by the game (rules, Damage). */
+export function dealDamageToPlayerToTheEffect(game: Game, damage: number, direction: "left" | "right", byGame: boolean = false): SyncEffectFunction {
     return (data: EffectData) => {
         const player = game.getPlayerToThe(direction);
-        game.entityHandler.dealDamage(data.issuer as Entity, player as Entity, data.cardAndBox, damage);
+        game.entityHandler.dealDamage(byGame ? "game" : data.issuer as Entity, player as Entity, data.cardAndBox, damage);
         return true;
     };
 }
@@ -1417,9 +1421,9 @@ export function dealDamageToPlayerToTheEffect(game: Game, damage: number, direct
 export function playersWithMostItemsDieEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         const maxItems = Math.max(...game.players.map(p => p.inPlay.length));
-        const playersToDie = game.players.filter(p => p.inPlay.length === maxItems && !p.isDead);
+        const playersToDie = game.eachPlayerStackOrder(data.issuer).filter(p => p.inPlay.length === maxItems && !p.isDead);
         for (const player of playersToDie) {
-            game.entityHandler.kill(player, player, data.cardAndBox);
+            game.entityHandler.kill("game", player, data.cardAndBox); // "dies": the game kills them
         }
         return true;
     };

@@ -1062,10 +1062,9 @@ describe("Four Souls+2 Eternal Items", () => {
         game.actions.declareAttackOnEntity(player1, game.monsters[0]!);
         game.random = () => 0.99; // Roll only 6
         game.actions.attackRoll(player1);
-        await game.actions.resolveStack();
-        await game.actions.resolveStack();
-        await game.actions.resolveStack();
-        await game.actions.resolveStack();
+        // Attack roll, combat damage (Book of Virtues triggers once it is dealt), its ability, its roll, its damage.
+        for (let i = 0; i < 10 && !game.stack.isEmpty(); i++)
+            await game.actions.resolveStack();
         expect(player1.currentHealthPoints).toBe(player1.healthPoints - 1);
 
     });

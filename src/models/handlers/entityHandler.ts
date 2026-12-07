@@ -12,7 +12,7 @@ import {
 } from "@/models/effects/activeEffect";
 import { addPassiveEffectToStack } from "@/models/effects/passiveEffect";
 import { Animated } from "@/models/entities/animated";
-import { Entity } from "@/models/entities/entity";
+import { Entity, type DamageDealer } from "@/models/entities/entity";
 import { Monster } from "@/models/entities/monster";
 import { Player } from "@/models/entities/player";
 import { Game } from "@/models/game";
@@ -134,7 +134,7 @@ export class EntityHandler {
 
   ////////////////////////////////////// Death Handler //////////////////////////////////////
   /** Shortcut to queue death for an entity from a given source. */
-  kill(killer: Entity, entity: Entity, source: DamageSource): void {
+  kill(killer: DamageDealer, entity: Entity, source: DamageSource): void {
     this.game.assert.gameOngoing();
     if(this.game.assert.isAlive(entity, false) !== true
       || this.game.assert.entityIsInPlay(entity, false) !== true
@@ -147,10 +147,8 @@ export class EntityHandler {
    * It can be override by a specific passive effect.
    */
   async deathPenalty(player: Player, values: DeathPenaltyValues): Promise<void> {
-    // remove coins.
-    // obtain set of items that can be lost.
-    
-    const lostCoins = this.game.loseCoins(player, values.nbCoinsToLose, true, "death");
+    // Rules (Player Death): destroy an item, discard a loot card, lose 1¢, then deactivate. The choices are made first,
+    // so replacement effects (on:death:penalty) see the whole penalty.
     let lootCardsToLose: LootCard[] = [];
     let itemsToLose: ItemCard[] = await this.game.deathPenaltyItems(player, values.nbItemsToLose);
     // If at least one item can be lost, ask the player to select one.
@@ -163,14 +161,11 @@ export class EntityHandler {
             : toSerializedTranslation("pending.chooseLootCardToLose"), "death", true)
       ).selected;
     }
-    // discharge every items. 
-    for (const item of player.inPlay)
-      if (item.hasTapEffect()) item.charged = false;
-    player.character.charged = false;
+    const coinsToLose = this.game.coinsThatWouldBeLost(player, values.nbCoinsToLose, "death");
 
     const deathPenaltyData = {
       eventIssuer: player,
-      coinsLost: lostCoins,
+      coinsLost: coinsToLose,
       itemsLost: itemsToLose,
       lootCardsLost: lootCardsToLose,
     };
@@ -193,13 +188,20 @@ export class EntityHandler {
         this.game.cardHandler.discardFromHandAtIndex(player, player.hand._hand.indexOf(loot), "death");
       }
     }
+    // The ¢ leave the player even if an ability gains them instead (it set coinsLost to 0 when it took them).
+    if (coinsToLose > 0)
+      this.game.loseCoins(player, coinsToLose, true, "death");
+    // Deactivate each object they control with a tap ability.
+    for (const item of player.inPlay)
+      if (item.hasTapEffect()) item.charged = false;
+    player.character.charged = false;
     this.game.dispatch();
   }
 
   /**
    * Queues a death resolution sequence for an entity.
    */
-  death(receiver: Entity, from: Entity, source: DamageSource): void {
+  death(receiver: Entity, from: DamageDealer, source: DamageSource): void {
     this.game.assert.gameOngoing();
     if(this.game.assert.entityIsInPlay(receiver, false) !== true) return;
     if (receiver.isDead) return;
@@ -279,7 +281,7 @@ export class EntityHandler {
    * Resolves a pending death and its before/after trigger windows.
    * Should only be called by DeathOnStack objects.
    */
-  async resolveDeath(receiver: Entity, from: Entity, source: DamageSource): Promise<void> {
+  async resolveDeath(receiver: Entity, from: DamageDealer, source: DamageSource): Promise<void> {
     if(this.game.assert.isAlive(receiver, false) !== true
       || this.game.assert.entityIsInPlay(receiver, false) !== true)
       return;// if the receiver is not alive or not in play anymore, do nothing.
@@ -288,8 +290,17 @@ export class EntityHandler {
       this.game.gameParameters.timer.value -= 1; // reset timer if the current player dies.
       this.game.verifyTimerLosingCondition();
     }
+    if (receiver instanceof Player) {
+      // Rules (Player Death): the dying player's purchase and attack declarations stop and their attack is cancelled
+      // before anything else, death triggers included.
+      if (receiver.isEngagedInCombat)
+        this.endCombat();
+      receiver.clearAttackRequirement();
+      this.game.actions.cancelPurchase(receiver, true);
+    }
     const stackIds = this.game.stack.currentStackIds;
     const values: DeathPenaltyValues = new DeathPenaltyValues(this.game.gameParameters);
+    const turnId = this.game.turnHandler.numberOfTurnsSinceBeginning;
 
     this.game.emit("on:death:before-penalty", {
       eventIssuer: receiver,
@@ -319,8 +330,7 @@ export class EntityHandler {
         player.clearAttackRequirement(receiver);
       }
       if (receiver instanceof Player) {
-        receiver.clearAttackRequirement(); // clear any forced attack constraints on this.game player.
-        this.game.actions.cancelPurchase(receiver, true);
+        receiver.clearAttackRequirement(); // a requirement added by a death trigger meanwhile
         if (values.paysPenalty)
           await this.deathPenalty(receiver, values);
       } else if (receiver instanceof Monster) {
@@ -357,13 +367,20 @@ export class EntityHandler {
         source: source,
       });
       this.game.dispatch();
-      const turnId = this.game.turnHandler.numberOfTurnsSinceBeginning;
       if(receiver instanceof Player && this.game.currentPlayer === receiver && !this.game.isEndPhase)
         await this.game.executeWhenStackEmpty(async () => {
           if(this.game.turnHandler.numberOfTurnsSinceBeginning === turnId )
             await this.game.endTurn();});
-    }, true, () => receiver.undoDeath() // cancelled before paying penalties: no penalty, no rewards, no death triggers.
-    ).catch((error) => {
+    }, true, () => {
+      // Cancelled before paying penalties (e.g. "cancel everything"): no penalty, no rewards, no after-death triggers.
+      receiver.undoDeath();
+      // The dying active player's turn still ends (End step), once what is left resolves.
+      if (receiver instanceof Player && this.game.currentPlayer === receiver)
+        this.game.scheduleWhenStackEmpty(async () => {
+          if (this.game.turnHandler.numberOfTurnsSinceBeginning === turnId && !this.game.isEndPhase)
+            await this.game.endTurn();
+        });
+    }).catch((error) => {
       console.error("Failed to resolve death follow-up", error);
     });
     await this.game.resolveCallbacks();
@@ -453,7 +470,8 @@ export class EntityHandler {
     }
   }
   /**
-   * Routes combat damage through triggers then queues stack damage.
+   * Queues combat damage on the stack. Its "deals combat damage" triggers fire when it is dealt (resolveDamageOnStack),
+   * not if it is prevented or removed from the stack.
    */
   dealCombatDamage(
     dealer: Entity,
@@ -467,30 +485,20 @@ export class EntityHandler {
       this.endCombat();
       return;
     }
-    const content = {
-        eventIssuer: dealer, // The dealer is the one dealing combat damage
-        target: receiver,
-        source: source,
-        damage,
-      }
-    this.dealDamage(dealer, receiver, source, damage);
-    this.game.emit("on:combatdamage:dealt", content);
-    if (receiver instanceof Player) {
-      this.game.emit("on:combatdamage:dealt:to-player", content);
-    } else if (receiver instanceof Monster) {
-      this.game.emit("on:combatdamage:dealt:to-monster", content);
-    }
+    this.dealDamage(dealer, receiver, source, damage, undefined, [], true);
   }
   /**
    * Pushes damage on stack and opens the "would take damage" window.
    */
   dealDamage(
-    dealer: Entity,
+    dealer: DamageDealer,
     receiver: Entity,
     source: DamageSource,
     damage: number,
     callback?: (data: EffectData) => boolean,
-    callbackTargets: any[] = []
+    callbackTargets: any[] = [],
+    combat: boolean = false,
+    callbackIssuer: Entity | null = null
   ): void {
     if (damage <= 0) return;
 
@@ -503,10 +511,19 @@ export class EntityHandler {
       source,
       this.game
     );
+    damageOnStack.combat = combat;
     if (callback) {
-      damageOnStack.attachEffect(callback, source, callbackTargets);
+      damageOnStack.attachEffect(callback, source, callbackTargets, callbackIssuer);
     }
     this.game.addToStack(damageOnStack);
+  }
+
+  /**
+   * "X takes damage": the game deals it (rules, Damage), unlike "deal x damage", dealt by the ability's controller.
+   * The callback (e.g. "take x damage and gain x¢") is the receiver's.
+   */
+  takeDamage(receiver: Entity, source: DamageSource, damage: number, callback?: (data: EffectData) => boolean): void {
+    this.dealDamage("game", receiver, source, damage, callback, [], false, receiver);
   }
 
   // on health loss trigger can be added here. Be careful, in case of pay HP to verify that all the HP are actually lost.
@@ -514,7 +531,7 @@ export class EntityHandler {
    * Applies raw damage to an entity's health pool.
    */
   healthLoss(
-    dealer: Entity,
+    dealer: DamageDealer,
     receiver: Entity,
     source: DamageSource,
     damage: number,
@@ -535,11 +552,11 @@ export class EntityHandler {
     const elem = this.game.stack.peek() as DamageOnStack;
     if (!elem || !(elem instanceof DamageOnStack)) return;
 
-    const dealer: Entity = elem.from;
+    const dealer: DamageDealer = elem.from;
     const receiver: Entity = elem.receiver;
     const source: DamageSource = elem._source;
     const stackIds = this.game.stack.currentStackIds;
-    if ((elem._source instanceof DiceRoll && (elem.receiver.isEngagedInCombat === false && elem.from.isEngagedInCombat === false))
+    if ((elem._source instanceof DiceRoll && (elem.receiver.isEngagedInCombat === false && (elem.from === "game" || elem.from.isEngagedInCombat === false)))
       || !this.entities.includes(receiver)
     ) 
       {
@@ -584,6 +601,15 @@ export class EntityHandler {
           source: source,
           damage: damage,
         });
+        if (elem.combat) {
+          // Combat damage is dealt now (rules, Attacking): not when it was put on the stack, nor if it was prevented.
+          const content = { eventIssuer: dealer, target: receiver, source, damage };
+          this.game.emit("on:combatdamage:dealt", content);
+          if (receiver instanceof Player)
+            this.game.emit("on:combatdamage:dealt:to-player", content);
+          else if (receiver instanceof Monster)
+            this.game.emit("on:combatdamage:dealt:to-monster", content);
+        }
         if(receiver instanceof Player)
           receiver.stats.nbDamageTaken += damage;
         if(dealer instanceof Player)

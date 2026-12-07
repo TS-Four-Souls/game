@@ -498,7 +498,9 @@ describe("Known bugs that have be corrected", () => {
         expect(player1.currentHealthPoints).toBe(1);
 
         game.entityHandler.kill(player1, player1, {card: pain, visualEffectBox: undefined});
-        await game.actions.resolveStack(); // death on stack
+        await game.actions.resolveStack(); // death on stack: the curse's "when you die, put this into discard" triggers
+        expect(player1.curses.length).toBe(1);
+        await game.actions.resolveStack(); // the curse trigger, before the death penalty
         expect(player1.curses.length).toBe(0);
 
         await game.actions.resolveStack();

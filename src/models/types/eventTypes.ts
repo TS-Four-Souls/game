@@ -1,7 +1,7 @@
 import type { SerializedTranslation, CounterType } from '@/shared/api';
 import type { Card, CharacterCard, ItemCard, LootCard, RoomCard } from '../cards';
 import { Animated } from "../entities/animated";
-import type { Entity } from '../entities/entity';
+import type { DamageDealer, Entity } from '../entities/entity';
 import type { Monster } from '../entities/monster';
 import type { Player } from '../entities/player';
 import { DeathPenaltyValues } from '../handlers/deathHandler';
@@ -16,7 +16,7 @@ export type RechargeReason = Card | "rechargeStep" | "other";
 /** Data emitted when an entity is about to die (can be prevented) */
 export interface OnDeathWouldDeathData {
   eventIssuer: Entity;
-  target: Entity;
+  target: DamageDealer;
   source: DamageSource;
   deathOnStack: DeathOnStack;
 }
@@ -24,7 +24,7 @@ export interface OnDeathWouldDeathData {
 /** Data emitted before death penalty is applied */
 export interface OnDeathBeforePenaltyData {
   eventIssuer: Entity;
-  target: Entity;
+  target: DamageDealer;
   source: DamageSource;
   values: DeathPenaltyValues;
 }
@@ -40,14 +40,14 @@ export interface OnDeathPenaltyData {
 /** Data emitted after death penalty is applied */
 export interface OnDeathAfterPenaltyData {
   eventIssuer: Entity;
-  target: Entity;
+  target: DamageDealer;
   source: DamageSource;
 }
 
 /** Data emitted when a monster dies */
 export interface OnDeathMonsterData {
   eventIssuer: Monster;
-  target: Entity;
+  target: DamageDealer;
   source: DamageSource;
   ability?: any;
   rewardGainer: Player;
@@ -56,7 +56,7 @@ export interface OnDeathMonsterData {
 /** Data emitted when an animated object dies */
 export interface OnDeathAnimatedData {
   eventIssuer: Animated;
-  target: Entity;
+  target: DamageDealer;
   source: DamageSource;
   ability?: any;
 }
@@ -65,7 +65,7 @@ export interface OnDeathAnimatedData {
 /** Data emitted when damage has been taken */
 export interface OnDamageTakenData {
   eventIssuer: Entity;
-  target: Entity;
+  target: DamageDealer;
   source: DamageSource;
   damage: number;
 }
@@ -73,7 +73,7 @@ export interface OnDamageTakenData {
 /** Data emitted when an entity is about to take damage (can be modified) */
 export interface OnDamageWouldTakeData {
   eventIssuer: Entity;
-  target: Entity;
+  target: DamageDealer;
   source: DamageSource;
   damageArray: number[];
 }

@@ -3,7 +3,7 @@
 //  - Bonus Soul effects
 
 
-import { TreasureCard, type CharacterCard, type LootCard } from "@/models/cards";
+import { TreasureCard, type CharacterCard, type ItemCard, type LootCard } from "@/models/cards";
 import { GameError } from "@/models/GameError";
 import { dischargeEachItemsAndRemoveCoins, emptyHands, setupTestGame, type GameSetupResult } from "@/tests/testHelpers";
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -229,5 +229,49 @@ describe("Character souls", () => {
         const isaac = game.cardHandler.getCharactersFromSlugs(["b2-isaac"])[0]!;
         await game.cardHandler.replaceCharacter(player1, isaac, false);
         expect(player1.totalSouls).toBe(withLost - theLost.soul);
+    });
+});
+
+// RULES_TODO 63 (rules, Damage): marked damage stays with the player when their character changes;
+// if their max HP goes down, empty HP are lost first.
+describe("Replacing a character keeps marked damage", () => {
+    let game: Game;
+    let player1: Player;
+
+    beforeEach(async () => {
+        const setup = await setupGameWithCharacters(["b2-isaac", "b2-judas"]);
+        game = setup.game;
+        player1 = setup.player1;
+    });
+
+    async function replace(slug: string): Promise<void> {
+        await game.cardHandler.replaceCharacter(player1, game.cardHandler.getCharactersFromSlugs([slug])[0]!, false);
+    }
+    function damage(n: number): void {
+        player1.receiveDamage(n);
+    }
+
+    it("same max HP: 1/2 stays 1/2", async () => {
+        expect(player1.healthPoints).toBe(2);
+        damage(1);
+        await replace("b2-cain");
+        expect([player1.currentHealthPoints, player1.healthPoints]).toEqual([1, 2]);
+    });
+
+    it("higher max HP: the damage stays marked", async () => {
+        await replace("g2-the_lost"); // 1 HP
+        game.cardHandler.addInPlay(player1, game.obtainCard("b2-breakfast") as ItemCard); // +1 [HP]
+        damage(1);
+        expect([player1.currentHealthPoints, player1.healthPoints]).toEqual([1, 2]);
+        await replace("b2-cain"); // 2 HP
+        expect([player1.currentHealthPoints, player1.healthPoints]).toEqual([2, 3]);
+    });
+
+    it("lower max HP: empty HP are lost first", async () => {
+        game.cardHandler.addInPlay(player1, game.obtainCard("b2-breakfast") as ItemCard); // +1 [HP]: 3 HP
+        damage(2);
+        expect([player1.currentHealthPoints, player1.healthPoints]).toEqual([1, 3]);
+        await replace("g2-the_lost"); // 1 HP: 2 max
+        expect([player1.currentHealthPoints, player1.healthPoints]).toEqual([1, 2]);
     });
 });

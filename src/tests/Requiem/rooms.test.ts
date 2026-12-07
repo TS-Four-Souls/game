@@ -852,6 +852,39 @@ describe("Requiem Rooms", () => {
         }
     });
 
+    it("Dice Room 6 resolves in its text's order: reroll (active player first, shop last), discard and loot, then monsters", async () => {
+        await game.endTurn();
+        await game.resolveEntireStack();
+        expect(game.currentPlayer).toBe(player2);
+        game.gainTreasure(player1, 1);
+        game.gainTreasure(player2, 1);
+        await game.resolveEntireStack();
+        const monsters = game.monsters.map(m => m.card);
+        const rerolled: string[] = [];
+        game.emitter.on("on:item:destroyed", (e) => {
+            for (const card of e.cards) rerolled.push(game.getOwner(card)?.id ?? "shop");
+        });
+        let atFirstLoot: { rerolls: number; monsters: unknown[] } | null = null;
+        game.emitter.on("on:loot:after", () => {
+            atFirstLoot ??= { rerolls: rerolled.length, monsters: game.monsters.map(m => m.card) };
+        });
+        const room = game.obtainCard("r-dice_room_6") as RoomCard;
+        game.rooms?.forceRoomAtSlot(0, room);
+        await game.resolveEntireStack();
+
+        const firstP1 = rerolled.indexOf(player1.id);
+        const lastP2 = rerolled.lastIndexOf(player2.id);
+        const firstShop = rerolled.indexOf("shop");
+        expect(lastP2).toBeGreaterThanOrEqual(0);
+        expect(lastP2).toBeLessThan(firstP1);
+        expect(firstP1).toBeLessThan(firstShop);
+        expect(rerolled.lastIndexOf(player1.id)).toBeLessThan(firstShop);
+        expect(atFirstLoot).not.toBeNull();
+        expect(atFirstLoot!.rerolls).toBe(rerolled.length); // every item rerolled before anyone loots
+        expect(atFirstLoot!.monsters).toEqual(monsters); // monsters put into discard after the loot
+        expect(game.monsters.map(m => m.card)).not.toEqual(monsters);
+    });
+
     it("Dice Room 5", async () => {
         game.resetStack();
         game.gainTreasure(player1, 2);

@@ -267,7 +267,8 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
             effectFunction: passive.onYourEventEffect("on:damage:would-take", [], game, s, false,
                 (ef, ev: OnDamageWouldTakeData) => {
                     ev.damageArray[0]! = 0;
-                    const newData = new EffectData(ef.it, ()=>ev.target, [], ef.visualEffectBox);
+                    const dealer = ev.target === "game" ? game.currentPlayer : ev.target;
+                    const newData = new EffectData(ef.it, ()=>dealer, [], ef.visualEffectBox);
                     passive.addPassiveEffectToStack(game, restParsed.effectFunction, newData, s, ef.visualEffectBox);
                     return true;
                 }
@@ -308,7 +309,8 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
     if(s.startsWith("each time a player is killed by another player, ")){
         const restParsed = effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true);
         return {
-            effectFunction: passive.onAnyEventEffect("on:death:after-penalty", [restParsed.effectFunction], game, s, (ef: EffectData, ev: OnDeathBeforePenaltyData) => {
+            // No timing given: before the death penalty (rules, Player Death).
+            effectFunction: passive.onAnyEventEffect("on:death:before-penalty", [restParsed.effectFunction], game, s, (ef: EffectData, ev: OnDeathBeforePenaltyData) => {
                 if(ev.eventIssuer instanceof Player === false) return false;
                 if(!(ev.target instanceof Player) || ev.target === ev.eventIssuer) return false; // the killer must be another player
                 if(ev.source instanceof DiceRoll && ev.source.attackTarget instanceof Player === false) return false;
@@ -367,9 +369,10 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
         };
     }
     if (s.startsWith("each time you die, ")) {
+        // No timing given: before the death penalty (rules, Player Death).
         const restParsed = effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true);
         return {
-            effectFunction: passive.onYourEventEffect("on:death:after-penalty", [restParsed.effectFunction], game, s),
+            effectFunction: passive.onYourEventEffect("on:death:before-penalty", [restParsed.effectFunction], game, s),
             targetSelectors: restParsed.targetSelectors
         };
     }
@@ -516,7 +519,7 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
         const restParsed = effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true);
         return logic.noTargetSyncEffect(passive.onAnyEventEffect("on:damage:taken", [restParsed.effectFunction], game, s, 
             (ef: EffectData, ev: OnDamageTakenData) => {
-                if(ev.target.card === ef.it) {
+                if(ev.target !== "game" && ev.target.card === ef.it) {
                     ef.addTarget(ev.eventIssuer);
                     return true;
                 }
@@ -749,7 +752,7 @@ export function parseRollEffect(s: string, nr: NumberRobustString, game: Game, i
         case "roll-\ndeal damage to them equal to the result.":
             return active.dealRollDamageEffect(s, game);
         case "roll-\nthey take damage equal to the result.":
-            return active.dealRollDamageEffect(s, game);
+            return active.dealRollDamageEffect(s, game, true);
         case "roll-\nyou may change the result of your next roll this turn to this result.":
             return passive.rollAndMayChangeNextRollForThis(game);
         case "roll-\nif the roll is less than the number of counters on this, destroy it and all other items you control.":
@@ -871,7 +874,7 @@ export function parseTheActivePlayerEffect(s: string, game: Game, nr: NumberRobu
         case "the active player kills up to x other players":
             return logic.noTargetEffect(active.activeKillsUpToXOtherPlayersEffect(game, nr.nextNumber()));
         case "the active player chooses another player. that player takes x damage":
-            return logic.noTargetEffect(active.dealDamageToTargetEffect(game, nr.nextNumber(), true, selectAnotherPlayer(game, 1), "current"));
+            return logic.noTargetEffect(active.dealDamageToTargetEffect(game, nr.nextNumber(), true, selectAnotherPlayer(game, 1), "current", true));
         case "the active player chooses another player. that player must make an attack roll against this after each attack roll the active player makes this attack. if this dies this turn, that player gains x treasure":
             return logic.noTargetEffect(active.activePlayerChoosePlayerMustAttackThisAfterEachAttackRollEffect(game, nr.nextNumber()));
         case "the active player kills a player":
@@ -1059,7 +1062,7 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "choose a player. they take x damage. put this in the monster deck x cards from the top":
             return logic.noTargetEffect(active.combineEffectFunctions([
                 active.chooseOneOfListEffect(game, selectPlayer(game)[0]!, true),
-                active.dealDamageToTargetEffect(game, nr.nextNumber(), false, [], "issuer"),
+                active.dealDamageToTargetEffect(game, nr.nextNumber(), false, [], "issuer", true),
                 monster.putInMonsterDeckNFromTopEffect(game,nr.nextNumber())
             ]));
         case "look at the top x cards of the loot deck and put them back in any order":
@@ -1376,9 +1379,11 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "kill all players":
             return logic.noTargetSyncEffect(active.killAllPlayer(game));
         case "each player takes x damage":
+            return logic.noTargetSyncEffect(active.dealDamageToEachPlayerEffect(game, nr.nextNumber(), true, true));
         case "deal x damage to each player":
             return logic.noTargetSyncEffect(active.dealDamageToEachPlayerEffect(game, nr.nextNumber()));
         case "each monster takes x damage":
+            return logic.noTargetSyncEffect(active.dealDamageToEachMonsterEffect(game, nr.nextNumber(), true));
         case "deal x damage to each monster":
             return logic.noTargetSyncEffect(active.dealDamageToEachMonsterEffect(game, nr.nextNumber()));
         case "while voting, you may vote an additional time":
@@ -1652,7 +1657,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(active.lootXIfYEffect(threshold, false, lootAmount, game));
         }
         case "each other player takes x damage":
-            return logic.noTargetSyncEffect(active.dealDamageToEachOtherPlayerEffect(game, nr.nextNumber()));
+            return logic.noTargetSyncEffect(active.dealDamageToEachOtherPlayerEffect(game, nr.nextNumber(), true));
         case "gain x ¢ instead": {
             const fixed = nr.nextNumber();
             return logic.noTargetSyncEffect(active.modifyCoinGainedEffect(game, () => fixed));
@@ -1924,9 +1929,9 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return {effectFunction: active.ambushEffect(game), targetSelectors: selectCoverableMonster(game)};
         case "you and that player or monster each takes x damage":
             const damage = nr.nextNumber();
-            return logic.noTargetSyncEffect(active.combineSyncEffectFunctions([active.dealDamageToTargetEffect(game, damage, false, [], "issuer"), active.takeDamageEffect(game, damage, true)]));
+            return logic.noTargetSyncEffect(active.combineSyncEffectFunctions([active.dealDamageToTargetEffect(game, damage, false, [], "issuer", true), active.takeDamageEffect(game, damage, true)]));
         case "that player or monster take x damage":
-            return logic.noTargetSyncEffect(active.dealDamageToTargetEffect(game, nr.nextNumber(), false, [], "issuer"));
+            return logic.noTargetSyncEffect(active.dealDamageToTargetEffect(game, nr.nextNumber(), false, [], "issuer", true));
         case "each other player plays with their hand revealed":
             return logic.noTargetSyncEffect(passive.eachOtherPlayerRevealsHandEffect(game));
         case "if another player declares an attack on a monster, you may choose which monster they attack":
@@ -2162,16 +2167,18 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(monster.killPlayerToTheEffect(game, "right"));
         case "kill the player to your left":
             return logic.noTargetSyncEffect(monster.killPlayerToTheEffect(game, "left"));
-        case "deal x damage to the player to your left":
         case "the player to your left takes x damage":
+            return logic.noTargetSyncEffect(monster.dealDamageToPlayerToTheEffect(game, nr.nextNumber(), "left", true));
+        case "deal x damage to the player to your left":
         case "deal x damage to the player to the active player's left":
             return logic.noTargetSyncEffect(monster.dealDamageToPlayerToTheEffect(game, nr.nextNumber(), "left"));
         case "the players to the active player's left and right take x damage":
             const dam = nr.nextNumber();
             return logic.noTargetSyncEffect(active.combineSyncEffectFunctions([
-                monster.dealDamageToPlayerToTheEffect(game, dam, "left"), 
-                monster.dealDamageToPlayerToTheEffect(game, dam, "right")]));
+                monster.dealDamageToPlayerToTheEffect(game, dam, "left", true),
+                monster.dealDamageToPlayerToTheEffect(game, dam, "right", true)]));
         case "the player to your right takes x damage":
+            return logic.noTargetSyncEffect(monster.dealDamageToPlayerToTheEffect(game, nr.nextNumber(), "right", true));
         case "deal x damage to the player to your right":
             return logic.noTargetSyncEffect(monster.dealDamageToPlayerToTheEffect(game, nr.nextNumber(), "right"));
         case "when any player controls a soul, players who control the most souls or tied for the most must pay each other player x¢ to attack":

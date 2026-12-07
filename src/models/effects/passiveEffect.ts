@@ -287,9 +287,9 @@ export function voteOnWhipOrWhiffEffect(game: Game, damageIfWhipWins: number, lo
                 });
                 if(winner === whip) {
                     eventData.damageArray[0] = 0; // prevent the damage this would take
-                    for(const player of game.players) {
+                    for(const player of game.eachPlayerStackOrder(data.issuer)) {
                         if(player !== game.currentPlayer && !player.isDead) {
-                            game.entityHandler.dealDamage(data.issuer, player, data.cardAndBox, damageIfWhipWins);
+                            game.entityHandler.takeDamage(player, data.cardAndBox, damageIfWhipWins); // "takes x damage": dealt by the game
                         }
                     }
                 } else {
@@ -1372,21 +1372,31 @@ export async function giveCurseToEffect(restEffectFunction: EffectFunction, game
     await game.cardHandler.addCurse(giveTo, data.it);
     // Apply the rest of the effect.
     await restEffectFunction(new EffectData(data.it, () => giveTo, [], data.visualEffectBox));
-    // Add Listener to remove the curse when the owner dies.
-    let offDeath: (() => void) | null = null;
-    offDeath = game.emitter.on("on:death:after-penalty", (eventData: OnDeathAfterPenaltyData) => {
-        const { eventIssuer } = eventData;
-        if (giveTo !== eventIssuer) return;
-        if(!(data.it instanceof MonsterCard))
-            throw new GameError("Curse effect can only be applied by MonsterCards.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied by MonsterCards."}));
-        game.cardHandler.discard(data.it);
-        game.cardHandler.removeCurse(giveTo, data.it);
-        offDeath?.();
-        offDeath = null;
-    });
+    let offDeath: (() => void) | null = discardCurseWhenOwnerDies(game, data, giveTo);
     data.it.cleaners.push(() => {
         offDeath?.();
         offDeath = null;
+    });
+}
+
+/**
+ * Curse: "When you die, put this into discard." A triggered ability (rules, Keyworded Abilities): it goes on the stack,
+ * before the death penalty (no timing given, rules, Player Death).
+ * @returns the function removing the listener.
+ */
+function discardCurseWhenOwnerDies(game: Game, data: EffectData, owner: Player): () => void {
+    if(!(data.it instanceof MonsterCard))
+        throw new GameError("Curse effect can only be applied by MonsterCards.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied by MonsterCards."}));
+    const curse = data.it;
+    return game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
+        if (eventData.eventIssuer !== owner) return;
+        const effect = (): boolean => {
+            if (!owner.curses.includes(curse)) return false; // already gone
+            game.cardHandler.discard(curse); // first: "if this would be put into discard, instead..." (Curse Of The Soulless) still applies
+            game.cardHandler.removeCurse(owner, curse);
+            return true;
+        };
+        addPassiveEffectToStack(game, effect, new EffectData(curse, () => owner, [], data.visualEffectBox), "Curse: when you die, put this into discard.");
     });
 }
 
@@ -1417,19 +1427,7 @@ export function curseEffect(restEffectFunction: SyncEffectFunction, game: Game):
         if(!(data.issuer instanceof Player))
             throw new GameError("Curse effect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied to Players."}));
 
-        let offDeath: (() => void) | null = null;
-        offDeath = game.emitter.on("on:death:after-penalty", (eventData: OnDeathAfterPenaltyData) => {
-            const { eventIssuer } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            if(!(data.issuer instanceof Player))
-                throw new GameError("Curse effect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied to Players."}));
-            if(!(data.it instanceof MonsterCard))
-                throw new GameError("Curse effect can only be applied by MonsterCards.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied by MonsterCards."}));
-            game.cardHandler.discard(data.it);
-            game.cardHandler.removeCurse(data.issuer, data.it);
-            offDeath?.();
-            offDeath = null;
-        });
+        let offDeath: (() => void) | null = discardCurseWhenOwnerDies(game, data, data.issuer);
 
         data.it.cleaners.push(() => {
             offDeath?.();
@@ -3295,9 +3293,10 @@ export function voteAdditionalTimeEffect(nb: number, game: Game): SyncEffectFunc
     };
 }
 
+// "When another player kills you, give this to them": before the death penalty (no timing given), so it can't be the penalty item.
 export function giveThisToKillerEffect(game: Game): SyncEffectFunction {
-    return onYourEventEffect("on:death:after-penalty", [], game, "giveThisToKillerEffect", false,
-        (data: EffectData, eventData: OnDeathAfterPenaltyData) => {
+    return onYourEventEffect("on:death:before-penalty", [], game, "giveThisToKillerEffect", false,
+        (data: EffectData, eventData: OnDeathBeforePenaltyData) => {
             if(!(data.issuer instanceof Player)) return false;
             const { eventIssuer, target } = eventData;
             if (data.issuer !== eventIssuer) return false;
@@ -3806,7 +3805,7 @@ export function preventDamageAndDealOnDeathEffect(game: Game, damagePrevented: n
             const { eventIssuer } = deathEventData;
             if (target !== eventIssuer) return;
             const effect = () => {
-                for(const player of game.players) {
+                for(const player of game.eachPlayerStackOrder(data.issuer)) {
                     if(player !== data.issuer && !player.isDead && player !== eventIssuer) {
                         game.entityHandler.dealDamage(data.issuer, player, data.cardAndBox, damageAmount);
                     }

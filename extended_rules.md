@@ -1587,6 +1587,10 @@ The game doesn't track **priority** (see **Priority**). Responding is left to th
   * Declaring an attack, a purchase, or the end of the turn doesn't pass priority: the active player chooses the target directly, and the end phase starts immediately. The same applies between the loot step and the action phase, and between the steps of the start and end phases.
   * When the stack is empty, the game moves on to the next step of the turn without waiting for every player to pass. The action phase is unchanged: it only ends when the active player ends their turn, or an ability ends it.
 
+### Voting
+
+Votes are cast simultaneously rather than in turn order (see **Voting**): every player taking part in the vote chooses at the same time, without waiting for the players before them, and the votes are counted once everyone has voted. A player who may vote an additional time (e.g. “While voting, you may vote an additional time.”) casts that vote after everyone has cast their first vote, at the same time as any other player who has one. This keeps votes quick, and no player gets an advantage from voting after seeing the earlier votes.
+
 ### Game Parameters
 
 A game is set up with a fixed set of parameters, chosen when the room is created. Their default values are the same whatever the game mode, and the players can change them before starting. In particular:

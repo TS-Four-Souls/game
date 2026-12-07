@@ -341,7 +341,7 @@ export function gainCoinsOnPlayerDeathEffect(game: Game, amount: number): SyncEf
         offDeath = game.emitter.on("on:death:before-penalty", (eventData) => {
             const { eventIssuer } = eventData;
             if(eventIssuer instanceof Player === false) return;
-            for(const player of game.players) {
+            for(const player of game.eachPlayerOrder()) {
                 if(player !== eventIssuer) {
                     game.gainCoins(player, amount, data.it);
                 }
@@ -364,7 +364,7 @@ export function lootOnPlayerDeathEffect(game: Game, amount: number): SyncEffectF
         offDeath = game.emitter.on("on:death:before-penalty", (eventData) => {
             const { eventIssuer } = eventData;
             if(eventIssuer instanceof Player === false) return;
-            for(const player of game.players) {
+            for(const player of game.eachPlayerOrder()) {
                 if(player !== eventIssuer) {
                     game.loot(player, amount);
                 }
@@ -385,7 +385,7 @@ export function takeDamageOnLootEffect(game: Game, amount: number): SyncEffectFu
         let offLoot: (() => void) | null = null;
         offLoot = game.emitter.on("on:loot:after", (eventData) => {
             const effect: SyncEffectFunction = (effectData: EffectData) => {
-                game.entityHandler.dealDamage(eventData.eventIssuer, eventData.eventIssuer, data.cardAndBox, amount);
+                game.entityHandler.takeDamage(eventData.eventIssuer, data.cardAndBox, amount);
                 return true;
             };
             addPassiveEffectToStack(game, effect, data, `Take ${amount} damage each time you loot.`); // Add the damage as a separate stack element to avoid issues with the loot event data being modified by other effects in the stack
@@ -507,14 +507,14 @@ export function mayGainTreasureAtStartOfTurnEffect(game: Game, x: number): SyncE
 export function damageIfLowLootEffect(game: Game, lootThreshold: number, amount: number): SyncEffectFunction {
      return (data: EffectData) => {
         if(game.currentPlayer.hand.length > lootThreshold) return false;
-        game.entityHandler.dealDamage(game.currentPlayer, game.currentPlayer, data.cardAndBox, amount);       
+        game.entityHandler.takeDamage(game.currentPlayer, data.cardAndBox, amount);       
         return true;
     };
 }
 
 export function discardHandsAndLootEffect(game: Game, amount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        for(const player of game.players)
+        for(const player of game.eachPlayerOrder())
         {
             const handSize = player.hand.length;
             let success = true;
@@ -530,11 +530,16 @@ export function discardHandsAndLootEffect(game: Game, amount: number): SyncEffec
 
 export function enterPlayRerollItemsDiscardHandsLootAndFlushMonstersEffect(game: Game, lootAmount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        flushMonsterSlotsEffect(game, "discard")(data);
-        discardHandsAndLootEffect(game, lootAmount)(data);
-        for(const item of visibleItemSelector((c, p) => c.eternal === false, false, game)(data.issuer as Player, data.it)) {
+        // In the text's order: reroll each item in play, each player discards their hand and loots x, put each monster into discard.
+        // Items are rerolled player by player in turn order from the active player (the game controls the room), shop items last (rules, Each).
+        const items = [
+            ...game.eachPlayerOrder().flatMap(p => p.inPlay),
+            ...game.shop.itemsInShop.filter((c): c is ItemCard => c instanceof ItemCard),
+        ].filter(c => c.eternal === false); // listed first: the treasures gained meanwhile aren't rerolled
+        for(const item of items)
             game.cardHandler.reroll(item);
-        }
+        discardHandsAndLootEffect(game, lootAmount)(data);
+        flushMonsterSlotsEffect(game, "discard")(data);
         return true;
     };
 }
@@ -547,7 +552,7 @@ export function eachPlayerGainsCoinsEffect(game: Game): SyncEffectFunction {
             if(source === "gift") return;
             if(source === data.it || (source.slug === "fsp2-magnet" && source.slug != data.it.slug))
                 return; // Prevent infinite loop if the coin gain is caused by this effect
-            for(const player of game.players) {
+            for(const player of game.eachPlayerOrder()) {
                 if(player !== eventIssuer) {
                     game.gainCoins(player, coinGained[0]!, data.it);
                 }
@@ -704,7 +709,7 @@ export function playerMustDestroyItemOnDeathEffect(game: Game): SyncEffectFuncti
 export function onAttackDeclaredNonActivePlayersRollToJoinEffect(game: Game, minRoll: number, maxRoll: number): SyncEffectFunction {
     return (data: EffectData) => {
         const rolls:DiceRoll[] = [];
-        for(const player of game.players) {
+        for(const player of game.eachPlayerOrder()) {
             if(player !== game.currentPlayer && !player.isDead) {
                 const roll = game.rollDice(player, data.it);
                 roll.attachEffect(
@@ -1075,7 +1080,7 @@ export function socialGoalsEffect(game: Game, numbers: number[]): SyncEffectFunc
                 data.it.canBeDiscarded = true; 
             if(goalsCompleted >= goalsObjective)
             {
-                for(const player of game.players) {
+                for(const player of game.eachPlayerOrder()) {
                     game.gainTreasure(player, nbTreasure);
                 }
                 data.it.canBeDiscarded = true; 
@@ -1235,7 +1240,7 @@ export function payOtherPlayersToAttackEffect(game: Game, amount: number): SyncE
             if (requiredCoins > 0)
             {
                 const effect: SyncEffectFunction = (effectData: EffectData) => {
-                    for(const player of game.players) {
+                    for(const player of game.eachPlayerOrder(eventIssuer)) {
                         if(player !== eventIssuer)
                             game.forceGiveCoins(eventIssuer, player, amount, data.it);
                     }
