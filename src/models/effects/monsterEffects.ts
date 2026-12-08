@@ -498,9 +498,9 @@ return (data: EffectData) => {
     };
 }
 
-export function doubleRewardsOnDeathRollEffect(game: Game): SyncEffectFunction {
-    return (data: EffectData): boolean => {
-        game.entityHandler.entityRewards(data.issuer as Monster, null, false, "double"); // "double": not doubled again by other doublers
+export function doubleRewardsOnDeathRollEffect(game: Game): AsyncEffectFunction {
+    return async (data: EffectData): Promise<boolean> => {
+        await game.entityHandler.entityRewards(data.issuer as Monster, null, false, "double"); // "double": not doubled again by other doublers
         return true;
     }
 }

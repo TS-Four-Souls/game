@@ -270,6 +270,14 @@ class PassiveEffectHandler extends EffectHandler {
             toSerializedTranslation("error.behaviorError", { error: "Cannot put a non-passive effect in a PassiveEffectHandler." })
         );
     }
+    /** Runs the "when this enters play" / "this enters play deactivated" abilities only. */
+    runEnterPlayAbilities(issuerProvider: () => Entity, it: Card): void {
+        for (const effect of this._effects) {
+            const text = effect.description.toLowerCase();
+            if (text.startsWith("when this enters play") || text.startsWith("this enters play deactivated"))
+                effect.effectFunction(new EffectData(it, issuerProvider, [], effect.getVisualEffectBoxFromTargets([])));
+        }
+    }
     subscribeAll(issuerProvider: () => Entity, it: Card): void {
         for (const effect of this._effects) {
             // Passive effects don't have targets, pass empty array
@@ -386,6 +394,9 @@ export class EffectInterface {
         this.passiveEffects = new PassiveEffectHandler();
     }
 
+    runEnterPlayAbilities(issuerProvider: () => Entity, it: Card): void {
+        this.passiveEffects.runEnterPlayAbilities(issuerProvider, it);
+    }
     addEffect(effect: Effect | PassiveEffect): void {
         if (effect.type === "passive") {
             if(effect instanceof PassiveEffect === false)

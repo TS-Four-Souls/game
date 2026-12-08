@@ -34,7 +34,8 @@ class Card {
     protected _outsideGame: boolean = false;
     protected _souls: number = 0;
     protected _charged: boolean = true;
-    protected _owner: Entity | undefined;
+    /** "shop": a treasure in a shop slot, in play but no player's (its "enters play" abilities applied when revealed). */
+    protected _owner: Entity | "shop" | undefined;
     protected _associatedEntity!: Entity;
     protected _eternal: boolean = false;
     protected _flipped: boolean = false;
@@ -55,6 +56,11 @@ class Card {
     protected _flipData: FlipData | undefined = undefined;
     protected _counterHandler = new CounterHandler();
     startingCountersGiven = false;
+    /**
+     * Set while the card's abilities are subscribed again though it doesn't enter play (change of control, abilities
+     * regained, becoming or stopping being a copy, flip): its "enters play" abilities don't apply then.
+     */
+    resubscribing = false;
     /** Its Eternal before it became a soul (souls aren't eternal here): given back when it stops being a soul. */
     eternalOutsideSoul: boolean | undefined = undefined;
     protected _separatorIds: CardEffectsRanges;
@@ -280,12 +286,15 @@ class Card {
         this._cleanup.push(cleaner);
     }
     get owner(): Entity {
-        if(!this._owner)
+        if(!this._owner || this._owner === "shop")
             throw new GameError(`Card ${this.name} does not have an owner.`, toSerializedTranslation("error.noOwnerForCard", {card: this.name}));
         return this._owner;
     }
-    set owner(value: Entity | undefined) {
+    set owner(value: Entity | "shop" | undefined) {
         this._owner = value;
+    }
+    get inShop(): boolean {
+        return this._owner === "shop";
     }
     get canBeDiscarded(): boolean{
         return this._canBeDiscarded
@@ -439,6 +448,22 @@ class Card {
         }
     }
 
+    /** onAddInPlay for a card that doesn't enter play (see resubscribing). */
+    resubscribe(issuerProvider: () => Entity): void {
+        const previous = this.resubscribing;
+        this.resubscribing = true;
+        try {
+            this.onAddInPlay(issuerProvider);
+        } finally {
+            this.resubscribing = previous;
+        }
+    }
+
+    /** Runs only its "enters play" abilities (a treasure revealed in a shop slot: no player controls it). */
+    runEnterPlayAbilities(issuerProvider: () => Entity): void {
+        this._effectInterface.runEnterPlayAbilities(issuerProvider, this);
+    }
+
     onAddInPlay(issuerProvider: () => Entity, differentSource: Card | undefined = undefined): void {
         this._owner = issuerProvider();
         this._effectInterface.subscribeAll(issuerProvider, differentSource);
@@ -455,12 +480,12 @@ class Card {
         const lost = { effectInterface: this._effectInterface };
         this._lostAbilities = lost;
         this._effectInterface = new EffectInterface(this);
-        this.onAddInPlay(() => owner);
+        this.resubscribe(() => owner);
         return () => {
             // Already regained when the card left play or changed control.
             if (this._lostAbilities !== lost) return;
             this.unsubscribeAbilities();
-            this.onAddInPlay(() => owner);
+            this.resubscribe(() => owner);
         };
     }
     addEffect(effect: Effect | PassiveEffect): void {
@@ -594,9 +619,9 @@ class Card {
             // The restored abilities were unsubscribed (when the card became the copy, or meanwhile, e.g. change of control):
             // subscribe them for the current controller.
             const owner = this._owner;
-            const resubscribe = (losesOwnAbilities || this._unsubscribeCount !== unsubscribeCount) && owner !== undefined;
+            const resubscribe = (losesOwnAbilities || this._unsubscribeCount !== unsubscribeCount) && owner !== undefined && owner !== "shop";
             if (resubscribe)
-                this.onAddInPlay(() => owner);
+                this.resubscribe(() => owner);
             onCopyChange?.();
             return resubscribe;
         };
@@ -1261,6 +1286,7 @@ class Deck<T extends Card> {
             return this._game.cardHandler.discardStandIn(card);
         assertCardMatchesDeck(this._type, card);
         card.counters.clear(); // a card in a deck isn't in play: no counters.
+        if (card.inShop) card.owner = undefined;
         if(positionFromTop > this._order.length)
             this.resetDiscard();
         const posFromEnd = Math.max(this._order.length - positionFromTop, 0);
@@ -1277,6 +1303,7 @@ class Deck<T extends Card> {
             return this._game.cardHandler.discardStandIn(card);
         assertCardMatchesDeck(this._type, card);
         card.counters.clear(); // a card in a discard pile isn't in play: no counters.
+        if (card.inShop) card.owner = undefined;
         this._discard.push(card.id);
     }
 
@@ -1674,7 +1701,7 @@ export class CounterHandler{
     hasCounter(type: CounterType): boolean{
         return this.counters.get(type)?.hasCounter ?? false;
     }
-    /** Forgets every counter (none is defined anymore). Doesn't emit counter events. */
+    /** Removes every counter, without emitting counter events. */
     clear(): void{
         this.counters.clear();
     }

@@ -10,7 +10,6 @@ import {
   targetGetLootRollEffect,
   targetGetTreasureRollEffect
 } from "@/models/effects/activeEffect";
-import { addPassiveEffectToStack } from "@/models/effects/passiveEffect";
 import { Animated } from "@/models/entities/animated";
 import { Entity, type DamageDealer } from "@/models/entities/entity";
 import { Monster } from "@/models/entities/monster";
@@ -140,6 +139,8 @@ export class EntityHandler {
       || this.game.assert.entityIsInPlay(entity, false) !== true
     )
       return; // if the receiver is not alive or not in play anymore, do nothing.
+    // Rules (Destroy and Kill): killing sets its HP to 0, then it dies; preventing that death heals it to 1 HP.
+    entity.setCurrentHealthPoints(0);
     this.death(entity, killer, source);
   }
   /**
@@ -224,14 +225,20 @@ export class EntityHandler {
     return cancelled;
   }
   /**
-   * Grants coin/loot/treasure rewards when a monster dies to the current player.
+   * Grants a monster's (or attackable object's) rewards to a player, the active player by default.
+   * Gaining rewards doesn't use the stack: only roll rewards do (a dice roll), and the rewards are gained
+   * (on:death:rewards) once they have resolved; then `afterRewards` runs (e.g. the soul/discard step).
+   * @returns a promise to await before going on (it doesn't wait for the roll rewards: afterRewards does).
    */
-  entityRewards(entity: Monster | Animated, player: Player | null = null, half: boolean = false, reason: "kill" | "other" | "double" = "kill"): void {
-    if(player === null)
-      player = this.game.currentPlayer;
+  async entityRewards(entity: Monster | Animated, player: Player | null = null, half: boolean = false, reason: "kill" | "other" | "double" = "kill",
+    afterRewards?: () => Promise<void>): Promise<void> {
+    const gainer = player ?? this.game.currentPlayer;
+    const stackIds = this.game.stack.currentStackIds; // the roll rewards are put on top of these
     const rewards = entity.rewards;
-    if(rewards === undefined)
+    if(rewards === undefined) {
+      await afterRewards?.();
       return;
+    }
 
     const adders =  {
       "coin": (player: Player, amount: number): string => this.game.gainCoins(player, amount, entity.card),
@@ -253,7 +260,7 @@ export class EntityHandler {
         // Each player already gained an "each player gains" reward: sharing it (e.g. Lollypop) must not grant it again.
         if (allPlayers && reason === "other")
           continue;
-        const receivers = allPlayers ? this.players : [player];
+        const receivers = allPlayers ? this.players : [gainer];
         for(const receiver of receivers)
         {
           if (amount === "roll") {
@@ -267,14 +274,42 @@ export class EntityHandler {
         }
       }
       const shopItems = half ? Math.floor((rewards.shopItem ?? 0) / 2) : rewards.shopItem ?? 0;
-      if (shopItems > 0)
-        addPassiveEffectToStack(this.game, stealShopItemRewardEffect(this.game, shopItems), new EffectData(entity.card, () => player, []), "stealShopItemReward");
-      this.game.emit("on:death:rewards", {
-        entity: entity,
-        eventIssuer: player,
-        half: half,
-        reason: reason
+      const finish = async (): Promise<void> => {
+        // Gaining a shop item reward isn't an ability: it can't be cancelled.
+        if (shopItems > 0)
+          await stealShopItemRewardEffect(this.game, shopItems)(new EffectData(entity.card, () => gainer, []));
+        this.game.emit("on:death:rewards", {
+          entity: entity,
+          eventIssuer: gainer,
+          half: half,
+          reason: reason
+        });
+        await afterRewards?.();
+      };
+      const rollsPushed = this.game.stack.elements.some(e => !stackIds.includes(e.stackId));
+      if (rollsPushed) // after the roll rewards resolved; not cancellable: the rewards are being gained.
+        await this.game.executeWhenStackSubset(stackIds, finish, false);
+      else
+        await finish();
+  }
+
+  /**
+   * Monster death steps 2-6 (rules, Monster Death), once its death was emitted: its "when this dies" triggers resolve,
+   * the rewards are gained (by `gainer()`, read then), `afterRewards()` emits the "after gaining rewards" triggers, they
+   * resolve, then `lastStep()` (soul or discard, refill). Not cancellable (e.g. Pitfall!): it is dead.
+   */
+  private async deathSteps(entity: Monster | Animated, stackIds: number[], gainer: () => Player, afterRewards: () => void,
+    lastStep: () => void): Promise<void> {
+    const fail = (error: unknown): void => console.error("Failed to finish death resolution", error);
+    await this.game.executeWhenStackSubset(stackIds, async () => {
+      await this.entityRewards(entity, gainer(), false, "kill", async () => {
+        afterRewards();
+        await this.game.executeWhenStackSubset(stackIds, async () => {
+          lastStep();
+          await this.game.resolveCallbacks();
+        }, false).catch(fail);
       });
+    }, false).catch(fail);
   }
 
   /**
@@ -343,23 +378,23 @@ export class EntityHandler {
         };
         this.game.emit("on:death:monster", eventData);
         this.monsterDiedThisTurn = true;
-        this.entityRewards(receiver, eventData.rewardGainer);
-        await this.game.executeWhenStackSubset(stackIds, async () => {
-          this.game.encounters.kill(receiver); // should only kill once its effects are resolved: should be moved in the resolvewhenstackempty
-          this.game.cardHandler.obtainMonsterSoulOrDiscard(receiver);
-          await this.game.resolveCallbacks();
-        }, false).catch((error) => { // the monster is already dead: cancelling the stack (e.g. Pitfall!) must not leave it in play.
-          console.error("Failed to finish monster death resolution", error);
-        });
+        await this.deathSteps(receiver, stackIds, () => eventData.rewardGainer,
+          () => this.game.emit("on:death:monster:after-rewards", eventData),
+          () => {
+            // Soul or discard, then refill: with an empty monster deck, the refill can reshuffle it back.
+            const slotIndex = this.game.encounters.takeKilled(receiver);
+            this.game.cardHandler.obtainMonsterSoulOrDiscard(receiver);
+            this.game.encounters.refillAfterDeath(slotIndex);
+          });
       }else if (receiver instanceof Animated) {
+        // An attackable item or room follows the monster death steps too (rules, Death), e.g. Gus becomes a soul.
         this.game.emit("on:death:animated", {
           eventIssuer: receiver,
           target: from,
           source: source,
         });
-        this.entityRewards(receiver);
-        if(!receiver.card.eternal)
-          this.game.cardHandler.destroyCardsOrSouls([receiver.card]);
+        await this.deathSteps(receiver, stackIds, () => this.game.currentPlayer, () => {},
+          () => this.game.cardHandler.obtainAttackableSoulOrDiscard(receiver.card));
       }
       this.game.emit("on:death:after-penalty", {
         eventIssuer: receiver,
@@ -485,7 +520,9 @@ export class EntityHandler {
       this.endCombat();
       return;
     }
-    this.dealDamage(dealer, receiver, source, damage, undefined, [], true);
+    const damageOnStack = this.dealDamage(dealer, receiver, source, damage);
+    if (damageOnStack)
+      damageOnStack.combat = true;
   }
   /**
    * Pushes damage on stack and opens the "would take damage" window.
@@ -496,11 +533,9 @@ export class EntityHandler {
     source: DamageSource,
     damage: number,
     callback?: (data: EffectData) => boolean,
-    callbackTargets: any[] = [],
-    combat: boolean = false,
-    callbackIssuer: Entity | null = null
-  ): void {
-    if (damage <= 0) return;
+    callbackTargets: any[] = []
+  ): DamageOnStack | undefined {
+    if (damage <= 0) return undefined;
 
     const damageArray = [damage];
 
@@ -511,11 +546,11 @@ export class EntityHandler {
       source,
       this.game
     );
-    damageOnStack.combat = combat;
     if (callback) {
-      damageOnStack.attachEffect(callback, source, callbackTargets, callbackIssuer);
+      damageOnStack.attachEffect(callback, source, callbackTargets);
     }
     this.game.addToStack(damageOnStack);
+    return damageOnStack;
   }
 
   /**
@@ -523,7 +558,9 @@ export class EntityHandler {
    * The callback (e.g. "take x damage and gain x¢") is the receiver's.
    */
   takeDamage(receiver: Entity, source: DamageSource, damage: number, callback?: (data: EffectData) => boolean): void {
-    this.dealDamage("game", receiver, source, damage, callback, [], false, receiver);
+    const damageOnStack = this.dealDamage("game", receiver, source, damage, callback);
+    if (damageOnStack)
+      damageOnStack.effectIssuer = receiver;
   }
 
   // on health loss trigger can be added here. Be careful, in case of pay HP to verify that all the HP are actually lost.
@@ -602,7 +639,7 @@ export class EntityHandler {
           damage: damage,
         });
         if (elem.combat) {
-          // Combat damage is dealt now (rules, Attacking): not when it was put on the stack, nor if it was prevented.
+          // Combat damage is dealt when it resolves (rules, Attacking), unless it was prevented.
           const content = { eventIssuer: dealer, target: receiver, source, damage };
           this.game.emit("on:combatdamage:dealt", content);
           if (receiver instanceof Player)
@@ -625,12 +662,14 @@ export class EntityHandler {
   * Heals an entity by a fixed amount.
   */
   heal(receiver: Entity, amount: number | "full" = "full"): void {
+    if (receiver.isDead) return; // dead players can't be healed by abilities or effects (rules, Player Death)
     receiver.heal(amount);
   }
+  /** Everyone heals to full at the end of the turn, dead players included (not an ability). */
   healEveryone(): void {
-    this.players.forEach((p) => this.heal(p));
-    this.game.monsters.forEach((m) => this.heal(m));
-    this.animatedList.all.forEach((a) => this.heal(a));
+    this.players.forEach((p) => p.heal());
+    this.game.monsters.forEach((m) => m.heal());
+    this.animatedList.all.forEach((a) => a.heal());
   }
 /** Removes an entity from the combat list if present. */
   removeEntityInCombat(entity: Entity): void {

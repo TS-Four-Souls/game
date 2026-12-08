@@ -7,7 +7,7 @@ import { Player } from "../models/entities/player";
 import { Game } from "../models/game";
 import { setupTestGame } from "./testHelpers";
 
-// RULES_TODO 64/65 (rules, Each): "each player" effects go in turn order, starting with the player who controls the
+// Rules (Each): "each player" effects go in turn order, starting with the player who controls the
 // ability (the active player if the game controls it). Deaths and damage are put on the stack in reverse, so they
 // resolve in that order.
 let game: Game;

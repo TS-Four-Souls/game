@@ -4,11 +4,11 @@ import { Player } from "../models/entities/player";
 import { Game } from "../models/game";
 import { setupTestGame } from "./testHelpers";
 
-// RULES_TODO 76: counters on a monster are removed when it leaves play (killed, flushed, covered).
-// RULES_TODO 77: "starts with x counters" is given again each time the item enters play, and to a copy of it.
+// Counters on a monster are removed when it leaves play (killed, flushed, covered).
+// "Starts with x counters" is given again each time the item enters play, and to a copy of it.
 // Counters are removed when an item leaves play, but kept when it is stolen, given or swapped.
-// RULES_TODO 78: Playdough Cookie puts generic counters only, and may remove any counter.
-// RULES_TODO 79: LV abilities apply as soon as the level is reached, without using the stack.
+// Playdough Cookie puts generic counters only, and may remove any counter.
+// LV abilities apply as soon as the level is reached, without using the stack.
 let game: Game;
 let player1: Player;
 let player2: Player;
@@ -79,7 +79,7 @@ describe("Monster counters", () => {
         game.entityHandler.kill(player1, ballos.entity!, { card: ballos, visualEffectBox: undefined });
         await drain();
         expect(game.encounters.visible.includes(ballos)).toBe(false);
-        expect(player1.souls.includes(ballos)).toBe(true); // it used to vanish ("handled" stayed set)
+        expect(player1.souls.includes(ballos)).toBe(true);
         expect(ballos.counters.counterOwned).toEqual([]);
     });
 });

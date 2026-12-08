@@ -151,11 +151,25 @@ export abstract class Slots<T extends Card> {
         if (index < 0) {
             return undefined;
         }
-        const card = this._slots[index]!.pop();
+        const card = this.takeTop(index);
+        this.afterTopRemoved(index, card);
+        return card;
+    }
+
+    /** Takes the top card off a slot, without revealing the covered card nor refilling: see afterTopRemoved. */
+    protected takeTop(index: number): T | undefined {
+        return this._slots[index]!.pop();
+    }
+
+    /**
+     * Once the top card has gone where it goes (e.g. into discard): reveals the covered card, or refills the slot if empty.
+     * Rules (Monster Death, Refilling Slots): the card goes to discard first, so a refill from an empty deck can
+     * reshuffle it back.
+     */
+    protected afterTopRemoved(index: number, _card: T | undefined): void {
         if(this._slots[index]!.length === 0) {
             this.fillEmptySpots();
         }
-        return card;
     }
 
     /**
@@ -182,9 +196,10 @@ export abstract class Slots<T extends Card> {
      */
     discardTop(index: number) : void {
         if (index >= 0) {
-            const card = this.removeTop(index);
+            const card = this.takeTop(index);
             if (card !== undefined)
                 this._deck.addDiscardTop(card);
+            this.afterTopRemoved(index, card);
         }
     }
     
@@ -195,8 +210,10 @@ export abstract class Slots<T extends Card> {
      */
     moveToBottom(index: number) : void {
         if (index >= 0) {
-            const card = this.removeTop(index);
-            this._deck.addBottomPosition(card!);
+            const card = this.takeTop(index);
+            if (card !== undefined)
+                this._deck.addBottomPosition(card);
+            this.afterTopRemoved(index, card);
         }
     }
     

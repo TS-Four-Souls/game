@@ -7,7 +7,7 @@ import { Player } from "../models/entities/player";
 import { Game } from "../models/game";
 import { setupTestGame } from "./testHelpers";
 
-// RULES_TODO 61 (rules, Damage / Destroy and Kill): "X takes damage" is dealt by the game, and "X dies" is the game
+// Rules (Damage / Destroy and Kill): "X takes damage" is dealt by the game, and "X dies" is the game
 // killing it; only "deal x damage" / "kill" are the ability's controller's.
 let game: Game;
 let p1: Player;

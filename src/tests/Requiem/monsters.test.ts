@@ -1267,6 +1267,7 @@ describe("Requiem Monsters ", () => {
         await game.actions.declareAttackOnEntity(player1, "topDeck", 0);
         await game.actions.resolveStack(); // resolve the event addition
         await game.actions.resolveStack(); 
+        const rewards = (game.monsters[0]!.card as MonsterCard).rewards;
         game.entityHandler.kill(player1, game.monsters[0]!, {card: card1, visualEffectBox: undefined});
         game.gainCoins(player1, 5, "gift");
         game.loot(player1, 3);
@@ -1276,8 +1277,11 @@ describe("Requiem Monsters ", () => {
         const initHand = player1.hand.length;
         await game.actions.resolveStack(); 
         expect(game.stack.isEmpty()).toBe(true);
-        expect(player1.hand.length).toBe(initHand-1);
-        expect(player1.coins).toBe(initCoins-1);
+        // "Each time a monster dies" resolves before the dead monster's rewards are gained (rules, Monster Death).
+        const coinReward = typeof rewards?.coin === "number" ? rewards.coin : 0;
+        const lootReward = typeof rewards?.loot === "number" ? rewards.loot : 0;
+        expect(player1.hand.length).toBe(initHand-1+lootReward);
+        expect(player1.coins).toBe(initCoins-1+coinReward);
     });
 
     it("r-curse_of_the_hunted", async () => {

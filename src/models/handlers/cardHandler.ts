@@ -22,6 +22,7 @@ import {
 } from "@/models/effects/activeEffect";
 import { effectParser, syncEffectParser } from "@/models/effects/parsing/effectParser";
 import { Entity } from "@/models/entities/entity";
+import { Animated } from "@/models/entities/animated";
 import { Monster } from "@/models/entities/monster";
 import { Player } from "@/models/entities/player";
 import type { DeckType, DeckTypeToCardType, DecksCollection, EffectType, TargetsSelector } from "@/models/types/cardTypes";
@@ -260,11 +261,20 @@ export class CardHandler {
       card.resetAfterEffect();
       return;
     }
+    this.gainAsSoulOrDiscard(card, player);
+  }
+
+  /**
+   * Last step of a death (rules, Monster Death; attackable items and rooms too): with a soul in its reward box, the
+   * player gains it as a soul, otherwise it goes to discard.
+   */
+  private gainAsSoulOrDiscard(card: Card, player: Player): void {
     card.counters.clear(); // it leaves play (its death triggers, which may read them, have resolved).
-    if (card.rewards?.soul !== undefined) {
-      if (typeof card.rewards?.soul !== "number")
+    const soul = card.json.rewards?.soul;
+    if (soul !== undefined) {
+      if (typeof soul !== "number")
         throw new GameError("Monster soul reward must be a number.", toSerializedTranslation("error.monsterSoulMustBeNumber"));
-      card.soul = card.rewards?.soul;
+      card.soul = soul;
       this.game.addAnimation({
         id: this.game.nextAnimationId,
         type: "obtainMonsterSoul",
@@ -364,6 +374,16 @@ export class CardHandler {
   }
 
 
+  /**
+   * A treasure revealed in a shop slot enters play (rules, Game Zones: shop items are in play). No player controls it,
+   * so only its "enters play" abilities apply (e.g. Keeper's Box, "this enters play deactivated"), controlled by the game.
+   */
+  shopItemEntersPlay(card: TreasureCard): void {
+    this.ensureEffectsAttached(card);
+    card.owner = "shop";
+    card.runEnterPlayAbilities(() => this.game.currentPlayer);
+  }
+
   /** Whether a card is in play: a player's item, soul or curse, a monster in a slot, or an active room. */
   isInPlay(card: Card): boolean {
     return this.game.players.some(p => p.inPlay.includes(card as ItemCard) || p.souls.includes(card) || p.curses.includes(card as MonsterCard))
@@ -392,7 +412,7 @@ export class CardHandler {
     if (card instanceof ItemCard) 
       if (from.inPlay.includes(card)) {
         this.removeInPlay(from, card, false, true);
-        this.addInPlay(to, card);
+        this.addInPlay(to, card, true);
         return true;
       }
       // loot card must be looked at the end, as it can be a trinket in play, or a soul.
@@ -433,8 +453,8 @@ export class CardHandler {
     if (owner1 && owner2) {
       this.removeInPlay(owner1, item1, false, true);
       this.removeInPlay(owner2, item2, false, true);
-      this.addInPlay(owner1, item2);
-      this.addInPlay(owner2, item1);
+      this.addInPlay(owner1, item2, true);
+      this.addInPlay(owner2, item1, true);
       return true;
     }
     return false;
@@ -455,15 +475,19 @@ export class CardHandler {
   }
 
   /**
-   * Adds an item to play and emits enter-play trigger.
+   * Adds an item to a player's play area and emits the enter-play events.
+   * @param changeOfControl the item was another player's (steal, give, swap): it doesn't enter play, so its "enters
+   * play" abilities don't apply again. Same for a shop item (in play already: rules, Game Zones), bought or stolen.
    */
-  addInPlay(player: Player, card: ItemCard): void {
+  addInPlay(player: Player, card: ItemCard, changeOfControl: boolean = false): void {
+    const entersPlay = !changeOfControl && !card.inShop;
     this.ensureEffectsAttached(card);
     this.game.emit("on:enter:play", { eventIssuer: player, card: card });
     // Ensure the card knows its current owner and its effects are subscribed to that owner.
-    // Previously only certain card types had onAddInPlay called; that left some items with a stale owner
-    // after transfers (steal/give). Always call onAddInPlay so owner is accurate.
-    card.onAddInPlay(() => player);
+    if (entersPlay)
+      card.onAddInPlay(() => player);
+    else
+      card.resubscribe(() => player);
     player.addInPlay(card);
     this.game.emit("on:enter:play:after", {
       eventIssuer: player,
@@ -587,6 +611,15 @@ export class CardHandler {
     cards = eventData.cards;
     if(cards.length === 0)
       return [];
+    // Rules (Destroy and Kill): destroying an object with an HP stat sets it to 0 HP: it dies (its death gives its
+    // rewards, then puts it into discard or makes it a soul). E.g. destroying Punching Bag.
+    const attackable = cards.filter((card) => card.entity instanceof Animated && !card.entity.isDead
+      && this.game.entityHandler.entities.includes(card.entity));
+    for (const card of attackable)
+      this.game.entityHandler.kill("game", card.entity!, { card, visualEffectBox: undefined });
+    cards = cards.filter((card) => !attackable.includes(card));
+    if(cards.length === 0)
+      return attackable;
     cards.forEach((card) => {
       if(card instanceof ItemCard)
         if(this.game.shop.removeCard(card)) {
@@ -607,7 +640,18 @@ export class CardHandler {
     });
 
     this.game.dispatch();
-    return cards;
+    return [...attackable, ...cards];
+  }
+
+  /**
+   * Last step of the death of an attackable item or room (e.g. Gus becomes a soul): taken out of its zone, not destroyed
+   * again (no "destroyed" triggers). An Eternal one stays in play.
+   */
+  obtainAttackableSoulOrDiscard(card: Card, player: Player = this.game.currentPlayer): void {
+    if (card.eternal) return;
+    this.game.obtainCard(card.slug, card.globalId, card.type); // out of its zone: in play, a room slot (refilled)
+    card.cleanup();
+    this.gainAsSoulOrDiscard(card, player);
   }
 
   /**
@@ -663,7 +707,7 @@ export class CardHandler {
       if (p !== player) {
         if (p.inPlay.includes(target)) {
           if(this.removeInPlay(p, target, false, true)) {
-            this.addInPlay(player, target);
+            this.addInPlay(player, target, true);
             return true;
           }
         }
@@ -1085,8 +1129,8 @@ export class CardHandler {
 
   /**
    * Gives a soul card to a player.
+   * @param given the soul is given or stolen, not gained (see OnSoulGainedOrRemovedData.given).
    */
-  /** @param given the soul is given or stolen, not gained (see OnSoulGainedOrRemovedData.given). */
   addSoul(player: Player, soulCard: Card, given: boolean = false): void {
     // Souls are never eternal here; the card gets its Eternal back when it stops being a soul (removeSoul).
     soulCard.eternalOutsideSoul ??= soulCard.eternal;
@@ -1205,7 +1249,7 @@ export class CardHandler {
       card.effectOutcomes = card.flipped ? newEffects : originalEffects;
       card.cleanup();
       card.swapEffectInterfaces();
-      card.onAddInPlay(() => card.owner);
+      card.resubscribe(() => card.owner!); // flipping isn't entering play
     });
   }
 
@@ -1457,7 +1501,7 @@ export class CardHandler {
     copied.setEternal(gainer.eternal);
     copied.tags.copiedFrom = toCopy;
     gainer.tags.copiedCards.push(copied);
-    copied.onAddInPlay(() => issuer);
+    copied.resubscribe(() => issuer); // gaining abilities isn't entering play
     gainer.entity = copied.entity;
     for (const counterType of copied.counters.counterOwned) {
       gainer.counters.addToCounter(copied.counters.value(counterType), counterType);

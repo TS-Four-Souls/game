@@ -9,7 +9,6 @@ import { Card, LootCard, MonsterCard, TreasureCard, ItemCard } from "../cards";
 import type { OnAttackDeclaredTopDeckData, OnDamageTakenData, OnDeathRewardsData } from "../types/eventTypes";
 import { flushMonsterSlotsEffect, flushShopEffect } from "./activeEffect";
 import { addPassiveEffectToStack } from "./passiveEffect";
-import { visibleItemSelector } from "../targetSelector";
 import { Monster } from "../entities/monster";
 import { Entity } from "../entities/entity";
 import { Animated } from "../entities/animated";
@@ -166,7 +165,7 @@ export function giveDeathPenaltyItemToActivePlayerEffect(game: Game): SyncEffect
             if(game.currentPlayer.attackedIdsThisTurn.includes(eventIssuer.id)) {
                 for(const item of itemsLost) {
                     game.cardHandler.removeInPlay(eventIssuer, item, false, true);
-                    game.cardHandler.addInPlay(game.currentPlayer, item);
+                    game.cardHandler.addInPlay(game.currentPlayer, item, true);
                 }
                 eventData.itemsLost = []; // Clear the items lost as they are now given to the active player instead of being lost
             }
@@ -273,8 +272,8 @@ export function doubleRewardsEffect(game: Game): SyncEffectFunction {
             const monster = eventData.entity;
             
             // Add all effects as a single stack element
-            const effect = (effectData: EffectData): boolean => {
-                game.entityHandler.entityRewards(monster, eventData.eventIssuer, eventData.half, "double");
+            const effect = async (effectData: EffectData): Promise<boolean> => {
+                await game.entityHandler.entityRewards(monster, eventData.eventIssuer, eventData.half, "double");
                 return true;
             };
             addPassiveEffectToStack(game, effect, data, `Double rewards.`);

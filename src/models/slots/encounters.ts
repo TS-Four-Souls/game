@@ -24,7 +24,6 @@ import { Slots } from "./slots";
  * const encounters = new Encounters(2, monsterDeck, game);
  * encounters.addDcModifier(1); // All monsters become harder to hit
  * const monster = encounters.monsterIn(0); // Get monster in first slot
- * encounters.killTop(0); // Kill and reward for top monster
  * ```
  */
 
@@ -173,20 +172,8 @@ export class Encounters extends Slots<MonsterCard> {
         return this.draw(position) ? position : this._slots.length - 1;
     }
 
-    /**
-     * Removes the top card from a slot without sending it to discard.
-     * Refills or reveals the next card in the slot as needed.
-     *
-     * @param index - The slot index to remove the top card from
-     * @returns The removed card, if any
-     */
-    override removeTop(index: number): MonsterCard | undefined {
-        if (index < 0) {
-            return undefined;
-        }
-        const card = this._slots[index]!.pop();
+    protected override afterTopRemoved(index: number, _card: MonsterCard | undefined): void {
         this.revealOrRefill(index);
-        return card;
     }
 
     /**
@@ -197,19 +184,6 @@ export class Encounters extends Slots<MonsterCard> {
             this.fillEmptySpots(false);
         } else {
             this.createMonsterAtSlot(index);
-        }
-    }
-
-    /**
-     * Moves the top card of a slot to the bottom of the monster deck.
-     *
-     * @param index - The slot index to move from
-     */
-    override moveToBottom(index: number): void {
-        if (index >= 0) {
-            const card = this.removeTop(index);
-            this.fillEmptySpots(false);
-            this._deck.addBottomPosition(card!);
         }
     }
 
@@ -453,36 +427,25 @@ export class Encounters extends Slots<MonsterCard> {
     }
 
     /**
-     * Kills a specific monster entity.
-     * The card is removed but not discarded - the game handles rewards and discard.
-     *
-     * @param monster - The Monster entity to kill
+     * Monster death step 5 then 6 (rules, Monster Death): takes the dead monster's card off its slot without refilling
+     * it; once its card became a soul or went to discard, call refillAfterDeath with the returned slot index.
+     * @returns the slot index to refill, -1 if there is nothing to refill (the card wasn't on top of a slot).
      */
-    kill(monster: Monster): void {
+    takeKilled(monster: Monster): number {
         const slotIndex = this._monstersInPlay.indexOf(monster);
         const index = this._slots[slotIndex]?.indexOf(monster.card) ?? -1;
-        if (index >= 0) {
-            this.killTop(slotIndex);
-        } else {
-            this.removeCard(monster.card);
+        if (index >= 0 && index === this._slots[slotIndex]!.length - 1) {
+            this.takeTop(slotIndex);
+            return slotIndex;
         }
+        this.removeCard(monster.card);
+        return -1;
     }
 
-    /**
-     * Kills the top monster in a specific slot.
-     * Returns the card without discarding it - the game handles rewards and discard.
-     *
-     * @param index - The slot index to kill from
-     * @returns The killed monster card, or undefined if slot is invalid
-     */
-    killTop(index: number): MonsterCard | undefined {
-        if (index >= 0) {
-            const card = this._slots[index]!.pop();
-            if (this._slots[index]!.length > 0)
-                this.createMonsterAtSlot(index);
-            this.fillEmptySpots(false);
-            return card;
-        }
+    /** Monster death step 6: reveals the covered card or refills the slot of a monster taken by takeKilled. */
+    refillAfterDeath(slotIndex: number): void {
+        if (slotIndex >= 0 && slotIndex < this._slots.length)
+            this.revealOrRefill(slotIndex);
     }
 
     /**

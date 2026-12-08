@@ -74,26 +74,20 @@ export class Rooms extends Slots<RoomCard> {
         return this._slots.map(slot => slot[slot.length - 1]!).filter(card => card !== undefined);
     }
 
-    /**
-     * Removes the top card from a slot without sending it to discard.
-     * Refills or reveals the next card in the slot as needed.
-     *
-     * @param index - The slot index to remove the top card from
-     * @returns The removed card, if any
-     */
-    override removeTop(index: number): RoomCard | undefined {
-        if (index < 0) {
-            return undefined;
-        }
+    /** The room leaves play: its abilities stop. */
+    protected override takeTop(index: number): RoomCard | undefined {
         const card = this._slots[index]!.pop();
         card?.cleanup();
+        return card;
+    }
+
+    protected override afterTopRemoved(index: number, card: RoomCard | undefined): void {
         if (this._slots[index]!.length === 0) {
             this.fillEmptySpots();
         } else if (card !== undefined) {
             this.reactivateTop(index);
         }
         this._stability[index] = { cardId: this.roomIn(index)?.globalId, playersSinceChange: new Set() };
-        return card;
     }
 
     roomIn(index: number): RoomCard | undefined {

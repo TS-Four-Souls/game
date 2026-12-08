@@ -109,10 +109,13 @@ export abstract class Entity {
     this._currentHealthPoints = 0;
     this._died = true;
   }
-  /** The death was cancelled before it finished resolving: the entity is alive with 1 HP. */
+  /**
+   * The death was cancelled (or undone before it finished resolving): the entity is alive with at least 1 HP
+   * (rules, Cancel: "heals until it has at least 1 HP"), keeping any HP healed meanwhile.
+   */
   undoDeath(): void {
     this._died = false;
-    this._currentHealthPoints = Math.min(1, this._healthPoints);
+    this._currentHealthPoints = Math.max(this._currentHealthPoints, Math.min(1, this._healthPoints));
   }
   /** An entity if it has been marked as dead. 
    * Note that an entity may have 0 health points but not be dead if their death has not been resolved.

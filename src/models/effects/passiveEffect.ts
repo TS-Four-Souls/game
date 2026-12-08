@@ -19,7 +19,6 @@ import type {
     OnCardDiscardBeforeData,
     OnDamageTakenData,
     OnDamageWouldTakeData,
-    OnDeathAfterPenaltyData,
     OnDeathBeforePenaltyData,
     OnDeathMonsterData,
     OnDeathPenaltyData,
@@ -256,10 +255,15 @@ export function preventDeathAndAddCounterAndGainRewardsEffect(game: Game, dieAtX
             game.entityHandler.preventDeath(data.issuer);
             game.entityHandler.heal(data.issuer, data.issuer.healthPoints);
             game.entityHandler.endCombat();
-            game.entityHandler.entityRewards(issuer, game.currentPlayer);
-            game.cardHandler.addToCounter(data.issuer, data.it, "normal", 1);
-            if(data.it.counters.value("normal") >= dieAtXCounters)
-                game.cardHandler.discard(data.it);
+            // Gaining the rewards may need a choice (a shop item): it can't be awaited in this listener.
+            const effect = async (): Promise<boolean> => {
+                await game.entityHandler.entityRewards(issuer, game.currentPlayer);
+                game.cardHandler.addToCounter(issuer, data.it, "normal", 1);
+                if(data.it.counters.value("normal") >= dieAtXCounters)
+                    game.cardHandler.discard(data.it);
+                return true;
+            };
+            addPassiveEffectToStack(game, effect, data, "Gains its rewards and puts a counter on it.");
         });
 
         data.it.cleaners.push(() => {
@@ -1102,7 +1106,7 @@ export function isaacEffect(game: Game): SyncEffectFunction {
                 // Unsubscribe the item's own abilities, like loseAllAbilities does. It may stay a copy (e.g. Modeling Clay) under the D6.
                 item.unsubscribeAbilities();
                 transform(item);
-                item.onAddInPlay(() => player);
+                item.resubscribe(() => player);
             }
         }
 
@@ -1124,7 +1128,7 @@ export function isaacEffect(game: Game): SyncEffectFunction {
                 if (entry.restore()) continue; // subscribed the item's abilities again itself
                 const owner = game.getOwner(entry.item, "inplay");
                 if (owner !== null)
-                    entry.item.onAddInPlay(() => owner);
+                    entry.item.resubscribe(() => owner);
             }
         });
         return true;
@@ -1372,23 +1376,18 @@ export async function giveCurseToEffect(restEffectFunction: EffectFunction, game
     await game.cardHandler.addCurse(giveTo, data.it);
     // Apply the rest of the effect.
     await restEffectFunction(new EffectData(data.it, () => giveTo, [], data.visualEffectBox));
-    let offDeath: (() => void) | null = discardCurseWhenOwnerDies(game, data, giveTo);
-    data.it.cleaners.push(() => {
-        offDeath?.();
-        offDeath = null;
-    });
+    discardCurseWhenOwnerDies(game, data, giveTo);
 }
 
 /**
  * Curse: "When you die, put this into discard." A triggered ability (rules, Keyworded Abilities): it goes on the stack,
- * before the death penalty (no timing given, rules, Player Death).
- * @returns the function removing the listener.
+ * before the death penalty (no timing given, rules, Player Death). Listens until the curse leaves play.
  */
-function discardCurseWhenOwnerDies(game: Game, data: EffectData, owner: Player): () => void {
+function discardCurseWhenOwnerDies(game: Game, data: EffectData, owner: Player): void {
     if(!(data.it instanceof MonsterCard))
         throw new GameError("Curse effect can only be applied by MonsterCards.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied by MonsterCards."}));
     const curse = data.it;
-    return game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
+    data.it.cleaners.push(game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
         if (eventData.eventIssuer !== owner) return;
         const effect = (): boolean => {
             if (!owner.curses.includes(curse)) return false; // already gone
@@ -1397,7 +1396,7 @@ function discardCurseWhenOwnerDies(game: Game, data: EffectData, owner: Player):
             return true;
         };
         addPassiveEffectToStack(game, effect, new EffectData(curse, () => owner, [], data.visualEffectBox), "Curse: when you die, put this into discard.");
-    });
+    }));
 }
 
 export function playWithTopLootRevealedAndCanPlayTopEffect(game: Game): SyncEffectFunction {
@@ -1427,12 +1426,7 @@ export function curseEffect(restEffectFunction: SyncEffectFunction, game: Game):
         if(!(data.issuer instanceof Player))
             throw new GameError("Curse effect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied to Players."}));
 
-        let offDeath: (() => void) | null = discardCurseWhenOwnerDies(game, data, data.issuer);
-
-        data.it.cleaners.push(() => {
-            offDeath?.();
-            offDeath = null;
-        });
+        discardCurseWhenOwnerDies(game, data, data.issuer);
 
         restEffectFunction(new EffectData(data.it, () => data.issuer, [], data.visualEffectBox));
         return true;
@@ -1927,7 +1921,7 @@ export function OnMyKillShare(game: Game){
             if(ef.issuer instanceof Player === false) return false;
             const target = (await data.selectAndRecord(game, ef.issuer, 1, 1, game.players.filter(p => p !== ef.issuer), toSerializedTranslation("selector.anotherPlayer"), ef.serializedCardAndBox, true, true)).selected[0]!;
             if(target instanceof Player === false) return false;
-            game.entityHandler.entityRewards(ev.entity, target, false, "other");
+            await game.entityHandler.entityRewards(ev.entity, target, false, "other");
             return true;
         }
         addPassiveEffectToStack(game, effect, ef, "OnOtherPlayersKillGetHalf", ef.visualEffectBox);
@@ -1941,7 +1935,12 @@ export function OnOtherPlayersKillGetHalf(game: Game){
         if(ev.reason !== "kill") return false;
         if(ev.entity instanceof Monster === false) return false;
         if(ef.issuer instanceof Player === false) return false;
-        game.entityHandler.entityRewards(ev.entity, ef.issuer, true, "other");
+        const monster = ev.entity, gainer = ef.issuer;
+        const effect = async (): Promise<boolean> => {
+            await game.entityHandler.entityRewards(monster, gainer, true, "other");
+            return true;
+        };
+        addPassiveEffectToStack(game, effect, ef, "OnMyKillShare", ef.visualEffectBox);
         return true;
     }, false);
 }
@@ -2370,8 +2369,7 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
         if(!data.issuer || !(data.issuer instanceof Player)) return false;
         const issuer = data.issuer;
         // "Other items with gold counters on them": any item in play, whoever controls it.
-        const isInPlay = (item: ItemCard): boolean => game.players.some(p => p.inPlay.includes(item));
-        const goldenItems = game.players.flatMap(p => p.inPlay).filter(item => item !== data.it && item.counters.value("golden") > 0);
+        const goldenItems = game.inPlayItems.map(({ card }) => card).filter(item => item !== data.it && item.counters.value("golden") > 0);
         data.it.swapEffectInterfaces();
         for (const item of goldenItems) {
             game.cardHandler.gainAbilities(issuer, data.it, item);
@@ -2384,7 +2382,7 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
             if(!(receiver instanceof ItemCard)) return;
             if (receiver === data.it) return;
             if (receiver.counters.value("golden") > 0 && previousValue === 0) {
-                if (!isInPlay(receiver)) return;
+                if (!game.cardHandler.isInPlay(receiver)) return;
                 game.cardHandler.gainAbilities(issuer, data.it, receiver);
             }
             else if(newValue === 0 && previousValue > 0) {
@@ -2482,6 +2480,7 @@ export function redirectSoulGainEffect(game: Game): SyncEffectFunction {
 // Card text: "This enters play deactivated."
 export function enterPlayDeactivatedEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
+        if (data.it.resubscribing) return true; // it doesn't enter play (e.g. stolen): it stays as it is
         data.it.charged = false;
         return true;
     };
@@ -4065,8 +4064,8 @@ export function doubleRewardsTillEndOfTurnEffect(game: Game): SyncEffectFunction
         offEffect = game.emitter.on("on:death:rewards", (eventData: OnDeathRewardsData) => {
             if(eventData.reason !== "kill" || !(eventData.entity instanceof Monster)) return;
             const monster = eventData.entity;
-            const effect = (effectData: EffectData): boolean => {
-                game.entityHandler.entityRewards(monster, eventData.eventIssuer, eventData.half, "double");
+            const effect = async (effectData: EffectData): Promise<boolean> => {
+                await game.entityHandler.entityRewards(monster, eventData.eventIssuer, eventData.half, "double");
                 return true;
             };
             addPassiveEffectToStack(game, effect, data, `Double rewards.`);

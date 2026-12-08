@@ -412,6 +412,8 @@ export interface TriggerEventDataMap {
   "on:death:penalty": OnDeathPenaltyData;
   "on:death:after-penalty": OnDeathAfterPenaltyData;
   "on:death:monster": OnDeathMonsterData;
+  /** Monster death step 4: "when this dies, after gaining rewards" (step 2, on:death:monster, is before the rewards). */
+  "on:death:monster:after-rewards": OnDeathMonsterData;
   "on:damage:taken": OnDamageTakenData;
   "on:damage:taken:first-time-each-turn": OnDamageTakenData;
   "on:damage:would-take": OnDamageWouldTakeData;

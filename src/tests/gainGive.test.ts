@@ -5,7 +5,7 @@ import { Game } from "../models/game";
 import type { OnCoinGivenData } from "../models/types/eventTypes";
 import { setupTestGame } from "./testHelpers";
 
-// RULES_TODO 69/70: stealing and giving ¢ or souls is giving, not gaining (rules, Gaining and Giving).
+// Stealing and giving ¢ or souls is giving, not gaining (rules, Gaining and Giving).
 // "Gain" abilities ignore it; "have x¢" / soul-count checks and the win condition still see it.
 let game: Game;
 let player1: Player;

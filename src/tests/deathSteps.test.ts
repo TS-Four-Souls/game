@@ -6,7 +6,7 @@ import { Player } from "../models/entities/player";
 import { Game } from "../models/game";
 import { setupTestGame } from "./testHelpers";
 
-// RULES_TODO 56-59 (rules, Player Death).
+// Rules, Player Death.
 let game: Game;
 let p1: Player;
 let p2: Player;

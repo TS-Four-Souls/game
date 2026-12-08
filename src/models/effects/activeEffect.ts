@@ -669,7 +669,7 @@ export function becomesCopyOfItemIndefinitelyEffect(game: Game): SyncEffectFunct
         data.it.tags.restoreIndefinite = data.it.tags.restore;
         data.it.tags.restore = undefined;
         // Re-subscribe the new effects with the current owner
-        thisItem.onAddInPlay(() => owner);
+        thisItem.resubscribe(() => owner);
         
         return true;
     };
@@ -700,7 +700,7 @@ export function becomesCopyOfItemUntilEndOfTurnEffect(game: Game): SyncEffectFun
         };
         
         // Re-subscribe the new effects
-        thisItem.onAddInPlay(() => owner);
+        thisItem.resubscribe(() => owner);
         
         // Subscribe to end of turn event to restore the original card. As the cleaner is registered after the copy, restore() will remove it.
         unsubscribe = game.emitter.on("till:turn:end", (eventData: OnTurnEndData) => {
@@ -743,7 +743,7 @@ export function becomesCopyOfItemUntilStartOfYourNextTurnAndRechargeEffect(game:
         };
         
         // Re-subscribe the new effects
-        thisItem.onAddInPlay(() => owner);
+        thisItem.resubscribe(() => owner);
         // The copy ends as the next turn starts, before its "at the start of your turn" abilities trigger (e.g. Undefined's own).
         unsubscribe = game.emitter.on("on:turn:start:before:recharge:step", (eventData: OnTurnEndData) => {
             if (eventData.eventIssuer === owner) {
@@ -1163,13 +1163,13 @@ export function ifOnlyActivePlayerAliveTheyWinEffect(game: Game): SyncEffectFunc
     };
 }
 
-export function flipAndAddAttackEffect(game: Game): SyncEffectFunction {
-    return (data: EffectData) => {
+export function flipAndAddAttackEffect(game: Game): AsyncEffectFunction {
+    return async (data: EffectData) => {
         const owner = game.getOwner(data.it);
         if(owner === null)
             return false;
         if(data.it.entity instanceof Animated && !data.it.entity?.isDead)
-            game.entityHandler.entityRewards(data.it.entity, game.currentPlayer)
+            await game.entityHandler.entityRewards(data.it.entity, game.currentPlayer);
         game.cardHandler.flip(owner, data.it);
         game.entityHandler.addAttackThisTurn(game.currentPlayer, 1, data.it);
         return true;
@@ -2198,7 +2198,7 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
                 if(restore()) return; // subscribed the restored abilities itself
                 const owner = game.getOwner(targetCard);
                 if(owner !== null)
-                    targetCard.onAddInPlay(() => owner);
+                    targetCard.resubscribe(() => owner);
             };
             // game.cardHandler.attachEffectsToCard(targetCard);
         } catch (e) {
@@ -2214,7 +2214,7 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
             cleanTarget();
             return true;
         }
-        targetCard.onAddInPlay(() => targetCard.owner);
+        targetCard.resubscribe(() => targetCard.owner);
         if(target instanceof LootCardEffect)
         {   
             const lastSelectionLine = selectionText.split("\n").at(-1)!.toLowerCase();
@@ -2501,7 +2501,7 @@ export function chooseAndCopyEternalItemAbilitiesEffect(game: Game): AsyncEffect
             game.cardHandler.attachEffectsToCard(card, true);
         }, emitCopyChanged(game, data.it));
         // Subscribe the copied abilities with the current owner.
-        data.it.onAddInPlay(() => issuer);
+        data.it.resubscribe(() => issuer);
         let offNextTurnStart : null | (() => void) = null;
         offNextTurnStart = game.emitter.on("as:turn:start", (eventData: OnTurnStartData) => {
             if(eventData.eventIssuer === issuer)
@@ -2561,7 +2561,7 @@ export function becomesCopyOfEternalItemLosesEternalEffect(game: Game): SyncEffe
             game.cardHandler.attachEffectsToCard(card, true);
         }, emitCopyChanged(game, data.it), true);
         // Subscribe the copied effects with the current owner
-        data.it.onAddInPlay(() => owner);
+        data.it.resubscribe(() => owner);
         return true;
     };
 }
@@ -2725,11 +2725,9 @@ export function killAllXEffect(game: Game, x: "player" | "monster", excludeSelf:
     return (data: EffectData) => {
         // Players die in turn order from the controller (rules, Each): put on the stack in reverse.
         const set = x === "player" ? game.eachPlayerStackOrder(data.issuer) : game.monsters;
-        // "Each player / monster dies": the game kills them (rules, Destroy and Kill), not the ability's controller.
-        const killer = "game";
         for (const entity of set) {
-            if(entity !== data.issuer || !excludeSelf)
-                game.entityHandler.kill(killer, entity, data.cardAndBox);
+            if(entity !== data.issuer || !excludeSelf) // "each player / monster dies": the game kills them (rules, Destroy and Kill)
+                game.entityHandler.kill("game", entity, data.cardAndBox);
         }
         return true;
     };
@@ -3641,9 +3639,9 @@ export function nonActivePlayerHelpFight(game: Game): SyncEffectFunction {
                 if (!(eventIssuer instanceof Monster) || attackedEntity === null || eventIssuer !== attackedEntity) return;
                 
                 // Add all effects as a single stack element
-                const effect = (effectData: EffectData): boolean => {
+                const effect = async (effectData: EffectData): Promise<boolean> => {
                     // "other": the helper already gained any "each player gains" reward.
-                    game.entityHandler.entityRewards(eventIssuer, helper, false, "other")
+                    await game.entityHandler.entityRewards(eventIssuer, helper, false, "other");
                     return true;
                 };
                 passive.addPassiveEffectToStack(game, effect, data, `${helper.id} also gains rewards from killing ${target === "game" ? "it" : target.id}.`);

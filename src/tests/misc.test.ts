@@ -232,7 +232,7 @@ describe("Character souls", () => {
     });
 });
 
-// RULES_TODO 63 (rules, Damage): marked damage stays with the player when their character changes;
+// Rules (Damage): marked damage stays with the player when their character changes;
 // if their max HP goes down, empty HP are lost first.
 describe("Replacing a character keeps marked damage", () => {
     let game: Game;

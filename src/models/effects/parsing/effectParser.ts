@@ -402,7 +402,9 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
     if (s.startsWith("each time you kill a monster or player, ")) {
         const restParsed = effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true);
         return {
-            effectFunction: passive.onYourKillEffect([restParsed.effectFunction], game, s),
+            // Only a monster or a player: not an attackable item or room (rules, Death).
+            effectFunction: passive.onYourKillEffect([restParsed.effectFunction], game, s,
+                (_data: EffectData, event: OnDeathBeforePenaltyData) => event.eventIssuer instanceof Monster || event.eventIssuer instanceof Player),
             targetSelectors: restParsed.targetSelectors
         };
     }
@@ -925,6 +927,10 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
     // Number-robust parsing for standard effects.
     // Keep this limited to cases where the extracted number(s) are actually used by the returned effect.
     switch (nr.normalizedMasked) {
+        case "the player attacking this gains its reward, then you flip it. that player may attack an additional time this turn":
+            return logic.noTargetEffect(active.flipAndAddAttackEffect(game));
+        case "double its rewards":
+            return logic.noTargetEffect(monster.doubleRewardsOnDeathRollEffect(game));
         case "copy a non-trinket, non-ambush loot being played":
             return {effectFunction: active.copyNonTrinketNonAmbushLootOnStackEffect(game), targetSelectors: selectLootOnStack(game, 1, 1, false, false)};
         case "force a player to discard x loot card":
@@ -1873,8 +1879,6 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             const n1 = nr.nextNumber();
             const n2 = nr.nextNumber();
             return logic.noTargetSyncEffect(room.onAttackDeclaredNonActivePlayersRollToJoinEffect(game, Math.min(n1, n2), Math.max(n1, n2)));
-        case "the player attacking this gains its reward, then you flip it. that player may attack an additional time this turn":
-            return logic.noTargetSyncEffect(active.flipAndAddAttackEffect(game));
         case "[paid effect]":
         case "":
             return logic.noTargetSyncEffect(active.trueEffect());
@@ -2140,8 +2144,6 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(monster.dealDamageToKillerOnDeathEffect(game, nr.nextNumber()));
         case "put it in the monster deck x cards from the top":
             return logic.noTargetSyncEffect(monster.putInMonsterDeckNFromTopEffect(game, nr.nextNumber()));
-        case "double its rewards":
-            return logic.noTargetSyncEffect(monster.doubleRewardsOnDeathRollEffect(game));
         case "it deals x damage to each player":
             return logic.noTargetSyncEffect(active.dealDamageToEachPlayerEffect(game, nr.nextNumber()));
         case "deal x damage to each monster and player":

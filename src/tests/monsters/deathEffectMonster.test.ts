@@ -143,9 +143,11 @@ describe("Monsters - On death effects", () => {
             
             await game.actions.resolveStack(); // resolve death
             const initialLength = player1.hand.length;
+            const discarded = game.decks.loot.discard.length;
             await game.actions.resolveStack(); // resolve death effect - selection
-            // Check that the player has declared an attack
-            expect(player1.hand.length).toBe(initialLength - 2);
+            // "When this dies" resolves before the rewards (rules, Monster Death): 2 cards discarded, then loot 2.
+            expect(game.decks.loot.discard.length).toBe(discarded + 2);
+            expect(player1.hand.length).toBe(initialLength - 2 + 2);
         });
     
     it("active player choose another player that discard 2 loot cards when dank_globin dies.", async () => {

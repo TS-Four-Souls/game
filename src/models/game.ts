@@ -550,7 +550,8 @@ export class Game {
     this._shop = new Shop(
       this.gameParameters.nbItemsInShop.value,
       this.gameParameters.shopPrice.value,
-      this.decks["treasure"]
+      this.decks["treasure"],
+      this
     );
     this._encounters = new Encounters(
       this.gameParameters.nbEncounters.value,

@@ -263,15 +263,16 @@ export function parseAtTheEndOfEachTurnEffect(s: string, game: Game): SyncParsed
     };
 }
 
+/** Rules (Monster Death): "when this dies" triggers before the rewards are gained (step 2), "after gaining rewards" after (step 4). */
 export function parseWhenThisDiesEffect(s: string, game: Game): SyncParsedEffect {
-    const restOfEffect =
-        s.startsWith("when this dies, after gaining rewards, ")
+    const afterRewards = s.startsWith("when this dies, after gaining rewards, ");
+    const restOfEffect = afterRewards
             ? s.substring("when this dies, after gaining rewards, ".length).trim()
             :
             s.substring("when this dies, ".length).trim();
     const restParsed = effectParser(restOfEffect, game, true);
     return {
-        effectFunction: passive.onYourEventEffect("on:death:monster", [restParsed.effectFunction], game, s),
+        effectFunction: passive.onYourEventEffect(afterRewards ? "on:death:monster:after-rewards" : "on:death:monster", [restParsed.effectFunction], game, s),
         targetSelectors: restParsed.targetSelectors
     };
 }
@@ -346,13 +347,14 @@ export function parseTheyEffect(s: string, game: Game): ParsedEffect {
 export function parseWhenThisEntersPlay(s: string, game: Game): ParsedEffect {
     const restOfEffect = s.substring("when this enters play,".length).trim();
     const restParsed = effectParser(restOfEffect, game, true);
-    return noTargetEffect(restParsed.effectFunction);
+    return noTargetEffect(async (data: EffectData) => data.it.resubscribing ? true : restParsed.effectFunction(data));
 }
 
 export function syncParseWhenThisEntersPlay(s: string, game: Game): SyncParsedEffect {
     const restOfEffect = s.substring("when this enters play,".length).trim();
     const restParsed = effectParser(restOfEffect, game, true);
-    return noTargetSyncEffect(addToStackEffect(game, restParsed.effectFunction, s));
+    const addToStack = addToStackEffect(game, restParsed.effectFunction, s);
+    return noTargetSyncEffect((data: EffectData) => data.it.resubscribing ? true : addToStack(data));
 }
 
 export function parseFirstKillMonsterTurnEffect(s: string, game: Game): SyncParsedEffect {

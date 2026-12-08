@@ -56,10 +56,13 @@ describe("Monster Rewards - Verification", () => {
 
         // Kill the monster
         game.entityHandler.kill(player1, monsterEntity, {card: monster, visualEffectBox: undefined});
-        // Resolve the death and rewards
+        // Resolve the death
         await game.actions.resolveStack();
-        if( game.stack.elements.length > 1) // black bony effect add effect on stack on death.
-            game.stack.removeAt(0);
+        // "When this dies" triggers (e.g. Black Bony's damage) resolve before the rewards are gained (rules, Monster
+        // Death): they are cancelled here, only the rewards are tested.
+        for (const element of game.stack.elements.filter(e => !(e instanceof DiceRoll)))
+            game.cancelStackElement(element);
+        await game.resolveCallbacks();
 
         // If roll-based reward, set the roll value
         if (expectedReward.rollValue !== undefined) {

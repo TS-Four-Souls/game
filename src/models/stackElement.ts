@@ -386,7 +386,7 @@ export class DiceRoll extends StackElement {
  */
 function dealerJson(dealer: DamageDealer, source: DamageSource): DamageDealerType {
   if (dealer !== "game") return dealer.json;
-  const card = source instanceof DiceRoll ? source.card : source.card;
+  const card = source.card;
   return {
     type: "game",
     color: "#808080",
@@ -411,7 +411,7 @@ export class DamageOnStack extends StackElement {
   _targets: any[] = [];
   _effect: EffectFunction | null = null;
   /** Who the attached effect belongs to, if not the dealer (e.g. the game deals "take x damage and gain x¢"). */
-  _effectIssuer: Entity | null = null;
+  effectIssuer: Entity | null = null;
   game: Game;
   /** Combat damage (from an attack roll): "deals combat damage" abilities trigger when it is dealt, as it resolves. */
   combat: boolean = false;
@@ -430,9 +430,8 @@ export class DamageOnStack extends StackElement {
     this._source = source;
     this.game = game;
   }
-  attachEffect(effect: EffectFunction, source: DamageSource, targets: any[] = [], issuer: Entity | null = null): void {
+  attachEffect(effect: EffectFunction, source: DamageSource, targets: any[] = []): void {
     this._effect = effect;
-    this._effectIssuer = issuer;
     this._source = source;
     this._targets = targets;
   }
@@ -440,7 +439,7 @@ export class DamageOnStack extends StackElement {
   async onResolve(): Promise<void> {
     if(this._effect) {
       const card = this._source.card!;
-      const from = this._effectIssuer ?? this.from;
+      const from = this.effectIssuer ?? this.from;
       if(from instanceof Player === false)
         throw new GameError("Damage effect issuer is not a player", toSerializedTranslation("error.behaviorError", { error: "Damage effect issuer is not a player" }));
       await this._effect(new EffectData(card, () => from, [this, this._targets]));

@@ -74,12 +74,7 @@ export type EntityType = z.infer<typeof entityTypeSchema>;
  * ("X takes damage", "X dies"), shown with the identity of the card whose ability it is.
  */
 export const damageDealerTypeSchema = entityTypeSchema.extend({
-  type: z.union([
-    z.literal("player"),
-    z.literal("monster"),
-    z.literal("animated"),
-    z.literal("game"),
-  ]),
+  type: z.union([entityTypeSchema.shape.type, z.literal("game")]),
 });
 export type DamageDealerType = z.infer<typeof damageDealerTypeSchema>;
 

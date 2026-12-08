@@ -27,11 +27,17 @@ export class Shop extends Slots<TreasureCard> {
      * @param nbItemsInShop - Number of slots in the shop
      * @param deck - The treasure deck to draw cards from
      */
-    constructor(nbItemsInShop: number, shopPrice: number, deck: Deck<TreasureCard>) {
+    constructor(nbItemsInShop: number, shopPrice: number, deck: Deck<TreasureCard>, private readonly _game: Game) {
         super(nbItemsInShop, deck);
         this._shopPrice = shopPrice;
         this._topTreasurePrice = shopPrice;
         this.fillEmptySpots();
+    }
+
+    /** A treasure revealed in a shop slot enters play: its "enters play" abilities apply (see shopItemEntersPlay). */
+    override draw(position: number): void {
+        super.draw(position);
+        this._game.cardHandler.shopItemEntersPlay(this._slots[position]!.at(-1)!);
     }
 
     get itemsInShop(): (TreasureCard | undefined)[] {

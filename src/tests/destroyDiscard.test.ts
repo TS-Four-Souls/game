@@ -5,9 +5,9 @@ import { Player } from "../models/entities/player";
 import { Game } from "../models/game";
 import { setupTestGame } from "./testHelpers";
 
-// RULES_TODO 71: rerolling an item gives a treasure only if it was destroyed.
-// RULES_TODO 73: "each non-active / other player discards a loot card" respects "can't make you discard" (Rib of Greed).
-// RULES_TODO 75: Eternal objects in play can't be put into discard; becoming a soul doesn't remove Eternal for good.
+// Rerolling an item gives a treasure only if it was destroyed.
+// "Each non-active / other player discards a loot card" respects "can't make you discard" (Rib of Greed).
+// Eternal objects in play can't be put into discard; becoming a soul doesn't remove Eternal for good.
 let game: Game;
 let player1: Player;
 let player2: Player;
