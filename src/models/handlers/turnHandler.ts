@@ -8,6 +8,8 @@ export class TurnHandler {
     private _roundIndex: number = 0;
     private _turnId: number = 0;
     private _remainingTurnsInRound: Player[] = [];
+    /** Extra turns waiting right after the current turn (InsertPlayerAtNextTurn), before the round's turns. */
+    private _extraTurnsAhead: number = 0;
     private _baseOrder: Player[] = [];
     private _skipTurnNextRoundList: Player[] = [];
     private _game: Game;
@@ -29,7 +31,9 @@ export class TurnHandler {
     
     endTurn() : void {
         this._turnId++;
-        const finishedPlayer = this._remainingTurnsInRound.shift();
+        this._remainingTurnsInRound.shift();
+        if (this._extraTurnsAhead > 0)
+            this._extraTurnsAhead--; // the next turn is an extra turn
         if (this._remainingTurnsInRound.length === 0) {
             this._roundIndex += 1;
             this._remainingTurnsInRound = [...this._baseOrder];
@@ -88,12 +92,23 @@ export class TurnHandler {
         return this._baseOrder[targetIdx]!;
     }
 
+    /** The game's round, relative to the starting player's turn. */
     get round(): number {
         return this._roundIndex;
     }
 
+    /**
+     * The player's round, relative to their own turn (rules, Round): it starts with their turn,
+     * or when it is skipped. Extra turns don't start one.
+     */
+    roundOf(player: Player): number {
+        const turnPending = this._remainingTurnsInRound.slice(1 + this._extraTurnsAhead).some(p => p.id === player.id);
+        return turnPending ? this._roundIndex - 1 : this._roundIndex;
+    }
+
     InsertPlayerAtNextTurn(player: Player) : void {
         this._remainingTurnsInRound.splice(1, 0, player);
+        this._extraTurnsAhead++;
     }
 
     setFirstPlayer(player: Player) : void {
@@ -112,6 +127,7 @@ export class TurnHandler {
         this._roundIndex = 0;
         this._turnId = 0;
         this._remainingTurnsInRound = [];
+        this._extraTurnsAhead = 0;
         this._baseOrder = [];
         this._skipTurnNextRoundList = [];
     }

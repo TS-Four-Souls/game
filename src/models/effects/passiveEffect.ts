@@ -34,7 +34,6 @@ import type {
     OnTurnEndData,
     OnTurnStartData,
     OnDeathWouldDeathData,
-    OnAttackDeclaredMonsterData,
     OnSoulGainedOrRemovedData,
     OnDeathRewardsData,
     OnItemActivatedData,
@@ -436,8 +435,9 @@ export function rechargeCharacterOnFirstActivationEachRoundEffect(game: Game): S
             if(eventData.effectId !== "tap") return;
             if(data.issuer instanceof Player === false) return;
             if(eventData.item !== data.issuer.character) return;
-            if(game.turnHandler.round === lastRoundIdx) return;
-            lastRoundIdx = game.turnHandler.round;
+            const round = game.turnHandler.roundOf(data.issuer);
+            if(round === lastRoundIdx) return;
+            lastRoundIdx = round;
             game.cardHandler.recharge(data.issuer.character);
         });
         data.it.cleaners.push(() => {
@@ -3306,13 +3306,27 @@ export function giveThisToKillerEffect(game: Game): SyncEffectFunction {
 }
 
 
+/**
+ * Listens to attacks declared on a monster, whether in a slot or revealed from the monster deck
+ * (rules, Attacking). Returns the unsubscriber.
+ */
+export function onAttackDeclaredOnMonster(game: Game, listener: (player: Player, monster: Monster) => void): () => void {
+    const offSlot = game.emitter.on("on:attack:declared:monster", ({ eventIssuer, monster }) => {
+        if (monster[0]) listener(eventIssuer, monster[0]);
+    });
+    const offTopDeck = game.emitter.on("on:attack:declared:topdeck", ({ eventIssuer, monster }) => {
+        listener(eventIssuer, monster);
+    });
+    return () => { offSlot(); offTopDeck(); };
+}
+
 export function monstersYouAttackModifiers(game: Game, modifier: number): SyncEffectFunction{
     return (data: EffectData) => {
         let offDeclareAttack: (() => void) | null = null;
         let offEndTurn: (() => void) | null = null;
-        offDeclareAttack = game.emitter.on("on:attack:declared:monster", (eventData: OnAttackDeclaredMonsterData) => {
-            if (eventData.eventIssuer !== data.issuer) return;
-            const newData = new EffectData(data.it, data.issuerProvider, [eventData.monster[0]]);
+        offDeclareAttack = onAttackDeclaredOnMonster(game, (player, monster) => {
+            if (player !== data.issuer) return;
+            const newData = new EffectData(data.it, data.issuerProvider, [monster]);
             temporaryStatModifierEffect([game.entityHandler.addDC.bind(game)], modifier, game, "next")(newData);
         });
         offEndTurn =  game.emitter.on("on:turn:end", () => {

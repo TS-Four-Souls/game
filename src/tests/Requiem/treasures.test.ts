@@ -196,11 +196,10 @@ describe("Requiem Loots ", () => {
 
             game.actions.declareAttack(player1);
             game.cardHandler.recharge(item);
-            const room = game.decks.room.cards[0] as RoomCard;
-            await game.activateItem(player1, item, [game.decks.room], "tap");
-            await game.actions.resolveStack();
-            expect(game.rooms?.activeRooms[0]!.slug).not.toBe(room.slug);
-
+            // "This can't be activated during an attack."
+            expect(game.actions.canActivate(item, player1)).not.toBe(true);
+            await expect(game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), [game.decks.room])).rejects.toThrow();
+            expect(item.charged).toBe(true);
         });
 
         it("red_key (monster)", async () => {

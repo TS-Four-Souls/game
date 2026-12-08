@@ -88,8 +88,9 @@ export class AttackRollData {
     this.target = target;
   }
 
+  /** A roll's evasion stays between 1 and 6 (rules, Attacking), per-roll modifiers included. */
   get evasion(): number {
-    return this._dc() + this.evasionModifier;
+    return Math.max(1, Math.min(6, this._dc() + this.evasionModifier));
   }
 
   /** Roll values that miss, computed from the current DC so DC changes made in response to the roll apply. */
@@ -546,11 +547,13 @@ export class LootStepOnStack extends StackElement {
     const ids = this.game.stack.currentStackIds;
     this.game.emit("on:loot:step", { eventIssuer: this.player, lootStep: this });
     await this.game.executeWhenStackSubset(ids, async () => {
+      if (this.game.stack.peek() !== this)
+        return; // cancelled as the turn ended
       this.game.stack.resolve();
       this.game.addToHistory(this.json);
       this.game.lootStep(this.player, this.nbLoots);
       await this.game.resolveCallbacks();
-    });
+    }, false);
   }
   get nbLoots(){
     return this._nbLoots;
@@ -586,7 +589,9 @@ export class EndOfTurnOnStack extends StackElement {
   override get debugLogs(): string {
     return `EndOfTurn: ${this.player.id} ends their turn`;
   }
+  /** End phase steps 2 (hand size) and 3 (room), once the end-of-turn triggers resolved (rules, Turn Structure). */
   override async onResolve(): Promise<void> {
+    await this.game.verifyHandSize(this.player);
     await this.game.handleRoomChange();
     await this.game.resolveCallbacks();
   }

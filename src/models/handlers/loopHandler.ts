@@ -55,8 +55,7 @@ export class LoopHandler {
         this.reset();
         if (!await this.voteResetStack())
             return false;
-        this._game.resetStack();
-        this._game.resetCallbacks();
+        this._game.cancelEverything();
         await this._game.resolveCallbacks(); // finish what already resolved (e.g. a dead monster leaving play).
         this._game.dispatch();
         return true;

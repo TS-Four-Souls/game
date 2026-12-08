@@ -12,7 +12,6 @@ import { DamageOnStack, DiceRoll } from "../stackElement";
 import { EffectData, type EffectFunction, type SyncEffectFunction, type AsyncEffectFunction, type TargetsSelector } from "../types/cardTypes";
 import type {
     OnAttackDeclaredData,
-    OnAttackDeclaredMonsterData,
     OnDamageTakenData,
     OnDamageWouldTakeData,
     OnDeathMonsterData,
@@ -83,16 +82,14 @@ export function activePlayerMustMakeAdditionalAttackEffect(game: Game): SyncEffe
 export function attackRollsAgainstEachOtherPlayerEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         let offAttackDeclared: (() => void) | null = null;
-        offAttackDeclared = game.emitter.on("on:attack:declared:monster", (eventData: OnAttackDeclaredMonsterData) => {
-            const { eventIssuer, monster } = eventData;
-            if (data.issuer !== monster[0]) return;
-                // In turn order from the attacker's left; subscribed in reverse since the stack resolves the last one first.
-                const idx = game.players.indexOf(eventIssuer);
-                const otherPlayers = [...game.players.slice(idx + 1), ...game.players.slice(0, idx)].reverse();
-                for(const player of otherPlayers) {
-                    makeAnAttackRollAfterEachAttackRollEffect(game)(new EffectData(data.it, () => player, [], data.visualEffectBox));
-                }
-                return true;
+        offAttackDeclared = passive.onAttackDeclaredOnMonster(game, (eventIssuer, monster) => {
+            if (data.issuer !== monster) return;
+            // In turn order from the attacker's left; subscribed in reverse since the stack resolves the last one first.
+            const idx = game.players.indexOf(eventIssuer);
+            const otherPlayers = [...game.players.slice(idx + 1), ...game.players.slice(0, idx)].reverse();
+            for(const player of otherPlayers) {
+                makeAnAttackRollAfterEachAttackRollEffect(game)(new EffectData(data.it, () => player, [], data.visualEffectBox));
+            }
         });
         data.it.cleaners.push(() => {
             offAttackDeclared?.();
@@ -215,8 +212,8 @@ export function onFlipOrAttackedRollLowestDieEffect(game: Game): SyncEffectFunct
         let offFlip: (() => void) | null = null;
         let offAttacked: (() => void) | null = null;
 
-        offAttacked = game.emitter.on("on:attack:declared:monster", (eventData: OnAttackDeclaredMonsterData) => {
-            if (data.issuer !== eventData.monster[0]) return;
+        offAttacked = passive.onAttackDeclaredOnMonster(game, (_player, monster) => {
+            if (data.issuer !== monster) return;
             eachPlayerRollLowestOrTiedForLowestDiesEffect(game)(data);
         });
 
@@ -990,10 +987,8 @@ export function onAttackDeclaredEffect(game: Game, s: string): SyncEffectFunctio
     return (data: EffectData) => {
         let offAttackDeclared: (() => void) | null = null;
         offAttackDeclared = data.it.entity instanceof Monster 
-        ?   game.emitter.on("on:attack:declared:monster", (eventData: OnAttackDeclaredMonsterData) => {
-                const { eventIssuer, monster } = eventData;
-                if (data.it.entity !== monster[0]) return;
-                if (!(eventIssuer instanceof Player)) return;
+        ?   passive.onAttackDeclaredOnMonster(game, (eventIssuer, monster) => {
+                if (data.it.entity !== monster) return;
                 const newData = new EffectData(data.it, () => eventIssuer as Player, [], data.visualEffectBox);
                 addPassiveEffectToStack(game, effect.effectFunction, newData, `When an attack is declared on ${data.it.name}, the active player ${rest}`);
             })

@@ -238,6 +238,23 @@ describe("b2-placebo - copies tap ability of non-eternal item", () => {
         expect(player1.coins).toBe(initialCoins + 2);
     });
 
+    it("placebo's copy goes on the stack: it can be cancelled (rules, Copying an Ability)", async () => {
+        const placebo = game.obtainCard("b2-placebo") as ItemCard;
+        const sackOfPennies = game.obtainCard("b2-sack_of_pennies") as ItemCard;
+        game.cardHandler.addInPlay(player1, placebo);
+        game.cardHandler.addInPlay(player1, sackOfPennies);
+        const initialCoins = player1.coins;
+
+        game.cardHandler.recharge(placebo);
+        await game.activateItem(player1, placebo, [sackOfPennies]);
+        await game.actions.resolveStack(); // Placebo
+        expect(player1.coins).toBe(initialCoins);
+        expect(game.stack.size).toBe(1); // the copy
+        game.stack.cancel();
+        await game.actions.resolveStack();
+        expect(player1.coins).toBe(initialCoins);
+    });
+
     it("placebo can copy different items on different activations", async () => {
         const placebo = game.obtainCard("b2-placebo") as ItemCard;
         const sackOfPennies = game.obtainCard("b2-sack_of_pennies") as ItemCard;
@@ -262,7 +279,8 @@ describe("b2-placebo - copies tap ability of non-eternal item", () => {
             return { selected: [player2], remaining: [] } as any;
         };
         await game.activateItem(player1, placebo, [razorBlade]);
-        await game.actions.resolveStack();
+        await game.actions.resolveStack(); // Placebo: its copy goes on the stack
+        await game.actions.resolveStack(); // the copy: the damage goes on the stack
         await game.actions.resolveStack();
         expect(player2.currentHealthPoints).toBe(initialHP - 1);
     });

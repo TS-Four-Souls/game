@@ -63,7 +63,6 @@ import {
     selectMomMonster,
     selectStackElementOrLootTargetingYourItemOrDice,
     noTargets,
-    selectCoverableMonster,
     selectEternalTapItem,
     selectNbCountersOnCard
 } from "@/models/effects/parsing/selectors.ts";
@@ -226,6 +225,8 @@ export function syncEffectParser(s: string, game: Game, nr?: NumberRobustString,
     }
     if(s.startsWith("[curse] "))
         return logic.parseCurseEffect(s.substring(8).trim(), game);
+    if(nr.normalizedMasked === "ambush")
+        return logic.noTargetSyncEffect(() => true); // only functions while the loot is on the stack (rules, Keyworded Abilities)
     return null;
 }
 
@@ -392,9 +393,8 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
         const restParsed = effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true);
         return {
             effectFunction: passive.onAnyEventEffect("on:attack:roll:failed", [restParsed.effectFunction], game, s,
-                (data: EffectData, event: OnRollData) => {
-                    return event.dice.attackData !== null && event.dice.attackData.target === data.it.entity;
-                }
+                // The attacking player is the one in combat with it, not a player making attack rolls with them.
+                (data: EffectData, event: OnRollData) => event.dice.attackTarget === data.it.entity && event.eventIssuer.isEngagedInCombat
             ),
             targetSelectors: restParsed.targetSelectors
         };
@@ -533,7 +533,7 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
         const restParsed = effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true);
         // The issuer stays the monster so that "this" refers to it, not to the attacking player.
         return logic.noTargetSyncEffect(passive.onAnyEventEffect("on:attack:roll:failed", [restParsed.effectFunction], game, s,
-            (ef: EffectData, ev: OnRollData) => ev.dice.attackTarget === ef.issuer,
+            (ef: EffectData, ev: OnRollData) => ev.dice.attackTarget === ef.issuer && ev.eventIssuer.isEngagedInCombat,
             false));
     }
     if(nr.masked.startsWith("[lvx effect]"))
@@ -931,6 +931,8 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
             return logic.noTargetEffect(active.flipAndAddAttackEffect(game));
         case "double its rewards":
             return logic.noTargetEffect(monster.doubleRewardsOnDeathRollEffect(game));
+        case "ambush":
+            return logic.noTargetEffect(active.ambushEffect(game));
         case "copy a non-trinket, non-ambush loot being played":
             return {effectFunction: active.copyNonTrinketNonAmbushLootOnStackEffect(game), targetSelectors: selectLootOnStack(game, 1, 1, false, false)};
         case "force a player to discard x loot card":
@@ -1033,7 +1035,8 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "each other player may choose to loot x. each player that does gives you a loot card":
             return logic.noTargetEffect(active.eachOtherPlayerLootsGivesYouOneEffect(game, nr.nextNumber()));
         case "look at the top x cards of the room or monster deck. you may put one of those in a slot and the rest back. this can't be activated during an attack":
-            return { effectFunction: active.lookAtTopXPut1InSlotEffect(game, nr.nextNumber()), targetSelectors: selectDeck(game, 1, 1, (name) => ["room", "monster"].includes(name)) };
+            // No target during an attack: it can't be activated then.
+            return { effectFunction: active.lookAtTopXPut1InSlotEffect(game, nr.nextNumber()), targetSelectors: selectDeck(game, 1, 1, (name) => ["room", "monster"].includes(name) && game.entitiesInCombat.length === 0) };
         case "put a non-event monster card in discard in a monster slot not being attacked":
             return { effectFunction: active.putMonstersFromDiscardIntoSlotsEffect(game, 1), targetSelectors: selectXCardsFromDiscard(game, "monster", 1, 1, (card) => card instanceof MonsterCard && !card.isEvent) };
         case "choose a shop item. this gains the abilities of that item till end of turn":
@@ -1929,8 +1932,6 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(passive.noPriorityPassesTillEndOfTurnEffect(game));
         case "the next time you play a non-trinket, non-ambush loot card this turn, copy it":
             return logic.noTargetSyncEffect(passive.copyNextNonTrinketNonAmbushLootThisTurnEffect(game));
-        case "ambush":
-            return {effectFunction: active.ambushEffect(game), targetSelectors: selectCoverableMonster(game)};
         case "you and that player or monster each takes x damage":
             const damage = nr.nextNumber();
             return logic.noTargetSyncEffect(active.combineSyncEffectFunctions([active.dealDamageToTargetEffect(game, damage, false, [], "issuer", true), active.takeDamageEffect(game, damage, true)]));

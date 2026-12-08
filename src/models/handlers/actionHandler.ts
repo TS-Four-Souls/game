@@ -74,7 +74,7 @@ export class ActionHandler {
       this.game.entityHandler.endCombatIfInvalid(this.game.currentPlayer);
       this.canDeclareAttack(player, true);
       player.clearOutdatedAttackRequirements(this.game.attackableEntities);
-      player.engageInCombat();
+      player.declareAttack();
       this.game.entityHandler.addEntityInCombat(player);
       this.game.emit("on:attack:declared", { eventIssuer: player });
       player.stats.nbAttacksDeclared++;
@@ -135,7 +135,7 @@ export class ActionHandler {
         this.canDeclareAttackOnEntity(player, target, true);
         // Reject an invalid slot now: failing later would use up the attack of a request that is not logged.
         if (target === "topDeck") {
-          if (drawInIndex < 0 || drawInIndex > this.game.encounters._slots.length)
+          if (drawInIndex < 0 || drawInIndex >= this.game.encounters._slots.length)
             throw new GameError("Invalid monster position.", toSerializedTranslation("error.invalidMonsterPosition"));
           if (this.game.encounters.cardsOnTop[drawInIndex]?.indomitable)
             throw new GameError("Invalid monster position.", toSerializedTranslation("error.cannotCoverIndomitable"));
@@ -192,7 +192,7 @@ export class ActionHandler {
           
             if(attackTopDeck)
             {
-              this.game.emit("on:attack:declared:topdeck", { eventIssuer: player, drawInIndex });
+              this.game.emit("on:attack:declared:topdeck", { eventIssuer: player, drawInIndex, monster: target });
               player.stats.nbAttackTopDeck++;
             }
           } finally {
@@ -507,6 +507,10 @@ export class ActionHandler {
     }
     if (!item.activeEffectList.map((e) => e.index).includes(effectId))
       throw new GameError("Item does not have the specified effect ID.", toSerializedTranslation("error.itemDoesNotHaveEffectId"));
+    // The restrictions shown to players apply to the action itself (e.g. Shadow of Famine).
+    const capability = this.canActivate(item, owner, player);
+    if (capability !== true)
+      throw new GameError("This can't be activated now.", capability);
     if(effectId === "tap")
       player.stats.nbItemActivated++;
     return this.game.activateItem(player, item, choices, effectId);

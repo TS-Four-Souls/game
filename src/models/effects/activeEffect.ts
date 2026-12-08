@@ -625,19 +625,29 @@ export function copyTapAbilityEffect(game: Game): AsyncEffectFunction {
         const player = data.issuer as Player;
         if(player === undefined)
             throw new GameError("Effect issuer is not a player.", toSerializedTranslation("error.effectIssuerMustBePlayer"));
+        let newTargets: any[];
         try{
-            const newTargets = await TargetBuilder.buildTargetsOnResolve(game, player, itemToCopy, "tap");
-            const newData: EffectData = new EffectData(data.it, () => data.issuer, newTargets, data.visualEffectBox);
-            const res = await activeEffect.effectFunction(newData);
-            if(data.it.type === "loot") {
-                data.it.cleanup();
-            }else {
-                (data.it as LootCard).afterEffect = "addInPlay";
-            }
-            return res;
+            newTargets = await TargetBuilder.buildTargetsOnResolve(game, player, itemToCopy, "tap");
         }catch(e) {
             return false;
         };
+        // The copied ability is put on the stack, its targets chosen as it is (rules, Copying an Ability).
+        const copy: EffectFunction = async (copyData: EffectData) => {
+            try{
+                return await activeEffect.effectFunction(copyData);
+            }catch(e) {
+                return false;
+            } finally {
+                if(data.it.type === "loot") {
+                    data.it.cleanup();
+                }else {
+                    (data.it as LootCard).afterEffect = "addInPlay";
+                }
+            }
+        };
+        const newData: EffectData = new EffectData(data.it, () => data.issuer, newTargets, data.visualEffectBox);
+        passive.addPassiveEffectToStack(game, copy, newData, `${data.it.name} copies ${itemToCopy.name}'s ↷ ability.`);
+        return true;
     };
 }
 
@@ -2452,9 +2462,7 @@ export function lookAtHandAndStealLootEffect(game: Game): AsyncEffectFunction {
 
 export function cancelStackEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        if(game.isEndPhase) return false;
-        game.resetStack();
-        game.resetCallbacks();
+        game.cancelEverything();
         game.currentPlayer.clearAttackRequirement();
         game.actions.cancelPurchase(game.currentPlayer, true);
         game.entityHandler.endCombat();
@@ -2464,10 +2472,9 @@ export function cancelStackEffect(game: Game): SyncEffectFunction {
 
 export function endTurnAndResetStackEffect(game: Game, onlyIfYourTurn: boolean = false): AsyncEffectFunction {
     return async (data: EffectData) => {
-        if(game.isEndPhase) return false;
-        game.resetStack();
-        game.resetCallbacks();
         const endsTurn = !onlyIfYourTurn || game.currentPlayer === data.issuer;
+        game.cancelEverything(endsTurn);
+        if(game.isEndPhase) return true; // The end phase has already begun: it isn't restarted.
         if(endsTurn) game.skipTurnStructure();
         await game.resolveCallbacks(); // finish what already resolved (e.g. a dead monster leaving play) before the turn ends.
         if(!endsTurn) return true;
@@ -4132,18 +4139,20 @@ export function addOrSubtractXFromRollEffect(game: Game): SyncEffectFunction {
     };
 }
 
-export function ambushEffect(game: Game): SyncEffectFunction {
-    return (data: EffectData) => {
-
-        if(data.it instanceof LootCard === false && data.it instanceof MonsterCard === false) return false;
-        data.it.afterEffect = "nothing"; // card placement is handled by the effect itself.
-        const slot = data.next as MonsterCard;
-        if(data.it instanceof LootCard){
-            const idx = game.encounters.cardsOnTop.findIndex(c => c === slot);
-            if(idx === -1)
-                throw new GameError("Invalid slot for ambushEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid slot for ambushEffect"}));
-            game.cardHandler.ambush(data.issuer, slot, data.it);
-        }
+/**
+ * Ambush (rules, Keyworded Abilities): when this loot resolves, choose a monster slot not being attacked. This becomes a
+ * monster in that slot. The active player must make an additional attack against it this turn.
+ */
+export function ambushEffect(game: Game): AsyncEffectFunction {
+    return async (data: EffectData) => {
+        if (data.it instanceof LootCard === false) return true; // only functions while the loot is on the stack
+        const chooser = data.issuer instanceof Player ? data.issuer : game.currentPlayer;
+        const slot = (await data.selectAndRecord(game, chooser, 1, 1, game.encounters.coverableSlots, toSerializedTranslation("pending.slot"), data.serializedCardAndBox, true, true)).selected[0];
+        if (!(slot instanceof MonsterCard)) return false;
+        data.it.afterEffect = "nothing"; // the loot card is the monster now.
+        const monster = game.cardHandler.ambush(slot, data.it);
+        if (monster?.attackable)
+            game.entityHandler.playerMustAttack(game.currentPlayer, [monster], data.it, false);
         return true;
     };
 }

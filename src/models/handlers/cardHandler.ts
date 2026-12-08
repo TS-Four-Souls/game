@@ -1082,7 +1082,8 @@ export class CardHandler {
     return true;
   }
 
-  ambush(issuer: Entity, slot: MonsterCard, loot: LootCard): void {
+  /** The loot card becomes a monster on top of the slot of `slot`: returns that monster. */
+  ambush(slot: MonsterCard, loot: LootCard): Monster | undefined {
     const index = this.game.encounters.cardsOnTop.indexOf(slot);
     if(!slot || !(slot instanceof MonsterCard) || this.game.encounters.coverableSlots.includes(slot) === false || index === -1)
         throw new GameError("No target monster for ambushEffect", toSerializedTranslation("error.behaviorError", { error: "No target monster for ambushEffect"}));
@@ -1091,9 +1092,10 @@ export class CardHandler {
     const monsterTMP = createCardFromJson(this.decks.monster._set.length, this.allocateCardGlobalId(), monsterCard) as MonsterCard;
     const monster = this.copyCard(monsterTMP) as MonsterCard;
     this.game.decks.monster.addTopPosition(monster);
-    this.game.encounters.draw(index);
+    const slotIndex = this.game.encounters.drawAndGetSlot(index);
     monster.standsFor = loot; // when the monster leaves its slot (killed, discarded...), the loot card goes to the loot discard.
     monster.afterEffect = "discard"; // killed, it is discarded like any monster (redirected to the loot card).
+    return this.game.encounters.monsterIn(slotIndex);
   }
 
   handleLootCardEffectResolution(elem: LootCardEffect): void {

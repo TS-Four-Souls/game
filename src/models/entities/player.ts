@@ -60,6 +60,8 @@ export class Player extends Entity {
   
   /** @private Number of times the player has attacked this turn */
   private _attackThisTurn: number = 0;
+  /** Declared an attack whose target isn't chosen yet. */
+  private _attackTargetPending = false;
   
   /** @private Number of times the player has rolled for attack this turn */
   private _attackRollThisTurn: number = 0;
@@ -487,10 +489,25 @@ export class Player extends Entity {
     this._attackThisTurn += value;
   }
 
+  /** Declares an attack: its target is chosen next (see registerAttackDeclaration). */
+  declareAttack(): void {
+    this._attackTargetPending = true;
+    this.engageInCombat();
+  }
+
+  /** An attack cancelled before its target is chosen was still declared: it uses up an attack (rules, Attacking). */
+  override combatEnded(): void {
+    super.combatEnded();
+    if (this._attackTargetPending)
+      this._attackThisTurn = Math.max(0, this._attackThisTurn - 1);
+    this._attackTargetPending = false;
+  }
+
   /**
    * Records that this player completed attack declaration on a target.
    */
   registerAttackDeclaration(targetRequirement: Entity | "topDeck"): void {
+    this._attackTargetPending = false;
     const targetKind = targetRequirement === "topDeck" ? "topDeck" : targetRequirement.id;
     if(this.attackThisTurn <= 0 && !this.hasAttackRequirement)
       if(!this.attackForFree(targetRequirement))
@@ -1045,10 +1062,8 @@ class attackableHandler{
     return this._reasons.length > 0;
   }
 
+  /** The most recent effect takes precedence (rules, Attacking Other Players). */
   get evasion(): number {
-    if (this._reasons.length === 0) {
-      return 0;
-    }
-    return this._reasons.reduce((total, reason) => total < reason.evasion ? total : reason.evasion, this._reasons[0]!.evasion);
+    return this._reasons.at(-1)?.evasion ?? 0;
   }
 }

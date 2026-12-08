@@ -139,6 +139,8 @@ export interface OnAttackDeclaredAnimatedData {
 export interface OnAttackDeclaredTopDeckData {
   eventIssuer: Player;
   drawInIndex: number;
+  /** The monster revealed from the deck and attacked. */
+  monster: Monster;
 }
 
 /** Data emitted when a roll is made */

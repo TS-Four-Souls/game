@@ -4,7 +4,7 @@ import { BsoulCard, MonsterCard, RoomCard } from './cards';
 import type { Entity } from "./entities/entity";
 import { Player } from "./entities/player";
 import type { Game } from './game';
-import { DamageOnStack, DeathOnStack, DiceRoll, EffectOnStack, StackElement } from './stackElement';
+import { DamageOnStack, DeathOnStack, DiceRoll, DiceWillRoll, EffectOnStack, StackElement } from './stackElement';
 import type { TriggerEvent } from "./types/eventTypes";
 
 export function isStackElement(obj: any): obj is StackElement {
@@ -200,7 +200,7 @@ export class Stack {
     clearCombatEffects(): void {
         this._stack = this._stack.filter(element => {
             if ((element instanceof DamageOnStack && element._source instanceof DiceRoll) ||
-                 (element instanceof DiceRoll && element.attackRoll)) {
+                 ((element instanceof DiceRoll || element instanceof DiceWillRoll) && element.attackRoll)) {
                 return false; // Remove this element
             }
             return true; // Keep this element

@@ -811,9 +811,8 @@ export class Game {
     this.emit("as:turn:end", { eventIssuer: player });
     await this.executeWhenStackSubset(stackIds, async () => {
       this.emit("on:turn:end", { eventIssuer: player });
-      await this.executeWhenStackEmpty(async () => {
+      await this.executeWhenStackSubset([], async () => {
         this.emit("till:turn:end", { eventIssuer: player });
-        await this.verifyHandSize(player);
         this.entityHandler.healEveryone();
         for (const player of this.players) {
           player.resetTurnFlags();
@@ -825,8 +824,8 @@ export class Game {
         this.verifyTimerLosingCondition();
         this.dispatch();
         await this.startTurn();
-      });
-    });
+      }, false);
+    }, false);
     this.dispatch();
   }
 
@@ -914,7 +913,7 @@ export class Game {
       );
     }
 
-    if (position < 0 || position > this.encounters._slots.length) {
+    if (position < 0 || position >= this.encounters._slots.length) {
       throw new GameError("Invalid monster position.",
         toSerializedTranslation("error.invalidMonsterPosition")
       );
@@ -1098,6 +1097,24 @@ export class Game {
    */
   cancelAt(index: number): void {
     this.stack.removeAt(index);
+  }
+
+  /**
+   * "Cancel everything that hasn't resolved". The turn's own steps (loot step, end phase) stay: they aren't abilities
+   * or effects (rules, Turn Structure). The loot step goes too when the turn ends (endsTurn).
+   */
+  cancelEverything(endsTurn: boolean = false): void {
+    const kept = (el: StackElement): boolean => el instanceof EndOfTurnOnStack || (!endsTurn && el instanceof LootStepOnStack);
+    // Cancelling an element can add another one (as in resetStack).
+    for (let i = 0; i <= 1000; i++) {
+      const toCancel = this.stack.elements.filter(el => !kept(el));
+      this.resetCallbacks();
+      if (toCancel.length === 0)
+        return;
+      for (const el of toCancel.reverse())
+        this.stack.cancelElement(el);
+    }
+    throw new GameError("", toSerializedTranslation("error.behaviorError", {error: "Expected only the turn's steps on the stack."}));
   }
 
   /**
