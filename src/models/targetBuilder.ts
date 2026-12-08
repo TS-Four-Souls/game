@@ -645,7 +645,8 @@ export class TargetBuilder {
                 return toSerializedTranslation("capability.notEnoughHealth");
             }
         }
-        let countersToRemove = parseNumber(s, /^\[paid effect\] remove (\d+) counters? from this\.?/u);
+        let countersToRemove = parseNumber(s, /^\[paid effect\] remove (\d+) counters? from this\.?/u)
+            ?? parseNumber(s, /^\[(?:paid|tap) effect\] remove (\d+) or more counters from this:/u);
         if (countersToRemove === null)
             countersToRemove = /^\[paid effect\] remove a counter from this.?/.test(s) ? 1 : null;
         if( countersToRemove !== null)
@@ -680,13 +681,11 @@ export class TargetBuilder {
         if(isTrinketBeingPlayed(item))
             return true;
         // console.log(`Checking valid targets for item: ${item.name}, effectId: ${effectId} descr ${item.activeEffectList[effectId as number]?.description}`);
-        if(effectId !== "tap")
-            {
-                const id = effectId + (item.hasTapEffect() ? 1 : 0); // if the item has a tap effect, the paid effects start at index 1, otherwise at index 0
-                const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, item.activeEffectList[id]?.description || "");
-                if(paiement !== true)
-                    return paiement;
-            }
+        // if the item has a tap effect, the paid effects start at index 1, otherwise at index 0
+        const description = effectId === "tap" ? item.getActiveEffect()?.description : item.activeEffectList[effectId + (item.hasTapEffect() ? 1 : 0)]?.description;
+        const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, description || "");
+        if(paiement !== true)
+            return paiement;
         // The next target is expected to be an array of targets for the copied effect
         let targets: any[] = [];
         if (visualEffectId !== undefined) {

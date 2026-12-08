@@ -725,18 +725,41 @@ describe("Requiem Loots ", () => {
             expect(item.counters.value("normal")).toBe(1);
             game.cardHandler.recharge(item);
             await game.activateItem(player1, item, [], "tap");
+            expect(item.counters.value("normal")).toBe(0); // the cost is paid on activation
             await game.actions.resolveStack();
             expect(player1.hand.length).toBe(1);
             expect(game.stack.isEmpty()).toBe(true);
-            game.cardHandler.addToCounter(player1, item, "normal", 3);
+
+            // "Remove 1 or more counters from this:" can't be paid with no counter.
             game.cardHandler.recharge(item);
-            await game.activateItem(player1, item, [], "tap");
+            expect(game.actions.canActivate(item, player1)).not.toBe(true);
+            await expect(game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), [])).rejects.toThrow();
+            expect(item.charged).toBe(true);
+
+            game.cardHandler.addToCounter(player1, item, "normal", 3);
             game.select = async (player: Player, min: number, max: number, Options: any[]) => {
                 return {selected: [Options[Options.length-1]], remaining: Options};
             };
+            await game.activateItem(player1, item, [], "tap"); // removes 3
+            expect(item.counters.value("normal")).toBe(0);
             await game.actions.resolveStack();
             await game.actions.resolveStack();
             expect(game.monsters[1]!.currentHealthPoints).toBe(game.monsters[1]!.healthPoints - 1);
+        });
+
+        it("jar_of_flies copied by placebo: no cost, so no counter removed: loot 1", async () => {
+            const jar = game.obtainCard("r-jar_of_flies") as ItemCard;
+            const placebo = game.obtainCard("b2-placebo") as ItemCard;
+            game.cardHandler.addInPlay(player1, jar);
+            game.cardHandler.addInPlay(player1, placebo);
+            game.cardHandler.addToCounter(player1, jar, "normal", 3);
+            game.cardHandler.recharge(placebo);
+            const hand = player1.hand.length;
+            await game.activateItem(player1, placebo, [jar], "tap");
+            await game.actions.resolveStack(); // Placebo: the copy goes on the stack
+            await game.actions.resolveStack(); // the copy
+            expect(player1.hand.length).toBe(hand + 1);
+            expect(jar.counters.value("normal")).toBe(3);
         });
     
         it("handicapped_placard", async () => {

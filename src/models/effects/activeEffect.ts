@@ -3389,24 +3389,34 @@ export function preventDeathEndTurnEffect(game: Game): EffectFunction {
     };
 }
 
-export function removeCountersAndLootOrDamageEffect(game: Game, minCounterToRemove: number, lootAmount: number, counterThreshold: number, damageAmount: number): AsyncEffectFunction {
+/** Cost "remove x or more counters from this": the number removed is recorded for the effect. */
+export function removeXOrMoreCountersEffect(game: Game, min: number): AsyncEffectFunction {
     return async (data: EffectData) => {
         if(data.issuer instanceof Player === false) return false;
-        const possibilities = [];
-        for (let i = minCounterToRemove; i <= data.it.counters.value("normal"); i++) {
-            possibilities.push(i);
-        }
-        const countersToRemove = (await data.selectAndRecord(game, data.issuer, 1, 1, possibilities, 
-            qq("pending.howManyCountersToRemove", { value: minCounterToRemove }), data.serializedCardAndBox, true, true)).selected[0] as number;
-        if(countersToRemove === undefined) return false;
-        game.cardHandler.addToCounter(data.issuer, data.it, "normal", -countersToRemove);
-        if(countersToRemove < counterThreshold) {
+        const counters = data.it.counters.value("normal");
+        if(counters < min) return false;
+        const possibilities = Array.from({ length: counters - min + 1 }, (_, i) => min + i);
+        const removed = (await data.selectAndRecord(game, data.issuer, 1, 1, possibilities,
+            qq("pending.howManyCountersToRemove", { value: min }), data.serializedCardAndBox, true, true)).selected[0];
+        if(removed === undefined) return false;
+        game.cardHandler.addToCounter(data.issuer, data.it, "normal", -removed);
+        data.addTarget(removed);
+        return true;
+    };
+}
+
+/** Jar of Flies, after its cost: reads the number of counters removed (none when the ability is copied). */
+export function lootOrDamageByCountersRemovedEffect(game: Game, lootAmount: number, counterThreshold: number, damageAmount: number): AsyncEffectFunction {
+    return async (data: EffectData) => {
+        if(data.issuer instanceof Player === false) return false;
+        const removed: number = data.next ?? 0;
+        if(removed < counterThreshold) {
             game.loot(data.issuer, lootAmount);
-        } else {
-            const target = (await data.selectAndRecord(game, data.issuer, 1, 1, game.monsters, qq("pending.monsterToDealDamageTo"), data.serializedCardAndBox, true, true)).selected[0];
-            if(!target) return false;
-            game.entityHandler.dealDamage(data.issuer, target, data.cardAndBox, damageAmount);
+            return true;
         }
+        const target = (await data.selectAndRecord(game, data.issuer, 1, 1, game.monsters, qq("pending.monsterToDealDamageTo"), data.serializedCardAndBox, true, true)).selected[0];
+        if(!target) return false;
+        game.entityHandler.dealDamage(data.issuer, target, data.cardAndBox, damageAmount);
         return true;
     };
 }

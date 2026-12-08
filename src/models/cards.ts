@@ -729,14 +729,20 @@ export class ItemCard extends Card {
   ): Promise<EffectOnStack> {
     const issuer = activator ?? this.owner;
     switch (effectId) {
-      case "tap":
-        if (this._charged === true) {
-          this._charged = false;
-          return this._effectInterface.tapEffect(issuer, targets, differentSource);
+      case "tap": {
+        if (this._charged === false)
+          throw new GameError("Cannot activate uncharged item", toSerializedTranslation("error.cannotActivateUnchargedItem"));
+        // Deactivating is part of the cost (rules, Activated Abilities): a refused cost leaves this charged.
+        this._charged = false;
+        try {
+          return await this._effectInterface.activateEffect(issuer, targets, effectId, differentSource);
+        } catch (error) {
+          this._charged = true;
+          throw error;
         }
-        throw new GameError("Cannot activate uncharged item", toSerializedTranslation("error.cannotActivateUnchargedItem"));
+      }
       default:
-        return this._effectInterface.paidEffect(issuer, targets, effectId, differentSource);
+        return this._effectInterface.activateEffect(issuer, targets, effectId, differentSource);
     }
   }
   targetStillValid(

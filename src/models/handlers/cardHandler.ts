@@ -1273,12 +1273,11 @@ export class CardHandler {
       if(card.subtype === "curse" && !outcome.startsWith("[Curse]") && idx === 0)
         outcome = "[Curse] " + outcome;
       const effectType = this.getEffectTypeFromOutcome(outcome, card);
-      // Handle paid effects separately to extract payment and effect functions
-      if (effectType === "paid") {
-        const s2 = outcome
-          .replace("[paid effect] ", "")
-          .replace("[Paid Effect] ", "")
-          .trim();
+      // "cost: effect" (rules, Costs): a $ ability, or a ↷ ability whose first line is a cost (not a roll's results).
+      const tag = /^\[(paid|tap) effect\]\s*/i.exec(outcome);
+      const s2 = tag ? outcome.substring(tag[0].length).trim() : outcome;
+      const tapWithCost = tag?.[1]!.toLowerCase() === "tap" && s2.split("\n")[0]!.trim().endsWith(":");
+      if (effectType === "paid" || tapWithCost) {
         const idxSplit = s2.indexOf(":");
 
         if (idxSplit === -1) {

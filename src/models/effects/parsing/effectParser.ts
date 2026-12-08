@@ -1054,8 +1054,10 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "prevent death. if it's your turn, cancel everything that hasn't resolved and end it":
             case "prevent death. if it's your turn, cancel everything that hasn't resolved and end your turn":
             return logic.noTargetEffect(active.preventDeathEndTurnEffect(game));
-        case "remove x or more counters from this:\nloot x. if x+ counters were removed, deal x damage to a monster instead":
-            return logic.noTargetEffect(active.removeCountersAndLootOrDamageEffect(game, nr.nextNumber(), nr.nextNumber(), nr.nextNumber(), nr.nextNumber()));
+        case "remove x or more counters from this":
+            return logic.noTargetEffect(active.removeXOrMoreCountersEffect(game, nr.nextNumber()));
+        case "loot x. if x+ counters were removed, deal x damage to a monster instead":
+            return logic.noTargetEffect(active.lootOrDamageByCountersRemovedEffect(game, nr.nextNumber(), nr.nextNumber(), nr.nextNumber()));
         case "discard any number of loot cards":
             return logic.noTargetEffect(active.discardAnyNumberOfLootCardsEffect(game, youMayEffectHanging));
         case "search the monster deck for any number of cards named the bloat and put them into one or more monster slots not being attacked":

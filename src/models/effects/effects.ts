@@ -449,10 +449,10 @@ export class EffectInterface {
         this.passiveEffects.subscribeAll(issuerProvider, differentSource === undefined ? this.it : differentSource);
     }
 
-    async paidEffect(issuer: Entity, targets: any[], effectId: number, differentSource: Card | undefined): Promise<EffectOnStack> {
-        const effect = this.activeEffects.getPaidEffect(effectId);
-        const data = new EffectData(differentSource === undefined ? this.it : differentSource, () => issuer as Player, targets);
-        // Execute payment if it exists
+    /** Activates the ↷ ability ("tap") or a $ ability: pays its cost (rules, Costs), then returns it to put on the stack. */
+    async activateEffect(issuer: Entity, targets: any[], effectId: number | "tap", differentSource: Card | undefined): Promise<EffectOnStack> {
+        const effect = effectId === "tap" ? this.activeEffects.getActiveEffect() : this.activeEffects.getPaidEffect(effectId);
+        const data = new EffectData(differentSource === undefined ? this.it : differentSource, () => issuer as Player, targets, effect.getVisualEffectBoxFromTargets(targets));
         if (effect.hasPayment()) {
             if (!await effect.executePayment(data)) {
                 throw new GameError(`Payment denied for ${this.it.slug}, with targets: "${JSON.stringify(TargetBuilder.convertToSelectionItems(data.targets))}".`,
@@ -486,16 +486,6 @@ export class EffectInterface {
         return paid instanceof Promise ? paid.then(checkPayment) : checkPayment(paid);
     }
 
-    tapEffect(issuer: Entity, targets: any[], differentSource: Card | undefined): EffectOnStack {
-        const effect = this.activeEffects.getActiveEffect();
-        if (!issuer)
-            throw new GameError("EffectInterface.tapEffect: issuer is undefined or null.",
-                toSerializedTranslation("error.behaviorError", { error: "EffectInterface.tapEffect: issuer is undefined or null." })
-            );
-        const data = new EffectData(differentSource === undefined ? this.it : differentSource, () => issuer as Player, targets, effect.getVisualEffectBoxFromTargets(targets));
-        return new EffectOnStack(effect.effectFunction, data, effect.description, effect.type, effect.getVisualEffectBoxFromTargets(targets), undefined, effect);
-    }
-    
     get activeEffectList(): ActiveEffectEntry[] {
         // const effects: ActiveEffectEntry[] = [];
         // if (this.activeEffects.hasTapEffect())
