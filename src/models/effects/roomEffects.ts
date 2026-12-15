@@ -1229,7 +1229,6 @@ export function payOtherPlayersToAttackEffect(game: Game, amount: number): SyncE
             if (eventIssuer.coins < requiredCoins) {
                 eventData.canDeclare[0] = false;
                 eventData.reason[0] = toSerializedTranslation("capability.paidAttack", { value: requiredCoins, coins: eventIssuer.coins });
-                eventIssuer.clearAttackRequirement();
             }
         });
 

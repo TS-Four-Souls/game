@@ -57,6 +57,19 @@ describe("Unboxing Loots ", () => {
         expect(game.stack.isEmpty()).toBe(true);
     });
 
+    it("box-pills_3 put on top of the loot deck before its roll resolves: it doesn't become an item", async () => {
+        const pills = game.obtainCard("box-pills_3") as LootCard;
+        game.cardHandler.addCardToHand(player1, pills);
+        game.random = () => 0.9;
+        game.actions.playCard(player1, 0, []);
+        await game.actions.resolveStack(); // its roll is on the stack, the card in discard
+        expect(game.decks.loot.getFromDiscard(pills)).toBe(true);
+        game.decks.loot.addTopPosition(pills); // e.g. The Curse
+        await game.resolveEntireStack();
+        expect(player1.inPlay).not.toContain(pills);
+        expect(game.decks.loot.cards[0]).toBe(pills);
+    });
+
     it("box-pills_2", async () => {
         const bs = game.obtainCard("box-pills_2") as LootCard;
         game.random = () => 0.9;

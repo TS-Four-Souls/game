@@ -85,7 +85,8 @@ export const isCardEffectOptions = (x: any): x is CardEffectOptions => {
 
 export function deckSelector(filter: (name: string) => boolean = () => true, game: Game): (issuer: Player) => any[] {
     return (issuer: Player) => {
-        return [game.decks.loot, game.decks.treasure, game.decks.monster, ...(game.rooms !== undefined ? [game.decks.room] : [])].filter((deck) => filter(deck._type));
+        // A deck without cards, even in its discard, has no top card (e.g. each room is in play).
+        return game.deckNames.map((name) => game.decks[name]).filter((deck) => deck.length + deck.discard.length > 0 && filter(deck._type));
     }
 }
 

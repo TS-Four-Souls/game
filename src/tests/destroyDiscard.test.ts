@@ -1,4 +1,4 @@
-import { EffectData, type ItemCard, type LootCard, type MonsterCard } from "@/models/cards";
+import { EffectData, type ItemCard, type MonsterCard } from "@/models/cards";
 import * as active from "@/models/effects/activeEffect";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Player } from "../models/entities/player";
@@ -86,8 +86,7 @@ describe("Can't make you discard loot cards (Rib of Greed)", () => {
         await game.resolveEntireStack();
         game.loot(player2, 2);
         game.loot(player3, 2);
-        const source = game.obtainCard("fsp2-pills") as LootCard;
-        await active.eachOtherPlayerDiscardsLootEffect(game)(new EffectData(source, () => player1, [], undefined as never));
+        await active.eachOtherPlayerDiscardsLootEffect(game)(new EffectData(player1.character, () => player1, [], undefined as never));
         expect(player2.hand.length).toBe(2);
         expect(player3.hand.length).toBe(1);
     });

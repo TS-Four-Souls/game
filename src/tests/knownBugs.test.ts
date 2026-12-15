@@ -3,7 +3,7 @@ import { MonsterCard } from "@/models/cards";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Player } from "../models/entities/player";
 import { Game } from "../models/game";
-import { DamageOnStack, DiceRoll } from "../models/stackElement";
+import { DamageOnStack, DiceRoll, ReplacementOnStack } from "../models/stackElement";
 import { setupStandardTestGame, setupTestGame } from "./testHelpers";
 import { pl } from "zod/locales";
 import { TargetBuilder } from "@/models/targetBuilder";
@@ -152,10 +152,10 @@ describe("Known bugs that have be corrected", () => {
         game.entityHandler.heal(player1);
         game.entityHandler.dealDamage(player1, player1, {card: c1, visualEffectBox: undefined}, 2);
         await game.actions.resolveStack();
-        game.insertStackElementBefore(player1, game.stack.elements[1]!.stackId, "start");
+        // Two replacement effects: player1 orders them so that Dry Baby reduces it to 1, then The Poop prevents 1.
+        const dryBaby = game.stack.elements.find(e => e instanceof ReplacementOnStack && e.data.it === c2)!;
+        game.insertStackElementBefore(player1, dryBaby.stackId, "start");
         await game.actions.resolveStack();
-        await game.actions.resolveStack();
-        await game.actions.resolveStack(); // resolve on damage taken
         expect(game.stack.isEmpty()).toBe(true);
         expect(player1.currentHealthPoints).toBe(3);
     });

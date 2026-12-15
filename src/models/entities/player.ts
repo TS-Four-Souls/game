@@ -51,6 +51,9 @@ export class Player extends Entity {
   
   /** @private Cards currently in play for this player (items, trinkets, etc.) */
   private _inPlay: ItemCard[];
+
+  /** The item the player started with (or got with their character), replaced along with the character (The Clicker). */
+  startingItem: ItemCard | undefined;
   
   /** @private Soul cards collected by the player */
   private _souls: Card[];

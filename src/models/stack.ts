@@ -4,7 +4,7 @@ import { BsoulCard, MonsterCard, RoomCard } from './cards';
 import type { Entity } from "./entities/entity";
 import { Player } from "./entities/player";
 import type { Game } from './game';
-import { DamageOnStack, DeathOnStack, DiceRoll, DiceWillRoll, EffectOnStack, StackElement } from './stackElement';
+import { DamageOnStack, DeathOnStack, DiceRoll, DiceWillRoll, EffectOnStack, ReplacementOnStack, StackElement } from './stackElement';
 import type { TriggerEvent } from "./types/eventTypes";
 
 export function isStackElement(obj: any): obj is StackElement {
@@ -19,12 +19,22 @@ export class Stack {
     constructor(game: Game) {
         this._game = game;
     }
+    /** A new reordering group id; not based on wall-clock time: replays run faster than live play and must rebuild the same groups. */
+    newGroupId(): string {
+        return `batch-${this._nextBatchId++}`;
+    }
+
     get game(): Game {
         return this._game;
     }
+    /** Puts an element on the stack; replacement effects waiting for their order stay above it (see `ReplacementOnStack`). */
     push(item: StackElement) : void {
         item.stackId = this._nextId++;
-        this._stack.push(item);
+        const waiting = item instanceof ReplacementOnStack ? -1 : this._stack.findIndex((e) => e instanceof ReplacementOnStack);
+        if (waiting === -1)
+            this._stack.push(item);
+        else
+            this._stack.splice(waiting, 0, item);
     }
 
     cancel() : void {
@@ -264,8 +274,7 @@ export class Stack {
           groups[controllerId].push(el);
         });
     
-        // Must not depend on wall-clock time: replays run faster than live play and must rebuild the same groups.
-        const batchMarker = `batch-${this._nextBatchId++}`;
+        const batchMarker = this.newGroupId();
         Object.entries(groups).forEach(([issuerId, elements]) => {
           if (elements.length <= 1) {
             elements.forEach((el) => {

@@ -7,7 +7,7 @@ import {
   MonsterCard,
   TreasureCard
 } from "@/models/cards";
-import { AttackRollData, DiceWillRoll, EffectOnStack, EndOfTurnOnStack } from './stackElement';
+import { AttackRollData, DiceWillRoll, EffectOnStack, EndOfTurnOnStack, ReplacementOnStack } from './stackElement';
 import { CurrentPlayerDecidesToChangeRoom, getAttackRollEffect } from "@/models/effects/activeEffect";
 import { Entity } from "@/models/entities/entity";
 import { Monster } from "@/models/entities/monster";
@@ -16,7 +16,7 @@ import { Stack, type StackElement } from "@/models/stack";
 import { DiceRoll, LootStepOnStack } from "@/models/stackElement";
 import type { DeckType, DecksCollection } from "@/models/types/cardTypes";
 import { EffectData } from "@/models/types/cardTypes";
-import { type LoseCoinsReason, type TriggerEvent } from '@/models/types/eventTypes';
+import { type GainReplacementEvent, type LoseCoinsReason, type ReplaceableEvent, type Replacement, type TriggerEvent, type TriggerEventDataMap } from '@/models/types/eventTypes';
 import type { Animation, DetailedState, GameOverBroadcast, PendingSelectionReason, SelectionItem, SerializedTranslation, StackElementJson, Team } from "@/shared/api";
 import { shuffle } from "@/utils/auxiliary";
 import { generateAnimationId } from "@/utils/random";
@@ -84,6 +84,8 @@ export class Game {
   private _turnStep: TurnStep = "settingUp";
   /** Turn whose start-of-turn steps (recharge, start triggers, loot step) may still proceed. */
   private _turnStructureTurnId: number = -1;
+  /** Per "playerId:event", the listeners of the gain replacement effects the player last ordered (see emitGain). */
+  private _orderedGainReplacements: Map<string, string> = new Map();
   private _gameStateSerializer: GameStateSerializer;
   readonly gameParameters = new GameParameters(() => this.dispatch());
   readonly _assertHandler: AssertHandler = new AssertHandler(this);
@@ -765,7 +767,7 @@ export class Game {
       this.cardHandler.rechargeMultiple(player, "rechargeStep", eventData.charactersToRecharge);
       this.cardHandler.rechargeMultiple(player, "rechargeStep", eventData.itemsToRecharge);
       const stackIds = this.stack.currentStackIds;
-      this.emit("as:turn:start", { eventIssuer: player });
+      await this.emitReplaceable("as:turn:start", { eventIssuer: player, replacements: [] });
       await whenStackSubset(stackIds, async () => {
         this.emit("on:turn:start", { eventIssuer: player });
         await whenStackSubset([], async () => {
@@ -808,7 +810,7 @@ export class Game {
     this.actions.canEndTurn(player, true);
     this.stack.push(new EndOfTurnOnStack(player, this));
     const stackIds = this.stack.currentStackIds;
-    this.emit("as:turn:end", { eventIssuer: player });
+    await this.emitReplaceable("as:turn:end", { eventIssuer: player, replacements: [] });
     await this.executeWhenStackSubset(stackIds, async () => {
       this.emit("on:turn:end", { eventIssuer: player });
       await this.executeWhenStackSubset([], async () => {
@@ -817,9 +819,8 @@ export class Game {
         for (const player of this.players) {
           player.resetTurnFlags();
         }
-        for (const entity of [...this.monsters, ...this.animatedList.all]) {
+        for (const entity of [...this.monsters.filter((m) => !m.isDead), ...this.animatedList.all]) // a dying monster stays dead till its death finishes
           entity.resetEntityFlags();
-        }
         this.turnHandler.endTurn();
         this.verifyTimerLosingCondition();
         this.dispatch();
@@ -1105,16 +1106,11 @@ export class Game {
    */
   cancelEverything(endsTurn: boolean = false): void {
     const kept = (el: StackElement): boolean => el instanceof EndOfTurnOnStack || (!endsTurn && el instanceof LootStepOnStack);
-    // Cancelling an element can add another one (as in resetStack).
-    for (let i = 0; i <= 1000; i++) {
-      const toCancel = this.stack.elements.filter(el => !kept(el));
-      this.resetCallbacks();
-      if (toCancel.length === 0)
-        return;
-      for (const el of toCancel.reverse())
-        this.stack.cancelElement(el);
-    }
-    throw new GameError("", toSerializedTranslation("error.behaviorError", {error: "Expected only the turn's steps on the stack."}));
+    const toCancel = this.stack.elements.filter(el => !kept(el));
+    this.resetCallbacks();
+    // What cancelling adds stays (e.g. a cancelled event's slot refills with another event): it comes after this effect.
+    for (const el of toCancel.reverse())
+      this.stack.cancelElement(el);
   }
 
   /**
@@ -1141,11 +1137,7 @@ export class Game {
     if (coins > 0) {
       const amount = [coins];
       if(source !== "gift")
-        this.emit("on:coin:gained", {
-          eventIssuer: player,
-          coinGained: amount,
-          source: source,
-        });
+        this.emitGain("on:coin:gained", { eventIssuer: player, coinGained: amount, source: source as Card, replacements: [] }); // "debug": tests only
       player.gainCoins(amount[0]!);
       this.emit("on:coin:gained:after", {
         eventIssuer: player,
@@ -1287,6 +1279,66 @@ export class Game {
     const pushed = pushedByThisEvent.filter((el) => this.stack.elements.includes(el));
     if(pushed.length > 1)
       this.stack.reorderStack(this.currentPlayer, pushed);
+  }
+
+  /**
+   * Emits an event with replacement effects (rules, Replacement Effects): one applies at once; two or more are put on the
+   * stack as a group the affected player orders (by default, as they last did), and resolving it applies them while the
+   * event still `happens`. The caller waits for the stack to be back as it was before going on with the event.
+   */
+  async emitReplaceable<E extends ReplaceableEvent>(event: E, data: TriggerEventDataMap[E], happens: () => boolean = () => true): Promise<void> {
+    this.emit(event, data);
+    const affected = data.eventIssuer instanceof Player ? data.eventIssuer : this.currentPlayer;
+    if (data.replacements.length > 1)
+      this.putReplacementsOnStack(affected, data.replacements, happens);
+    else if (happens())
+      await data.replacements[0]?.apply();
+  }
+
+  /**
+   * Emits a gain (¢, loot, treasure) with replacement effects. The gain can't wait: they apply at once, in the order the
+   * player chose (as on the stack: the last listener first), asked when they first come under two or more of them.
+   */
+  emitGain<E extends GainReplacementEvent>(event: E, data: TriggerEventDataMap[E]): void {
+    this.emit(event, data);
+    for (let i = data.replacements.length - 1; i >= 0; i--)
+      void data.replacements[i]!.apply(); // synchronous effects: applied before the promise settles
+    this.askGainReplacementOrder(data.eventIssuer, event, data.replacements);
+  }
+
+  /** A replacement effect on a gain starts to apply: asks each player now under two or more of them for their order. */
+  probeGainReplacements(event: GainReplacementEvent): void {
+    for (const player of this.players) {
+      const replacements: Replacement[] = [];
+      if (event === "on:coin:gained")
+        this.emitter.emit(event, { eventIssuer: player, coinGained: [1], source: player.character, replacements });
+      else if (event === "on:loot:would")
+        this.emitter.emit(event, { eventIssuer: player, numberOfCards: [1], reason: "other", replacements });
+      else
+        this.emitter.emit(event, { eventIssuer: player, amount: 1, replacements });
+      this.askGainReplacementOrder(player, event, replacements);
+    }
+  }
+
+  private askGainReplacementOrder(affected: Player, event: GainReplacementEvent, replacements: Replacement[]): void {
+    if (replacements.length < 2)
+      return;
+    const key = `${affected.id}:${event}`;
+    const listeners = replacements.map((r) => r.listener?.listenerId).sort().join();
+    if (this._orderedGainReplacements.get(key) === listeners)
+      return;
+    this._orderedGainReplacements.set(key, listeners);
+    this.putReplacementsOnStack(affected, replacements, () => false);
+  }
+
+  private putReplacementsOnStack(affected: Player, replacements: Replacement[], happens: () => boolean): void {
+    const groupId = this.stack.newGroupId();
+    for (const replacement of replacements) {
+      const element = new ReplacementOnStack(this, replacement, happens);
+      element.reordering = { groupId, ownerId: affected.id, ...replacement.listener };
+      this.stack.push(element);
+    }
+    this.dispatch();
   }
 
   /** Moves one stack element before another within the same reordering group. */

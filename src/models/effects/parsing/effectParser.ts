@@ -265,15 +265,18 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
         let restString = s.substring("each time this would take damage, prevent it then ".length).trim();
         const restParsed = effectParser(restString, game, true);
         return {
-            effectFunction: passive.onYourEventEffect("on:damage:would-take", [], game, s, false,
-                (ef, ev: OnDamageWouldTakeData) => {
-                    ev.damageArray[0]! = 0;
+            effectFunction: (data: EffectData) => {
+                const off = game.emitter.on("on:damage:would-take", (ev: OnDamageWouldTakeData) => {
+                    if (ev.eventIssuer !== data.issuer) return;
                     const dealer = ev.target === "game" ? game.currentPlayer : ev.target;
-                    const newData = new EffectData(ef.it, ()=>dealer, [], ef.visualEffectBox);
-                    passive.addPassiveEffectToStack(game, restParsed.effectFunction, newData, s, ef.visualEffectBox);
-                    return true;
-                }
-            ),
+                    passive.addReplacement(game, ev, new EffectData(data.it, () => dealer, [], data.visualEffectBox), async (newData) => {
+                        ev.damageArray[0] = 0;
+                        return restParsed.effectFunction(newData);
+                    });
+                });
+                data.it.cleaners.push(off);
+                return true;
+            },
             targetSelectors: restParsed.targetSelectors
         };
     }
@@ -324,16 +327,14 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
     {
         const restParsed = effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true);
         return {
-            effectFunction: passive.onAnyEventEffect("on:damage:would-take", [restParsed.effectFunction], game, s, (data: EffectData, event: OnDamageWouldTakeData) => {
-                data.targets = [];
-                data.clearSelectionRecord();
-                const shouldAddTarget = event.target === data.issuer && (event.eventIssuer instanceof Monster || event.eventIssuer instanceof Player);
-                if(shouldAddTarget) {
-                    data.addTarget(event.damageArray);
-                    return true;
-                }
-                return false;
-            }, false),
+            effectFunction: (data: EffectData) => {
+                const off = game.emitter.on("on:damage:would-take", (event: OnDamageWouldTakeData) => {
+                    if (event.target !== data.issuer || !(event.eventIssuer instanceof Monster || event.eventIssuer instanceof Player)) return;
+                    passive.addReplacement(game, event, new EffectData(data.it, data.issuerProvider, [event.damageArray], data.visualEffectBox), restParsed.effectFunction);
+                });
+                data.it.cleaners.push(off);
+                return true;
+            },
             targetSelectors: restParsed.targetSelectors
         };
     }
@@ -2359,35 +2360,34 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
  * - " and "      : A is executed, and if it returns true, then B is executed.
  * - "."*: A is executed, and then B is executed regardless of the result of A.
  * Note that "if you do, " and " and " are parsed the same.
- * Note that ", then " and "." are parsed the same.
+ * Note that ", then " and "." are parsed the same, except for when targets are chosen (see parseSequence).
  * Finally, " and " and "." are the last to be tried, as they are more likely to be part of the same effect and not a separator.
  */
+/**
+ * "A, then B", "A. B", "A if you do, B", "A otherwise, B": B runs after A if `runSecond` accepts A's result. B's targets are
+ * chosen with A's, unless B comes after a period: then on resolution (rules, Abilities).
+ */
+function parseSequence(first: string, second: string, afterPeriod: boolean, runSecond: (firstDone: boolean) => boolean,
+    game: Game, selectionOnResolve: boolean, youMayEffectHanging: boolean[]): ParsedEffect {
+    const firstParsed = effectParser(first.trim(), game, selectionOnResolve, youMayEffectHanging);
+    const secondParsed = effectParser(second.trim(), game, selectionOnResolve && !afterPeriod, youMayEffectHanging);
+    const secondFunction = afterPeriod ? active.selectTargetsOnResolveEffect(game, secondParsed) : secondParsed.effectFunction;
+    return {
+        effectFunction: async (data: EffectData): Promise<boolean> => {
+            if (runSecond(Boolean(await firstParsed.effectFunction(data))))
+                await secondFunction(data);
+            return true;
+        },
+        targetSelectors: afterPeriod ? firstParsed.targetSelectors : [...firstParsed.targetSelectors, ...secondParsed.targetSelectors]
+    };
+}
+
 function parseSplittedEffect(s: string, game: Game, nr: NumberRobustString, selectionOnResolve: boolean, youMayEffectHanging: boolean[]): ParsedEffect | null {
-    if(s.includes("otherwise, ")){
-        const parts = s.split(" otherwise, ");
-        const firstParsed = effectParser(parts[0]!.trim(), game, selectionOnResolve);
-        const secondParsed = effectParser(parts[1]!.trim(), game, selectionOnResolve);
-        return {
-            effectFunction: async (data:EffectData): Promise<boolean> => {
-                if(!await firstParsed.effectFunction(data))
-                    await secondParsed.effectFunction(data);
-                return true;
-            },
-            targetSelectors: [...firstParsed.targetSelectors, ...secondParsed.targetSelectors]
-        };
-    }
-    if(s.includes(" if you do, ")){
-        const parts = s.split(" if you do, ");
-        const firstParsed = effectParser(parts[0]!.trim(), game, selectionOnResolve);
-        const secondParsed = effectParser(parts[1]!.trim(), game, selectionOnResolve);
-        return {
-            effectFunction: async (data:EffectData): Promise<boolean> => {
-                if(await firstParsed.effectFunction(data))
-                    await secondParsed.effectFunction(data);
-                return true;
-            },
-            targetSelectors: [...firstParsed.targetSelectors, ...secondParsed.targetSelectors]
-        };
+    const conditional = s.includes("otherwise, ") ? " otherwise, " : s.includes(" if you do, ") ? " if you do, " : null;
+    if(conditional){
+        const [first, second] = s.split(conditional);
+        const ifYouDo = conditional === " if you do, ";
+        return parseSequence(first!, second!, first!.includes("."), (done) => done === ifYouDo, game, selectionOnResolve, [false]);
     }
     if(s.includes(", then") 
         && s !== "they give you half of their ¢ and loot cards rounded down, then gives you an item."
@@ -2396,27 +2396,12 @@ function parseSplittedEffect(s: string, game: Game, nr: NumberRobustString, sele
         && !s.startsWith("the player attacking this gains its reward, then you flip it.")
         ){
         const [first, ...rest] = s.split(", then");
-
-        const firstTrimmed = first!.trim();
-        const secondTrimmed = (rest.join(", then")).trim();
-        const firstParsed = effectParser(firstTrimmed, game, selectionOnResolve, youMayEffectHanging);
-        const secondParsed = effectParser(secondTrimmed, game, true, youMayEffectHanging);
-        return {
-            effectFunction: async (data:EffectData): Promise<boolean> => {
-                await firstParsed.effectFunction(data); 
-                await secondParsed.effectFunction(data);
-                return true;
-            },
-            targetSelectors: firstParsed.targetSelectors
-        };
+        return parseSequence(first!, rest.join(", then"), first!.includes("."), () => true, game, selectionOnResolve, youMayEffectHanging);
     }
-    // multiple effects separated by ., try to parse them individually.
-    // To do so, replace by ", then " and parse again.
-    if (s.indexOf(".") !== s.length - 1 && s.indexOf(".") !== -1) 
-    {
-        s = s.replace(".", ", then ");
-        return effectParser(s, game, selectionOnResolve, youMayEffectHanging);
-    }
+    // multiple effects separated by "."
+    const period = s.indexOf(".");
+    if (period !== -1 && period !== s.length - 1)
+        return parseSequence(s.substring(0, period), s.substring(period + 1), true, () => true, game, selectionOnResolve, youMayEffectHanging);
     if(s.indexOf(" and ") !== -1)
     {
         s = s.replace(" and ", " if you do, ");

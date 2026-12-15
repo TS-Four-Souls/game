@@ -66,8 +66,8 @@ it("two simultaneous starting-item choices answered out of request order replay 
 });
 
 it("building the game view does not change the game; dispatch ends a combat left without attacks", async () => {
-  // Fixed monsters: a random one could add its own attack requirement (e.g. Krampus).
-  const { game, player1: me, player2 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], playerCount: 2, monsters: ["b2-fly", "b2-fatty"] });
+  // Fixed monsters and deck: a random one could add its own attack requirement (e.g. Krampus, Lil Hunter).
+  const { game, player1: me, player2 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], playerCount: 2, monsters: ["b2-fly", "b2-fatty"], monsterDeck: ["b2-pooter", "b2-cod_worm", "b2-spider"] });
   const other = player2!;
   game.actions.declareAttack(me);
   // A requirement on something not attackable, and no attack left: both are cleaned up at the next dispatch.

@@ -412,9 +412,8 @@ describe("Monsters - Various 2", () => {
         let dice = game.stack._stack[0] as DiceRoll;
         expect(dice).toBeInstanceOf(DiceRoll);
         dice.value = 6; 
-        await game.actions.resolveStack(); // resolve effect
-        await game.actions.resolveStack(); // resolve effect
-        await game.actions.resolveStack(); // resolve effect
+        await game.actions.resolveStack(); // attack roll
+        await game.actions.resolveStack(); // combat damage: the active player rolls for its replacement effect
         expect(game.stack.peek() instanceof DiceRoll).toBe(true);
         (game.stack.peek() as DiceRoll).value = 1; // Prevent damage
         await game.actions.resolveStack();
@@ -426,9 +425,8 @@ describe("Monsters - Various 2", () => {
         dice = game.stack._stack[0] as DiceRoll;
         expect(dice).toBeInstanceOf(DiceRoll);
         dice.value = 6; 
-        await game.actions.resolveStack(); // resolve effect
-        await game.actions.resolveStack(); // resolve effect
-        await game.actions.resolveStack(); // resolve effect
+        await game.actions.resolveStack(); // attack roll
+        await game.actions.resolveStack(); // combat damage: the active player rolls for its replacement effect
         expect(game.stack.peek() instanceof DiceRoll).toBe(true);
         (game.stack.peek() as DiceRoll).value = 2; // Prevent damage
         await game.actions.resolveStack();

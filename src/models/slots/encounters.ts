@@ -260,11 +260,9 @@ export class Encounters extends Slots<MonsterCard> {
                     await event.onPlay(data.issuer, data.targets);
                 }
                 await this._game.executeWhenStackSubset(stackIds, () => {
-                    if (event.afterEffect !== "handled") {
-                        this.removeFromSlot(event);
-                        if (event.afterEffect === "discard")
-                            this._deck.addDiscardTop(event); // remove the card once the effect is resolved.
-                    }
+                    // Still in its slot: not already moved (e.g. cancelled meanwhile by Dead Weight, which discards it).
+                    if (event.afterEffect !== "handled" && this.removeFromSlot(event) && event.afterEffect === "discard")
+                        this._deck.addDiscardTop(event); // remove the card once the effect is resolved.
                     event.resetAfterEffect(); // "handled"/"nothing" only applied to this encounter.
                 }, false); // the event resolved: cancelling the stack (e.g. Broken Ankh, Pitfall!) must not leave it in its slot.
                 return true;
@@ -291,6 +289,7 @@ export class Encounters extends Slots<MonsterCard> {
         // The card enters play as a new object: counters it had when it left play (e.g. covered, flushed) are gone.
         card.counters.clear();
         if (card.encounterType !== MonsterType.EVENT) {
+            card.resetAfterEffect(); // where it goes when it dies is decided again (e.g. Lil Hunter put back in the deck)
             const monster = new Monster(card, this);
             this._monstersInPlay[index] = monster;
             monster.addHealthPoints(this.healthModifier);
@@ -314,6 +313,11 @@ export class Encounters extends Slots<MonsterCard> {
 
     canFlushIndex(index: number): boolean {
         return this.monsterIn(index) !== undefined && this.monsterIn(index)!.isEngagedInCombat !== true && this.monsterIn(index)!.isDead !== true;
+    }
+
+    /** The slot showing this card that canFlushIndex allows; a card can show in two (Ballos back in play while its dead copy's death finishes). */
+    flushableIndexOf(card: MonsterCard): number {
+        return this.visible.findIndex((c, i) => c === card && this.canFlushIndex(i));
     }
 
     /**
@@ -372,7 +376,7 @@ export class Encounters extends Slots<MonsterCard> {
      * @param data - EffectData containing the selection context
      * @returns The index of the slot the card was drawn into 
      */
-    async selectValidIndexAndDraw(game: Game, player: Player, data: EffectData, youMay: boolean = false, forbiden: MonsterCard[] = []): Promise<number>
+    async selectValidIndexAndDraw(game: Game, player: Player, data: EffectData, youMay: boolean = false, forbiden: MonsterCard[] = [], card?: MonsterCard): Promise<number>
     {
         const selected = (await data.selectAndRecord(game, player, youMay ? 0 : 1, 1, this.coverableSlots.filter(c => !forbiden.includes(c)), toSerializedTranslation("pending.slot"), data.serializedCardAndBox, true, true)).selected;
 
@@ -382,7 +386,8 @@ export class Encounters extends Slots<MonsterCard> {
         if(selection === undefined)
             throw new GameError("No selection made for searchForBloatEffect.",
                 toSerializedTranslation("error.behaviorError", { error: "No selection made for searchForBloatEffect." }));
-        const index:number = this.visible.indexOf(selection as MonsterCard);
+        const index = this.flushableIndexOf(selection as MonsterCard);
+        if (card) this._deck.addTopPosition(card); // only now: it stays where it is while the slot is chosen
         return this.drawAndGetSlot(index);
     }
 
@@ -413,7 +418,7 @@ export class Encounters extends Slots<MonsterCard> {
      * @param monster - The Monster entity to flush
      */
     flushMonster(monster: Monster, place: "discard" | "bottom"): boolean {
-        const idx = this._slots.findIndex(slot => slot.includes(monster.card));
+        const idx = this._monstersInPlay.indexOf(monster); // its own slot: its card may be in another one too (Ballos back in play while its dead copy's death finishes)
         if (idx >= 0) {
             if (place === "discard") {
                 this.discardTop(idx);
@@ -438,7 +443,8 @@ export class Encounters extends Slots<MonsterCard> {
             this.takeTop(slotIndex);
             return slotIndex;
         }
-        this.removeCard(monster.card);
+        if (monster.card.entity === monster) // else it is back in play as a new monster (e.g. Ragling drawn again): it stays
+            this.removeCard(monster.card);
         return -1;
     }
 
@@ -487,6 +493,11 @@ export class Encounters extends Slots<MonsterCard> {
      */
     get monsters(): Monster[] {
         return this._monstersInPlay.filter((m): m is Monster => m !== undefined);
+    }
+
+    /** Monsters not being attacked, nor dying (a dying monster stays in its slot till its death finishes). */
+    get monstersNotBeingAttacked(): Monster[] {
+        return this.monsters.filter((m) => !m.isEngagedInCombat && m.currentHealthPoints > 0);
     }
 }
 

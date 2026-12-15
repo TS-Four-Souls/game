@@ -6,7 +6,7 @@ import type { Entity } from "../entities/entity";
 import { Monster } from "../entities/monster";
 import { Animated } from "../entities/animated";
 import { getAttackRollEffect } from "../effects/activeEffect";
-import { AttackRollData, DamageOnStack, DiceRoll, LootStepOnStack } from "../stackElement";
+import { AttackRollData, DamageOnStack, DeathOnStack, DiceRoll, LootStepOnStack } from "../stackElement";
 import { Card, ItemCard, LootCard, MonsterCard, MonsterType, RoomCard, TreasureCard } from "../cards";
 import { LootCardEffect } from '../stackElement';
 import { TargetBuilder } from "../targetBuilder";
@@ -316,6 +316,8 @@ export class ActionHandler {
       return this.game.resolveDiceRoll();
     if(elem instanceof DamageOnStack)
       return this.game.entityHandler.resolveDamageOnStack();
+    if(elem instanceof DeathOnStack)
+      return this.game.entityHandler.resolveDeathOnStack();
     if(elem instanceof LootStepOnStack === false) // loot step handle it's stack element on its own.
      this.game.stack.resolve();
 
@@ -338,6 +340,7 @@ export class ActionHandler {
   ): Promise<boolean> {
     if(!this.game.rooms || !(room instanceof RoomCard) || (player !== this.game.currentPlayer))
       return false;
+    this.game.assert.noReplacementsToOrder();
     if (!player.canIActivateThisTurn)
       throw new GameError("You can't activate an ability this turn.", toSerializedTranslation("capability.cannotActivateThisTurn"));
     if (!room.targetStillValid(player, effectId, targets))
@@ -392,6 +395,7 @@ export class ActionHandler {
       try {
         this.game.assert.gameOngoing();
         this.game.assert.noPendingSelection();
+        this.game.assert.noReplacementsToOrder();
         if (!player.canIUseLootThisTurn) {
           throw new GameError(`You cannot play loot cards during ${this.game.currentPlayer.id}'s turn.`, toSerializedTranslation("error.cannotPlayLootCardsDuringOtherPlayerTurn", { player: this.game.currentPlayer.id }));
         }
@@ -468,6 +472,7 @@ export class ActionHandler {
     }
 
     private putPlayedLootOnStack(player: Player, playedCard: LootCard, index: number | "topLootCard", isFree: boolean, targets: any[]): string {
+      playedCard.resetAfterEffect(); // where it goes once resolved: a previous play's (e.g. Lost Soul's "nothing") doesn't carry over
       const lootCardEffect = new LootCardEffect(player, playedCard, targets);
       if(index !== "topLootCard" )
         this.game.addAnimation({
@@ -522,6 +527,9 @@ export class ActionHandler {
    * when activator may activate the owner's items as though they controlled them.
    */
   canActivate(card: Card, owner: Player, activator: Player = owner): Capability {
+    const replacements = this.game.assert.noReplacementsToOrder(false);
+    if (replacements !== true)
+      return replacements;
     // Ensure the owner actually has the item in-play (prevents bots/actions from trying to activate
     // items they no longer own because the game state changed between action selection and execution).
     if (card instanceof ItemCard && !owner.inPlay.includes(card) && owner.character !== card && card instanceof RoomCard === false) {
@@ -800,7 +808,9 @@ export class ActionHandler {
     if(!this.game.gameParameters.allowCheatOptions.value)
       throw new GameError("Cheat options are not allowed in this game.", toSerializedTranslation("error.cheatOptionsNotAllowed"));
     for (const card of treasures) {
-      const targetCard = this.game.obtainCard(card.slug, card.globalId, "treasure")!;
+      const targetCard = this.game.obtainCard(card.slug, card.globalId, "treasure");
+      if (!targetCard)
+        throw new GameError("Card not found in the game.", toSerializedTranslation("error.cardNotFoundInGame"));
       if (targetCard instanceof ItemCard === false)
         throw new GameError(`Card ${targetCard.name} is not an ItemCard`, toSerializedTranslation("error.targetCardNotItemCard", { card: targetCard.nameKey }));
       this.game.cardHandler.addInPlay(player, targetCard);
@@ -833,7 +843,9 @@ export class ActionHandler {
     if(!this.game.gameParameters.allowCheatOptions.value)
       throw new GameError("Cheat options are not allowed in this game.", toSerializedTranslation("error.cheatOptionsNotAllowed"));
     for (const card of lootCards) {
-      const targetCard = this.game.obtainCard(card.slug, card.globalId, "loot")! as LootCard;
+      const targetCard = this.game.obtainCard(card.slug, card.globalId, "loot") as LootCard | undefined;
+      if (!targetCard)
+        throw new GameError("Card not found in the game.", toSerializedTranslation("error.cardNotFoundInGame"));
       this.game.cardHandler.addCardToHand(player, targetCard);
     }
     this.game.toast({

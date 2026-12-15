@@ -55,11 +55,9 @@ describe("Unboxing Treasure ", () => {
             game.entityHandler.dealDamage(player1, player2, {card: item, visualEffectBox: undefined}, 1);
             game.random = () => 6/6-0.01;
             await game.actions.resolveStack();
-            expect(game.stack.size).toBe(2);
-            await game.actions.resolveStack();
+            expect(game.stack.size).toBe(2); // the damage and the roll of its replacement effect
             game.entityHandler.dealDamage(player1, player2, {card: item, visualEffectBox: undefined}, 1);
             game.random = () => 5/6-0.01;
-            await game.actions.resolveStack();
             await game.actions.resolveStack();
             await game.actions.resolveStack();
             expect(player2.healthPoints).toBe(player2.currentHealthPoints + 1);

@@ -2,6 +2,7 @@ import { toSerializedTranslation } from "@/utils/translation";
 import type { Entity } from "../entities/entity";
 import { Player } from "../entities/player";
 import { Game } from "../game";
+import { ReplacementOnStack } from "../stackElement";
 import { GameError } from "@/models/GameError";
 import { assertCardMatchesDeck, Card, type DeckType } from "@/models/cards";
 import type { Capability, SerializedTranslation } from "@/shared/api";
@@ -199,6 +200,16 @@ export class AssertHandler {
         throw new GameError("An attack is ongoing", toSerializedTranslation("error.attackIsOngoing"));
       }
       return toSerializedTranslation("error.attackIsOngoing");
+    }
+    return true;
+  }
+
+  /** Replacement effects wait on the stack for their order (see Game.emitReplaceable): nothing can be put above them. */
+  noReplacementsToOrder(shouldThrow: boolean = true): Capability {
+    if (this.game.stack.peek() instanceof ReplacementOnStack) {
+      if (shouldThrow)
+        throw new GameError("Replacement effects must be ordered and resolved first.", toSerializedTranslation("error.replacementEffectsToOrder"));
+      return toSerializedTranslation("error.replacementEffectsToOrder");
     }
     return true;
   }

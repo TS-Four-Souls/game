@@ -186,9 +186,9 @@ export class TargetBuilder {
             // Check if this is a choose-one selector
             if (possibleTargets.length > 0 && isChooseOneOptions(possibleTargets[0])) {
                 // Choose-one: find the chosen option
+                const chosenBox = choice.type === "chooseOne" ? (choice.payload as SerializedChooseOne).visualEffectBox : undefined;
                 const chosenOption = (possibleTargets as ChooseOneOptions[]).find(
-                    opt => opt.visualEffectBox.startIndex === (choice.payload as SerializedChooseOne).visualEffectBox.startIndex
-                    && opt.visualEffectBox.endIndex === (choice.payload as SerializedChooseOne).visualEffectBox.endIndex
+                    opt => opt.visualEffectBox.startIndex === chosenBox?.startIndex && opt.visualEffectBox.endIndex === chosenBox.endIndex
                 );
 
                 if (!chosenOption) {

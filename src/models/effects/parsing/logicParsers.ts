@@ -141,8 +141,9 @@ export function parseThisBecomesAnItemEffect(s: string, game: Game): ParsedEffec
                 return true;
             }
             if (data.it instanceof LootCard === false) return false;
+            const card = data.it;
+            if (!game.decks.loot.getFromDiscard(card) && game.cardHandler.movedSincePlayed(card)) return false; // from the discard, or still resolving
             data.it.effectOutcomes = [itemEffect];
-            game.decks.loot.getFromDiscard(data.it);
             data.it.swapEffectInterfaces();
             data.it.trinket = true;
             data.it.afterEffect = "addInPlay";
@@ -247,9 +248,9 @@ export function parseAtTheEndOfYourTurnEffect(s: string, game: Game): SyncParsed
     const prefix = s.startsWith("as your turn ends, ") ? "as your turn ends, " : "at the end of your turn, ";
     const restOfEffect = s.substring(prefix.length).trim();
     const restParsed = effectParser(restOfEffect, game, true);
-    const event = prefix === "as your turn ends, " ? "as:turn:end" : "on:turn:end";
     return {
-        effectFunction: passive.onYourEventEffect(event, [restParsed.effectFunction], game, s),
+        effectFunction: prefix === "as your turn ends, " ? passive.asYourTurnEffect(game, "as:turn:end", restParsed.effectFunction)
+            : passive.onYourEventEffect("on:turn:end", [restParsed.effectFunction], game, s),
         targetSelectors: restParsed.targetSelectors
     };
 }
@@ -282,9 +283,9 @@ export function parseAtTheStartOfYourTurnEffect(s: string, game: Game): SyncPars
     const prefix = s.startsWith("as your turn starts, ") ? "as your turn starts, " : "at the start of your turn ";
     const restOfEffect = s.substring(prefix.length).trim();
     const restParsed = effectParser(restOfEffect, game, true);
-    const event = prefix === "as your turn starts, " ? "as:turn:start" : "on:turn:start";
     return {
-        effectFunction: passive.onYourEventEffect(event, [restParsed.effectFunction], game, s),
+        effectFunction: prefix === "as your turn starts, " ? passive.asYourTurnEffect(game, "as:turn:start", restParsed.effectFunction)
+            : passive.onYourEventEffect("on:turn:start", [restParsed.effectFunction], game, s),
         targetSelectors: restParsed.targetSelectors
     };
 }

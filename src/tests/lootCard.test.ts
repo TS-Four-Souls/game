@@ -1192,7 +1192,9 @@ describe("Loot Card", () => {
         expect(player2.inPlay).toContain(itemToSteal);
         expect(player1.inPlay).not.toContain(itemToSteal);
 
-        game.actions.playCard(player1, 0, [itemToDestroy, itemToSteal]);
+        // The item to steal is chosen on resolution (after "If you do").
+        game.select = async (_issuer, _min, _max, opts: any[]) => ({ selected: [opts.includes(itemToSteal) ? itemToSteal : opts[0]], remaining: [] }) as any;
+        game.actions.playCard(player1, 0, [itemToDestroy]);
         await game.actions.resolveStack();
 
         // Item should be destroyed from player1
@@ -1219,12 +1221,13 @@ describe("Loot Card", () => {
         const shopItem = game.shop.itemsInShop[0] as ItemCard;
 
         const originalSelect = game.select;
-        let selectCallCount = 0;
         
         expect(player1.inPlay).toContain(itemToDestroy);
         expect(game.shop.itemsInShop).toContain(shopItem);
 
-        game.actions.playCard(player1, 0, [itemToDestroy, shopItem]);
+        // The item to steal is chosen on resolution (after "If you do").
+        game.select = async (_issuer, _min, _max, opts: any[]) => ({ selected: [opts.includes(shopItem) ? shopItem : opts[0]], remaining: [] }) as any;
+        game.actions.playCard(player1, 0, [itemToDestroy]);
         await game.actions.resolveStack();
 
         // Item should be destroyed from player1
@@ -1248,7 +1251,7 @@ describe("Loot Card", () => {
         const initialInPlayCount = player1.inPlay.filter((card) => card.eternal === false).length;
         expect(initialInPlayCount).toBe(0);
 
-        game.actions.playCard(player1, 0, [[], [itemTargetToSteal]]);
+        game.actions.playCard(player1, 0, []);
         await game.actions.resolveStack();
 
         const afterInPlayCount = player1.inPlay.filter((card) => card.eternal === false).length;
@@ -1506,7 +1509,7 @@ describe("Loot Card", () => {
 
     it("b2-dagaz: destroys a chosen curse when that option is selected", async () => {
         const dagaz = game.decks["loot"]!.getCardFromSlug("b2-dagaz");
-        const curses = game.decks["monster"]!.cards.filter((c) => c instanceof MonsterCard && c.isCurse);
+        const curses = game.decks["monster"]!.cards.filter((c) => c instanceof MonsterCard && c.isCurse && c.slug !== "r-curse_of_the_soulless"); // given away instead of discarded
         expect(curses.length).toBeGreaterThan(0);
         game.cardHandler.addCurse(player1, curses[0]!);
         // console.log("Player1 curses before: ", inplayCurseSelector((player, card) => true, game)(player1));
@@ -1525,7 +1528,7 @@ describe("Loot Card", () => {
 
     it("b2-dagaz: destroys a chosen curse when that option is selected", async () => {
         const dagaz = game.decks["loot"]!.getCardFromSlug("b2-dagaz");
-        const curses = game.decks["monster"]!.cards.filter((c) => c instanceof MonsterCard && c.isCurse);
+        const curses = game.decks["monster"]!.cards.filter((c) => c instanceof MonsterCard && c.isCurse && c.slug !== "r-curse_of_the_soulless"); // given away instead of discarded
         expect(curses.length).toBeGreaterThan(2); // This might be false if curses are drawn at the start of the game.
         game.cardHandler.addCurse(player1, curses[0]!);
         game.cardHandler.addCurse(player1, curses[1]!);
@@ -1551,7 +1554,7 @@ describe("Loot Card", () => {
 
     it("b2-dagaz: destroys nothing when the curse is not available anymore.", async () => {
         const dagaz = game.decks["loot"]!.getCardFromSlug("b2-dagaz");
-        const curses = game.decks["monster"]!.cards.filter((c) => c instanceof MonsterCard && c.isCurse);
+        const curses = game.decks["monster"]!.cards.filter((c) => c instanceof MonsterCard && c.isCurse && c.slug !== "r-curse_of_the_soulless"); // given away instead of discarded
         expect(curses.length).toBeGreaterThan(2);
         game.cardHandler.addCurse(player1, curses[0]!);
         game.cardHandler.addCurse(player1, curses[1]!);

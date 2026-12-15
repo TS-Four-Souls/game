@@ -468,11 +468,11 @@ describe("Tap/Paid effects 1", () => {
         player2.addHealthPoints(10);
         const initialHp = player2.currentHealthPoints;
 
-        // Recharge and activate with choose one result to kill player2
-        // choose one result should be passed directly as target
+        // The option and its target are chosen on resolution (after "If you do").
+        game.select = async (_issuer, _min, _max, opts: any[]) =>
+            ({ selected: [opts.find(o => o.description === "kill a player or monster.") ?? player2], remaining: [] }) as any;
         game.cardHandler.recharge(chaosCard);
-        const chooseOneTarget = ["Kill a player or monster.", player2];
-        await game.activateItem(player1, chaosCard, chooseOneTarget);
+        await game.activateItem(player1, chaosCard, []);
         await game.actions.resolveStack();
         await game.actions.resolveStack();
 
@@ -490,12 +490,11 @@ describe("Tap/Paid effects 1", () => {
         game.cardHandler.addInPlay(player1, chaosCard);
         game.cardHandler.addInPlay(player2, targetItem);
 
-        // Recharge and activate with choose one result to destroy item
-        // Note: "destroy this. if you do, choose one-" requires two target arrays:
-        // targets[0] for "destroy this" (empty) and targets[1] for "choose one" (must be array)
+        // The option and its target are chosen on resolution (after "If you do").
+        game.select = async (_issuer, _min, _max, opts: any[]) =>
+            ({ selected: [opts.find(o => o.description === "destroy an item or soul.") ?? targetItem], remaining: [] }) as any;
         game.cardHandler.recharge(chaosCard);
-        const chooseOneTarget = ["Destroy an item or soul.", targetItem];
-        await game.activateItem(player1, chaosCard, chooseOneTarget);
+        await game.activateItem(player1, chaosCard, []);
         await game.actions.resolveStack();
 
         // chaos_card should be destroyed

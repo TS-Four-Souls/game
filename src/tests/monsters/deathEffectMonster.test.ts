@@ -720,7 +720,24 @@ describe("Monsters - On death effects", () => {
         expect(game.currentPlayer.targetableSouls.length).toBe(1);
         expect(game.decks.monster.discard.includes(card)).toBe(false);
     });
-    
+
+    it("rag_man's roll cancelled by cursed_moms_hand: it is gained as a soul", async () => {
+        const card = game.obtainCard("b2-rag_man") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, card);
+        game.encounters.forceSetMonsterAtSlot(1, game.obtainCard("b2-cursed_moms_hand") as MonsterCard);
+        const monster = game.monsters[0]!;
+
+        game.entityHandler.kill(monster, monster, {card: card, visualEffectBox: undefined});
+        await game.actions.resolveStack(); // resolve death
+        await game.actions.resolveStack(); // resolve death effect
+        expect(game.stack._stack[0]).toBeInstanceOf(DiceRoll);
+        game.rollDice(player1, player1.character!).value = 6; // the active player rolls a 6, above it
+        await game.actions.resolveStack();
+        for (let i = 0; i < 6 && game.stack.size > 0; i++)
+            await game.actions.resolveStack(); // Cursed Mom's Hand cancels Rag Man's roll and ends the turn
+        expect(player1.souls).toContain(card);
+    });
+
     it("discard killer hand when sloth dies. (p1)", async () => {
         const card = game.obtainCard("b2-sloth") as MonsterCard;
         expect(card).toBeInstanceOf(MonsterCard);

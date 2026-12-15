@@ -679,11 +679,8 @@ describe("Loot Card", () => {
         if (roll) {
             roll.value = 3; // Mock the dice roll to return 3
         }
-        await game.actions.resolveStack();
-        await game.actions.resolveStack();
-        await game.actions.resolveStack();
-        // Player should be dead
-        expect(player1.currentHealthPoints).toBeLessThanOrEqual(0);
+        await game.actions.resolveStack(); // the roll, then the death it didn't prevent
+        expect(player1.isDead).toBe(true);
     });
 
     it("Broken Ankh: should only prevent owner from dying", async () => {
@@ -791,6 +788,18 @@ describe("Loot Card", () => {
         expect(player1.targetableSouls.length).not.toBe(0);
         expect(player1.inPlay.length).toBe(initInPlay);
         
+    });
+
+    it("b2-lost_soul played again (back in hand after being a soul): it enters play and becomes a soul again", async () => {
+        const card = game.decks["loot"]!.getCardFromSlug("b2-lost_soul")!;
+        for (let i = 0; i < 2; i++) {
+            player1.hand.addToHand(card);
+            game.entityHandler.addLootPlay(player1, 1);
+            game.actions.playCard(player1, player1.hand.length - 1);
+            await game.resolveEntireStack();
+            expect(player1.souls).toContain(card);
+            game.cardHandler.removeSoul(player1, card);
+        }
     });
 
     it("b2-guppys_hairball: prevent damage on a 6.", async () => {

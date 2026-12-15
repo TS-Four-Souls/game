@@ -65,6 +65,16 @@ let game: Game;
         expect(player1.coins).toBe(3);
     });
 
+    it("magic_marker on a loot being played that no one owns (a copy)", async () => {
+        const copy = game.cardHandler.copyCard(game.obtainCard("b2-two_cents")!) as LootCard;
+        player1.hand.addToHand(copy);
+        game.cardHandler.addCardToHand(player1, game.obtainCard("r-magic_marker") as LootCard);
+        game.actions.playCard(player1, 0, []);
+        game.actions.playCard(player1, 0, [game.stack.peek()!]);
+        await game.resolveEntireStack();
+        expect(player1.coins).toBe(1);
+    });
+
     it("magic_marker (item card)", async () => {
         let loot = game.obtainCard("r-magic_marker") as LootCard;
         game.cardHandler.addCardToHand(player1, loot);

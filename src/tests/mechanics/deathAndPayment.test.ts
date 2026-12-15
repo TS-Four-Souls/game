@@ -34,8 +34,9 @@ describe("Death, HP payment and attack requirements", () => {
         const source = { card: player1.character!, visualEffectBox: undefined };
         game.entityHandler.kill(player1, player2, source);
         game.entityHandler.kill(player1, player2, source);
-        expect(wouldDeathCount).toBe(1);
         expect(game.stack.elements.filter(e => e instanceof DeathOnStack).length).toBe(1);
+        await game.resolveEntireStack();
+        expect(wouldDeathCount).toBe(1);
     });
 
     it("A cancelled death does not prevent a later death.", async () => {

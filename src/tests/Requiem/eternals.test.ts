@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { setTimeout } from "timers/promises";
 import { Game } from "../../models/game";
 import { Player } from "../../models/entities/player";
-import { setupTestGame } from "../testHelpers";
+import { playUntilTurnOf, setupTestGame } from "../testHelpers";
 import { AttackRollData, DiceRoll, DiceWillRoll } from "@/models/stackElement";
 
 async function characterAdd1LootPlay(player1: Player, game: Game) {
@@ -217,18 +217,19 @@ describe("Four Souls+2 Eternal Items", () => {
                     characters: ["r-the_capricious", "b2-samson"],
                     monsters: ["b2-fly", "b2-fatty"],
                     monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
-                    treasureDeck: ["b2-blank_card", "b2-flush"],
                     playerCount: 2
                 });
         game = setup.game;
         player1 = setup.player1;
         player2 = setup.player2!;
-        game.obtainCard(game.shop.itemsInShop[0]!.slug);
+        // As player 1's next turn starts, Glitch copies Flush (set once the item copied as the game started has expired).
+        await playUntilTurnOf(game, player2);
+        game.shop._slots = [[game.obtainCard("b2-flush") as TreasureCard]];
+        await playUntilTurnOf(game, player1);
         
         expect(player1.character!.slug).toBe("r-the_capricious");
         const eternal = player1.inPlay[0]!;
         expect(eternal.slug).toBe("r-glitch");
-        await game.actions.resolveStack();
         expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug).includes("b2-flush")).toBe(true);
         game.cardHandler.recharge(eternal);
         await game.activateItem(player1, eternal, [eternal.tags.copiedCards[0]!], "tap");
@@ -249,8 +250,9 @@ describe("Four Souls+2 Eternal Items", () => {
         player1 = setup.player1;
         player2 = setup.player2!;
         const candle = game.obtainCard("fsp2-red_candle") as TreasureCard;
+        await playUntilTurnOf(game, player2);
         game.shop._slots = [[candle]];
-        await game.resolveEntireStack();
+        await playUntilTurnOf(game, player1);
         const eternal = player1.inPlay[0]!;
         const copied = (eternal.tags.copiedCards as ItemCard[])[0]!;
         expect(copied.slug).toBe(candle.slug);
@@ -283,21 +285,19 @@ describe("Four Souls+2 Eternal Items", () => {
                     characters: ["r-the_capricious", "b2-samson"],
                     monsters: ["b2-fly", "b2-fatty"],
                     monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
-                    treasureDeck: ["b2-flush", "fsp2-abaddon"],
                     playerCount: 2
                 });
         game = setup.game;
         player1 = setup.player1;
         player2 = setup.player2!;
-        game.obtainCard(game.shop.itemsInShop[0]!.slug);
-        game.select = async (_issuer, _min, _max, _opts, _optional) => ({
-            selected: [_opts[0]!],
-            remaining: []
-        });
+        game.select = async (_issuer, min, _max, opts) => ({ selected: opts.slice(0, Math.max(min, 1)), remaining: opts.slice(Math.max(min, 1)) });
+        // As player 1's next turn starts, Glitch copies Abaddon (set once the item copied as the game started has expired).
+        await playUntilTurnOf(game, player2);
+        game.shop._slots = [[game.obtainCard("fsp2-abaddon") as TreasureCard]];
+        await playUntilTurnOf(game, player1);
         expect(player1.character!.slug).toBe("r-the_capricious");
         const eternal = player1.inPlay[0]!;
         expect(eternal.slug).toBe("r-glitch");
-        await game.actions.resolveStack();
         expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug).includes("fsp2-abaddon")).toBe(true);
         expect(game.entityHandler.getAttack(player1)).toBe(4);
         await game.endTurn();
@@ -318,21 +318,19 @@ describe("Four Souls+2 Eternal Items", () => {
                     characters: ["r-the_capricious", "b2-samson"],
                     monsters: ["b2-fly", "b2-fatty"],
                     monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
-                    treasureDeck: ["b2-flush", "b2-pandoras_box"],
                     playerCount: 2
                 });
         game = setup.game;
         player1 = setup.player1;
         player2 = setup.player2!;
-        game.obtainCard(game.shop.itemsInShop[0]!.slug);
-        game.select = async (_issuer, _min, _max, _opts, _optional) => ({
-            selected: [_opts[0]!],
-            remaining: []
-        });
+        game.select = async (_issuer, min, _max, opts) => ({ selected: opts.slice(0, Math.max(min, 1)), remaining: opts.slice(Math.max(min, 1)) });
+        // As player 1's next turn starts, Glitch copies Pandora's Box (set once the item copied as the game started has expired).
+        await playUntilTurnOf(game, player2);
+        game.shop._slots = [[game.obtainCard("b2-pandoras_box") as TreasureCard]];
+        await playUntilTurnOf(game, player1);
         expect(player1.character!.slug).toBe("r-the_capricious");
         const eternal = player1.inPlay[0]!;
         expect(eternal.slug).toBe("r-glitch");
-        await game.actions.resolveStack();
         game.cardHandler.recharge(eternal);
         expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug).includes("b2-pandoras_box")).toBe(true);
         await game.activateItem(player1, eternal, [eternal.tags.copiedCards[0]!], "tap");
@@ -395,11 +393,11 @@ describe("Four Souls+2 Eternal Items", () => {
         expect(player1.character!.slug).toBe("r-the_capricious");
         const eternal = player1.inPlay[0]!;
         expect(eternal.slug).toBe("r-glitch");
-        expect(player1.remainingLootPlay).toBe(0);
+        const lootPlays = player1.remainingLootPlay;
         game.cardHandler.recharge(player1.character);
         await game.activateItem(player1, player1.character, ["Play an additional loot card this turn."], "tap");
         await game.actions.resolveStack();
-        expect(player1.remainingLootPlay).toBe(1);
+        expect(player1.remainingLootPlay).toBe(lootPlays + 1);
 
         const shopItem = game.shop.itemsInShop[0]!;
         game.cardHandler.recharge(player1.character);

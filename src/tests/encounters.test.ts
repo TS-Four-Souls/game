@@ -1,9 +1,10 @@
-import { MonsterCard, MonsterType } from "@/models/cards";
+import { EffectData, MonsterCard, MonsterType } from "@/models/cards";
 import { GameError } from "@/models/GameError";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Player } from "../models/entities/player";
 import { Game } from "../models/game";
-import { setupStandardTestGame } from "./testHelpers";
+import { setupStandardTestGame, setupTestGame } from "./testHelpers";
+import { EffectOnStack } from "@/models/stackElement";
 import { toSerializedTranslation } from "@/utils/translation";
 
 describe("Encounters", () => {
@@ -122,3 +123,56 @@ describe("Encounters", () => {
     
 });
 
+
+describe("An event cancelled while its effect is still resolving", () => {
+    it("goes to discard once (Don't Starve cancelled by Dead Weight while its damage resolves)", async () => {
+        const { game } = await setupTestGame({ characters: ["b2-samson", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        await game.resolveEntireStack();
+        game.select = (async (_p: unknown, min: number, _max: number, options: unknown[]) => ({ selected: options.slice(0, min), remaining: options.slice(min) })) as never; // nobody discards
+        const event = game.obtainCard("rwz-dont_starve") as MonsterCard; // "Each player may discard a loot card. If they don't, they take 1 damage. Repeat [...]"
+        game.encounters.forceSetMonsterAtSlot(0, event);
+        await game.actions.resolveStack();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const element = game.stack.elements.find((e) => e instanceof EffectOnStack && e.data.it === event)!;
+        expect(element).toBeDefined(); // its damage is on the stack above it
+
+        game.cancelStackElement(element);
+        await game.resolveEntireStack();
+        expect(game.decks.monster.discard.filter((c) => c === event).length).toBe(1);
+    });
+});
+
+describe("A curse's ability cancelled", () => {
+    it("leaves the curse with its player (Curse of the Soulless isn't given away either)", async () => {
+        const { game, player1, player2 } = await setupTestGame({ characters: ["b2-samson", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        await game.resolveEntireStack();
+        const pain = game.obtainCard("b2-curse_of_pain") as MonsterCard;
+        const soulless = game.obtainCard("r-curse_of_the_soulless") as MonsterCard; // "If this would be put into discard, instead give it to another player."
+        for (const curse of [pain, soulless]) {
+            await game.cardHandler.addCurse(player2!, curse);
+            game.addToStack(new EffectOnStack(() => true, new EffectData(curse, () => player2!, []), "its ability", "passive"));
+        }
+
+        game.cancelEverything();
+        expect(player2!.curses).toEqual([pain, soulless]);
+        expect(player1.curses.length).toBe(0);
+        expect(game.decks.monster.discard.includes(pain)).toBe(false);
+    });
+});
+
+describe("Cancel everything while an event resolves", () => {
+    it("leaves the event revealed by its refilled slot (it comes after the cancel)", async () => {
+        const { game } = await setupTestGame({ characters: ["b2-samson", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        await game.resolveEntireStack();
+        const first = game.obtainCard("b2-troll_bombs") as MonsterCard;
+        const next = game.obtainCard("rwz-dont_starve") as MonsterCard;
+        game.encounters._deck.addTopPosition(next);
+        game.encounters.forceSetMonsterAtSlot(0, first);
+        expect(game.stack.elements.some((e) => e instanceof EffectOnStack && e.data.it === first)).toBe(true);
+
+        game.cancelEverything();
+        expect(game.decks.monster.discard.includes(first)).toBe(true);
+        expect(game.encounters.visible[0]).toBe(next);
+        expect(game.stack.elements.some((e) => e instanceof EffectOnStack && e.data.it === next)).toBe(true);
+    });
+});

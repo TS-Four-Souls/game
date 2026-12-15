@@ -20,7 +20,7 @@ import { GameError } from "@/models/GameError";
 import type { StackElement } from "../stack";
 import { DamageOnStack, DiceRoll, } from "../stackElement";
 import { TargetBuilder } from "../targetBuilder";
-import { deckSelector, inplayUnchargedItemSelector as inplayChargeableItemSelector, visibleItemSelector } from "../targetSelector";
+import { deckSelector, inplayUnchargedItemSelector as inplayChargeableItemSelector, isChooseOneOptions, visibleItemSelector } from "../targetSelector";
 import { type DeckType, EffectData, type EffectFunction, type SyncEffectFunction, type AsyncEffectFunction, type TargetsSelector, type DecksCollection } from "../types/cardTypes";
 import type { OnTurnEndData, OnTurnStartData } from "../types/eventTypes";
 import { effectParser, INFINITY, type ParsedEffect, type SyncParsedEffect } from "./parsing/effectParser";
@@ -142,10 +142,10 @@ export function putMonstersFromDiscardIntoSlotsEffect(game: Game, maxMonsters: n
         }
         if (monsters.length === 0) return false;
         for (const monster of monsters) {
-            const card = game.encounters.obtainCardFromDiscard(monster.slug, monster.globalId);
-            if(!card) return false;
             if(game.encounters.coverableSlots.length === 0)
                 return false;
+            const card = game.encounters.obtainCardFromDiscard(monster.slug, monster.globalId);
+            if(!card) return false;
             game.cardHandler.addTopPosition("monster", card);
             await game.encounters.selectValidIndexAndDraw(game, data.issuer, data);
         }
@@ -240,7 +240,7 @@ export function discardAnotherMonsterSlotEffect(game: Game): AsyncEffectFunction
         const choices = game.encounters.visible.filter((card, index) => card !== data.it && game.encounters.canFlushIndex(index));
         if(choices.length === 0) return false;
         const selected = (await data.selectAndRecord(game, game.currentPlayer, 1, 1, choices, toSerializedTranslation("pending.slot"), data.serializedCardAndBox, true, true)).selected[0];
-        const index = game.encounters.visible.indexOf(selected as MonsterCard);
+        const index = game.encounters.flushableIndexOf(selected as MonsterCard);
         if(index < 0) return false;
         game.encounters.discardSlot(index);
         return true;
@@ -351,8 +351,9 @@ export function look1EachDeckEffect(game: Game): AsyncEffectFunction {
         for (const deckName of game.deckNames) {
             if(!isDeckType(deckName))
                 throw new GameError(`Invalid deck type: ${deckName}`, toSerializedTranslation("error.invalidDeckType", { deckType: deckName }));
-            const topCard = game.decks[deckName]?.draw();
-            topCards.push(topCard!);
+            const deck = game.decks[deckName];
+            if (deck.length + deck.discard.length === 0) continue; // nothing to look at (e.g. each room is in play)
+            topCards.push(deck.draw());
         }
         const selectResult = await data.selectAndRecord(game, data.issuer, 0, game.deckNames.length, topCards, qq("pending.cardsToPutOnBottom"), data.serializedCardAndBox, false, false);
         for (const card of topCards) {
@@ -463,9 +464,9 @@ export function searchCurseInMonsterDeckEffect(game: Game): AsyncEffectFunction 
         if (curseCards.length === 0) return false;
         const selectedCurseCard = (await data.selectAndRecord(game, issuer, 1, 1, curseCards, qq("pending.curseCardToPutInSlot"), data.serializedCardAndBox, true, true)).selected[0] as MonsterCard;
         if(selectedCurseCard === undefined) return false;
-        const curseCard = game.encounters.obtainCard(selectedCurseCard.slug, selectedCurseCard.globalId);
         if(game.encounters.coverableSlots.length === 0)
-            return false;   
+            return false;
+        const curseCard = game.encounters.obtainCard(selectedCurseCard.slug, selectedCurseCard.globalId);
         game.cardHandler.addTopPosition("monster", curseCard!);
         await game.encounters.selectValidIndexAndDraw(game, issuer, data);
         return true;
@@ -494,13 +495,13 @@ export function revealMonsterCardsAndMayPlayEventCards(game: Game, nbCards: numb
         const events = monsterCards.filter(c => c.isEvent);
         const revealPromises = game.cardHandler.reveal(monsterCards, data.serializedCardAndBox, game.players, qq("pending.topMonsterDeckRevealed", {value: nbCards}));
 
-        const eventsToPlay = (await data.selectAndRecord(game, data.issuer, 0, Math.min(nbCards, game.encounters.slots.length), events, toSerializedTranslation("pending.cardsToPutInSlot"), data.serializedCardAndBox)).selected;
+        const eventsToPlay = (await data.selectAndRecord(game, data.issuer, 0, 1, events, toSerializedTranslation("pending.cardsToPutInSlot"), data.serializedCardAndBox)).selected;
         for(const event of eventsToPlay)
         {
             game.decks.monster.addTopPosition(event);
             await game.encounters.selectValidIndexAndDraw(game, data.issuer, data, false);
         }
-        const remaining = monsterCards.filter(c => !c.isEvent);
+        const remaining = monsterCards.filter(c => !eventsToPlay.includes(c));
         shuffle<MonsterCard>(game.random, remaining);
 
         for (let i = 0; i < remaining.length; i++) {
@@ -890,7 +891,7 @@ export function lookAtTopXPut1InSlotEffect(game: Game, x: number): AsyncEffectFu
         if(deck._type === "monster") {
             game.encounters.obtainCard(selectedCard.slug, selectedCard.globalId);
             game.cardHandler.addTopPosition("monster", selectedCard);
-            game.encounters.draw(game.encounters.visible.indexOf(slot as MonsterCard));
+            game.encounters.draw(game.encounters.flushableIndexOf(slot as MonsterCard));
         }
         else {
             game.rooms?.obtainCard(selectedCard.slug, selectedCard.globalId);
@@ -1320,14 +1321,12 @@ export function swapNonEternalItemsEffect(game: Game, youMayEffectHanging: boole
 export function flushOneMonsterSlotEffect(game: Game, min: number, selectionOnResolve: boolean = true, where: "discard" | "bottom" = "discard"): AsyncEffectFunction {
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        if(game.monsters.filter((m) => m !== null && !m.isEngagedInCombat).length === 0) return false;
+        if(game.encounters.monstersNotBeingAttacked.length === 0) return false;
         const monsterToFlush = 
-            selectionOnResolve ? (await data.selectAndRecord(game, data.issuer, min, 1, game.monsters.filter((m) => m !== null && !m.isEngagedInCombat), qq("pending.monsterToFlush"), data.serializedCardAndBox, true, true)).selected[0] as Monster:
+            selectionOnResolve ? (await data.selectAndRecord(game, data.issuer, min, 1, game.encounters.monstersNotBeingAttacked, qq("pending.monsterToFlush"), data.serializedCardAndBox, true, true)).selected[0] as Monster:
             data.next as Monster;
         if(monsterToFlush === undefined) return false;
-        if(game.encounters._slots.findIndex(slot => slot.includes(monsterToFlush.card)) === -1) return false;
-        game.encounters.flushMonster(monsterToFlush, where);
-        return true;
+        return game.encounters.flushMonster(monsterToFlush, where);
     };
 }
 
@@ -1583,7 +1582,8 @@ export function selectEternalAmongX(game: Game, x: number): AsyncEffectFunction 
         const options: TreasureCard[] = game.decks["treasure"]!.drawSeveral(x);
         const selection = await data.selectAndRecord(game, data.issuer, 1, 1, options, qq("pending.startingEternalTreasure"), data.serializedCardAndBox, true, true);
         selection.selected[0]?.setEternal(true);
-        game.cardHandler.addInPlay(data.issuer, selection.selected[0]!); 
+        game.cardHandler.addInPlay(data.issuer, selection.selected[0]!);
+        data.issuer.startingItem = selection.selected[0] as ItemCard;
         for (const card of options) {
             if (card !== selection.selected[0]) {
                 game.decks.treasure.addBottomPosition(card);
@@ -1878,7 +1878,7 @@ export function healMonsterThenDamageAnotherEffect(game: Game): AsyncEffectFunct
 export function putRoomOrMonsterIntoDiscardEffect(game: Game, youMay: boolean): AsyncEffectFunction {
     return async (data: EffectData) => {
 
-        const targets: Card[] = game.monsters.filter((m) => !m.isEngagedInCombat).map(m => m.card);
+        const targets: Card[] = game.encounters.monstersNotBeingAttacked.map(m => m.card);
         if(game.rooms !== undefined) {
             targets.push(...game.rooms.activeRooms);
         }
@@ -2224,7 +2224,8 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
             cleanTarget();
             return true;
         }
-        targetCard.resubscribe(() => targetCard.owner);
+        const issuer = target instanceof LootCardEffect ? target.issuer : targetCard.owner; // a loot being played may have no owner
+        targetCard.resubscribe(() => issuer);
         if(target instanceof LootCardEffect)
         {   
             const lastSelectionLine = selectionText.split("\n").at(-1)!.toLowerCase();
@@ -2527,8 +2528,9 @@ export function putTopCardOfEachDeckIntoDiscardEffect(game: Game): SyncEffectFun
         for (const deckName of game.deckNames) {
             if(!isDeckType(deckName))
                 throw new GameError(`Invalid deck type: ${deckName}`, toSerializedTranslation("error.invalidDeckType", { deckType: deckName }));
-            const topCard = game.cardHandler.getFirstCardsOfDeck(deckName, 1)[0]!;
-            game.cardHandler.discard(topCard);
+            const deck = game.decks[deckName];
+            if (deck.length + deck.discard.length === 0) continue; // no top card (e.g. each room is in play)
+            game.cardHandler.discard(deck.draw());
         }
         return true;
     };
@@ -3153,12 +3155,15 @@ export function activePlayerChoosePlayerIfThisWouldDieEffect(game: Game, lootCar
             // "this" is the monster, not the trigger's issuer (the active player).
             const self = data.it.entity;
             if(!self || eventData.eventIssuer !== self) return false;
-            game.entityHandler.preventDeath(self);
-            if(self.isEngagedInCombat)
-                game.entityHandler.endCombat();
-            game.entityHandler.kill(self, replacementPlayer, data.cardAndBox);
-            game.entityHandler.heal(self, "full");
-            game.loot(issuer, lootCards);
+            passive.addReplacement(game, eventData, data, () => {
+                game.entityHandler.preventDeath(self);
+                if(self.isEngagedInCombat)
+                    game.entityHandler.endCombat();
+                game.entityHandler.kill(self, replacementPlayer, data.cardAndBox);
+                game.entityHandler.heal(self, "full");
+                game.loot(issuer, lootCards);
+                return true;
+            });
             return true;
         });
 
@@ -3183,7 +3188,7 @@ export function combineSyncEffectFunctions(effects: SyncEffectFunction[]): SyncE
     return (data: EffectData) => {
         let result = true;
         for (const effect of effects) {
-            result = result && effect(data);
+            result = effect(data) && result;
         }
         return result;
     };
@@ -3318,27 +3323,18 @@ export function putOnTopOfMonsterDeckOnRollEffect(game: Game, rolls: number[]): 
     return (data: EffectData) => {
         if(!(data.it instanceof MonsterCard))
             throw new GameError("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards.", toSerializedTranslation("error.behaviorError", { error: "putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards."}));
-        data.it.afterEffect = "nothing"; // Card placement is handled by the game by default
-        
         const roll = game.rollDice(game.currentPlayer as Player, data.it);
         roll.attachEffect([1,2,3,4,5,6].map(n => (data:EffectData): boolean => {
             if(!(data.it instanceof MonsterCard))
                 throw new GameError("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards.", toSerializedTranslation("error.behaviorError", { error: "putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards."}));
             game.encounters.removeFromSlot(data.it);
-            if(rolls.includes(n)) {
-                // data.it.afterEffect = "handled"; // Card placement is handled by this effect
-                if(game.decks.monster.discard.includes(data.it)) {
-                    game.encounters.obtainCardFromDiscard(data.it.slug, data.it.globalId);
-                }
-                game.decks.monster.addTopPosition(data.it);
-                return true;
-            }else
-            {
-                if(!data.it.entity || !(data.it.entity instanceof Monster))
-                    throw new GameError("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards that are in play.", toSerializedTranslation("error.behaviorError", { error: "putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards that are in play."}));
-                data.it.afterEffect = "discard";
+            if(!rolls.includes(n)) return false;
+            data.it.afterEffect = "handled"; // set once rolled: if the roll is cancelled, the card goes to the discard or a soul as usual
+            if(game.decks.monster.discard.includes(data.it)) {
+                game.encounters.obtainCardFromDiscard(data.it.slug, data.it.globalId);
             }
-            return false;
+            game.decks.monster.addTopPosition(data.it);
+            return true;
         }), data.it, []);
         return true;
     };
@@ -3600,8 +3596,8 @@ export function revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect(game: Game):
             return false;
         for(const player of game.eachPlayerOrder(data.issuer)) {
             const copy = game.cardHandler.copyCard(target) as LootCard;
-            // A player who can't play it (no legal target) or declines doesn't play the copy.
-            if(TargetBuilder.validTargetExists(game, player, copy, "tap") !== true) continue;
+            // A player who can't play it (can't play loot now, e.g. Shadow of Famine, or no legal target) or declines doesn't play the copy.
+            if(!player.canIUseLootThisTurn || TargetBuilder.validTargetExists(game, player, copy, "tap") !== true) continue;
             const playCopy = await data.selectAndRecord(game, player, 0, 1, [target], qq("pending.playFreeCopyOfCard", {card: translationKeyFromCardSlug(target.slug)}), data.serializedCardAndBox, true, true);
             if(playCopy.selected.length === 0) continue;
             const targetTargets = await TargetBuilder.buildTargetsOnResolve(game, player, copy, "tap");
@@ -3944,6 +3940,29 @@ export function dealDamageToEachMonsterAndPlayerEffect(game: Game, amount: numbe
     };
 }
 
+/** Chooses the targets of `parsed` as it resolves, adding them to the data it then reads them from. */
+export function selectTargetsOnResolveEffect(game: Game, parsed: ParsedEffect): AsyncEffectFunction {
+    return async (data: EffectData) => {
+        const issuer = data.issuer instanceof Player ? data.issuer : game.currentPlayer;
+        const selectors = [...parsed.targetSelectors];
+        while (selectors.length > 0) {
+            const selector = selectors.shift()!;
+            const options = selector.selector(issuer, data.it);
+            if (options.length < selector.min)
+                return false;
+            const { selected } = await data.selectAndRecord(game, issuer, selector.min, selector.max, options, selector.description, data.serializedCardAndBox, selector.min === 0);
+            for (const target of selected) {
+                if (isChooseOneOptions(target)) { // a "choose one-" option is followed by its own targets
+                    data.addTarget(target.description);
+                    selectors.unshift(...target.admissibleTargets);
+                } else
+                    data.addTarget(target);
+            }
+        }
+        return parsed.effectFunction(data);
+    };
+}
+
 export function chooseOneOfListEffect(game: Game, selectors: TargetsSelector, selectionOnResolve: false): SyncEffectFunction
 export function chooseOneOfListEffect(game: Game, selectors: TargetsSelector, selectionOnResolve: boolean): AsyncEffectFunction
 export function chooseOneOfListEffect(game: Game, selectors: TargetsSelector, selectionOnResolve: boolean): EffectFunction {
@@ -4066,9 +4085,14 @@ export function giveItemToAnotherPlayerEffect(game: Game): SyncEffectFunction {
     };
 }
 
+/** The card an ability puts cards under: for an ability granted by another card (Glitch), the card that has it. */
+function holderOf(data: EffectData): Card {
+    return (data.it.tags.grantedTo as Card | undefined) ?? data.it;
+}
+
 export function putMonsterUnderThisEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        data.it.tags.underThis = data.it.tags.underThis || [];
+        const holder = holderOf(data);
         const monster = data.next as Monster;
         // console.log("monsters: ", game.monsters.map(m => m.card.name), "target monster: ", monster?.card.name)
         if(monster === undefined || !(monster instanceof Monster) || monster.isEngagedInCombat)
@@ -4076,26 +4100,29 @@ export function putMonsterUnderThisEffect(game: Game): SyncEffectFunction {
             console.log(monster === undefined , !(monster instanceof Monster) , monster.isEngagedInCombat , !game.monsters.includes(monster) , monster.isDead)
             throw new GameError("Invalid target for putMonsterUnderThisEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid target for putMonsterUnderThisEffect"}));
         }
-        if(!game.monsters.includes(monster) || monster.isDead)
+        if(!game.monsters.includes(monster) || monster.isDead || (holder.tags.underThis?.length ?? 0) > 0)
             return false;
+        // Under a card not in a slot, it is outside the game (rules, Outside the Game).
         if(game.encounters.removeCard(monster.card))
-            data.it.tags.underThis.push(monster.card);
+            game.cardHandler.putXUnderY(holder, monster.card);
         return true;
     };
 }
 
 export function putMonsterFromUnderThisIntoSlotEffect(game: Game): AsyncEffectFunction {
     return async (data: EffectData) => {
-        const monsterCard = (await data.selectAndRecord(game, data.issuer as Player, 1, 1, data.it.tags.underThis || [], qq("pending.monsterToPutIntoSlot"), data.serializedCardAndBox, true, true)).selected[0] as MonsterCard;
+        const holder = holderOf(data);
+        const monsterCard = (await data.selectAndRecord(game, data.issuer as Player, 1, 1, holder.tags.underThis || [], qq("pending.monsterToPutIntoSlot"), data.serializedCardAndBox, true, true)).selected[0] as MonsterCard;
         if(!monsterCard)
             return false;
         if(data.issuer instanceof Player === false)
             throw new GameError("Issuer should be a player for putMonsterFromUnderThisIntoSlotEffect", toSerializedTranslation("error.behaviorError", { error: "Issuer should be a player for putMonsterFromUnderThisIntoSlotEffect"}));
         if(game.encounters.coverableSlots.length === 0)
             return false;
+        holder.tags.underThis = holder.tags.underThis.filter((c: Card) => c !== monsterCard);
+        game.cardHandler.obtainCardFromOutsideGame(monsterCard.slug, monsterCard.globalId);
         game.decks.monster.addTopPosition(monsterCard);
         await game.encounters.selectValidIndexAndDraw(game, data.issuer, data);
-        data.it.tags.underThis = data.it.tags.underThis.filter((c: Card) => c !== monsterCard);
         const placed = game.monsters.find(m => m.card === monsterCard);
         if(!placed)
             throw new GameError("Invalid number of monsters found for putMonsterFromUnderThisIntoSlotEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid number of monsters found for putMonsterFromUnderThisIntoSlotEffect"}));
@@ -4128,8 +4155,10 @@ export function lookAndReorderTopCardsEffect(game: Game, numberCards: number, de
             deckName = (await data.selectAndRecord(game, issuer, 1, 1, deckSelector(undefined, game)(issuer), qq("pending.deckToLookAtTopCardOf"), data.serializedCardAndBox, true, true)).selected[0]!._type as DeckType;
         if(!isDeckType(deckName))
             throw new GameError(`Invalid deck type: ${deckName}`, toSerializedTranslation("error.invalidDeckType", { deckType: deckName }));
-        const top5Cards = game.cardHandler.getFirstCardsOfDeck(deckName, numberCards);
-        const selectionResult = await data.selectAndRecord(game, issuer, numberCards, numberCards, top5Cards, qq("pending.orderToPutBackCards"), data.serializedCardAndBox, false, false);
+        const deck = game.decks[deckName];
+        const count = Math.min(numberCards, deck.length + deck.discard.length); // the room deck can have fewer
+        const topCards = game.cardHandler.getFirstCardsOfDeck(deckName, count);
+        const selectionResult = await data.selectAndRecord(game, issuer, count, count, topCards, qq("pending.orderToPutBackCards"), data.serializedCardAndBox, false, false);
         for (let i = selectionResult.selected.length - 1; i >= 0; i--) {
             game.cardHandler.addTopPosition(deckName, selectionResult.selected[i]!);
         }
@@ -4257,7 +4286,7 @@ export function dealDamageNotEngagedInCombatEffect(game: Game, amount: number, t
         if (feasibleTargets.length === 0) return false;
         const targetsSelected = targetType === "aPlayerOrMonster" 
                 ? (await data.selectAndRecord(game, data.issuer, 1, 1, feasibleTargets, qq("pending.targetToDealDamageTo", { value: amount }), data.serializedCardAndBox, true, true)).selected as Entity[]
-                : game.monsters.filter(m => !m.isEngagedInCombat);
+                : game.encounters.monstersNotBeingAttacked;
         for(const target of targetsSelected)
             game.entityHandler.dealDamage(data.issuer, target, data.cardAndBox, amount);
         return true;
@@ -4306,11 +4335,9 @@ export function giveThisToPlayerOnLeftEffect(game: Game): SyncEffectFunction {
             throw new GameError("Card is not a loot card for giveThisToPlayerOnLeftEffect", toSerializedTranslation("error.behaviorError", { error: "Card is not a loot card for giveThisToPlayerOnLeftEffect"}));
         if(!targetPlayer || !(targetPlayer instanceof Player))
             throw new GameError("Target player is not valid for giveThisToPlayerOnLeftEffect", toSerializedTranslation("error.behaviorError", { error: "Target player is not valid for giveThisToPlayerOnLeftEffect"}));
-        try{
-            game.decks.loot.remove(data.it);
-        } catch (e) {
-            // card might not be in loot deck, ignore error
-            data.it.afterEffect = "discardNextTime"; // card placement is handled by the effect itself.
+        if (!game.decks.loot.getFromDiscard(data.it)) {
+            if (game.cardHandler.movedSincePlayed(data.it)) return false; // e.g. put back into a hand by Hallowed Ground
+            data.it.afterEffect = "discardNextTime"; // still resolving: it goes to the hand instead of the discard
         }
         game.cardHandler.addCardToHand(targetPlayer, data.it);
         return true;

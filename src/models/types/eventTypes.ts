@@ -7,18 +7,20 @@ import type { Player } from '../entities/player';
 import { DeathPenaltyValues } from '../handlers/deathHandler';
 import type { DamageSource } from '../handlers/entityHandler';
 import type { DeathOnStack, DiceRoll, LootStepOnStack } from '../stackElement';
+import type { EffectData } from './cardTypes';
 // ============================================================================
 // Event Data Types
 // ============================================================================
 
 export type LoseCoinsReason = "paiement" | "purchase" | "effect" | "death" | "gift" | "other";
 export type RechargeReason = Card | "rechargeStep" | "other";
-/** Data emitted when an entity is about to die (can be prevented) */
+/** Data emitted when an entity's death would resolve (can be prevented) */
 export interface OnDeathWouldDeathData {
   eventIssuer: Entity;
   target: DamageDealer;
   source: DamageSource;
   deathOnStack: DeathOnStack;
+  replacements: Replacement[];
 }
 
 /** Data emitted before death penalty is applied */
@@ -76,6 +78,7 @@ export interface OnDamageWouldTakeData {
   target: DamageDealer;
   source: DamageSource;
   damageArray: number[];
+  replacements: Replacement[];
 }
 
 /** Data emitted when combat damage is dealt to a monster */
@@ -206,6 +209,7 @@ export interface OnDeathRewardsData {
 export interface OnItemGainedData {
   eventIssuer: Player;
   amount: number;
+  replacements: Replacement[];
 }
 
 /** Data emitted after an item drawn from the treasure deck entered play (given or stolen items are not gained). */
@@ -240,6 +244,11 @@ export interface OnCoinGainedData {
   source: Card | "gift";
 }
 
+/** Data emitted when a player would gain coins: replacement effects change the amount. */
+export interface OnCoinWouldGainData extends OnCoinGainedData {
+  replacements: Replacement[];
+}
+
 /** Data emitted after a player loses coins */
 export interface OnCoinLostAfterData {
   eventIssuer: Player;
@@ -270,6 +279,24 @@ export interface OnTurnStartData {
   eventIssuer: Player;
 }
 
+/** A replacement effect on an event (see `addReplacement` and `Game.emitReplaceable`). */
+export interface Replacement {
+  data: EffectData;
+  apply: () => Promise<void>;
+  /** The listener that added it; ordering the replacements on the stack orders their listeners for next time. */
+  listener: { event: TriggerEvent; listenerId: number } | null;
+}
+/** Gains whose replacement effects apply at once (see `Game.emitGain`). */
+export type GainReplacementEvent = "on:coin:gained" | "on:loot:would" | "on:item:gained";
+/** Events whose replacement effects may wait on the stack for their order (see `Game.emitReplaceable`). */
+export type ReplaceableEvent = "as:turn:start" | "as:turn:end" | "on:damage:would-take" | "on:death:would-death";
+
+/** "As your turn starts/ends": the replacement effects that come with it. */
+export interface AsTurnStepData {
+  eventIssuer: Player;
+  replacements: Replacement[];
+}
+
 /** Data emitted at the start of a player's turn */
 export interface OnBeforeRechargeStepData {
   eventIssuer: Player;
@@ -293,6 +320,7 @@ export interface OnLootWouldData {
   eventIssuer: Player;
   numberOfCards: number[];
   reason: "lootStep" | "other";
+  replacements: Replacement[];
 }
 
 /** Data emitted after a player loots cards */
@@ -433,7 +461,7 @@ export interface TriggerEventDataMap {
   "on:roll:modifier": OnRollData;
   "on:attack:roll:first-time-each-turn": OnRollData;
   "on:attack:roll:failed": OnRollData;
-  "on:coin:gained": OnCoinGainedData;
+  "on:coin:gained": OnCoinWouldGainData;
   "on:coin:gained:after": OnCoinGainedData;
   "on:loot:discard:before": OnLootWouldDiscardData;
   "on:coin:lost:before": OnCoinsLostBeforeData;
@@ -441,11 +469,11 @@ export interface TriggerEventDataMap {
   "on:dice:being-rolled": OnDiceBeingRolledData;
   "on:dice:would-roll": OnDiceWouldRollData;
   "on:dice:resolved": OnRollData;
-  "as:turn:start": OnTurnStartData; // on turn start but before.
+  "as:turn:start": AsTurnStepData; // on turn start but before.
   "on:turn:start": OnTurnStartData;
   "on:counter:modified": OnCounterModifiedData;
   "on:turn:start:before:recharge:step": OnBeforeRechargeStepData;
-  "as:turn:end": OnTurnEndData; // on turn end but before.
+  "as:turn:end": AsTurnStepData; // on turn end but before.
   "on:turn:end": OnTurnEndData;
   "till:turn:end": OnTurnEndData;
   "on:loot:step": OnLootStepData;

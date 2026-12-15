@@ -50,6 +50,53 @@ describe("Requiem Loots ", () => {
             expect(player1.inPlay.length).toBe(1);
         });
     
+    it("the_clicker puts Eden's treasure, replaced as the starting item, outside the game", async () => {
+        const setup = await setupTestGame({ characters: ["b2-eden", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        const eden = setup.player1;
+        const treasure = eden.inPlay[0]!;
+        expect(treasure.type).toBe("treasure");
+        const clicker = setup.game.obtainCard("r-the_clicker") as ItemCard;
+        setup.game.cardHandler.addInPlay(eden, clicker);
+        setup.game.cardHandler.recharge(clicker);
+        await setup.game.activateItem(eden, clicker, [setup.game.decks.character.cards.find((c) => c.slug === "r-the_deserter")], "tap");
+        await setup.game.actions.resolveStack();
+        expect(eden.inPlay.includes(treasure)).toBe(false);
+        expect(setup.game.cardHandler.outsideGameCards.includes(treasure)).toBe(true);
+    });
+
+    it("the_clicker replaces only the starting item: another eternal item (Golden Idol) stays in play", async () => {
+        const setup = await setupTestGame({ characters: ["b2-isaac", "b2-samson"], monsters: ["b2-fly", "b2-fatty"] });
+        const { game, player1 } = setup;
+        const d6 = player1.inPlay[0]!;
+        player1.inPlay.splice(0, 1); // the starting item is gone (e.g. given away)
+        const idolCard = game.obtainCard("rwz-golden_idol") as MonsterCard;
+        const idol = game.cardHandler.turnMonsterIntoItem(player1, idolCard, idolCard.effectOutcomes.slice(1));
+        const clicker = game.obtainCard("r-the_clicker") as ItemCard;
+        game.cardHandler.addInPlay(player1, clicker);
+        game.cardHandler.recharge(clicker);
+        await game.activateItem(player1, clicker, [game.decks.character.cards.find((c) => c.slug === "r-the_deserter")], "tap");
+        await game.resolveEntireStack();
+        expect(player1.inPlay).toContain(idol);
+        expect(player1.inPlay.map((c) => c.slug)).toContain("r-anima_sola");
+        expect(player1.inPlay).not.toContain(d6);
+    });
+
+    it("Magic Marker on Anima Sola, then flipping it: it can be attacked (The Deserter from the start)", async () => {
+        const setup = await setupTestGame({ characters: ["r-the_deserter", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        const deserter = setup.player1;
+        const sola = deserter.inPlay[0]! as ItemCard;
+        const marker = setup.game.obtainCard("r-magic_marker") as LootCard;
+        setup.game.cardHandler.addCardToHand(deserter, marker);
+        setup.game.actions.playCard(deserter, deserter.hand.length - 1, [sola]);
+        await setup.game.resolveEntireStack();
+
+        setup.game.cardHandler.recharge(sola);
+        await setup.game.activateItem(deserter, sola, [], "tap");
+        await setup.game.resolveEntireStack();
+        expect(sola.flipped).toBe(true);
+        expect(sola.entity?.attackable).toBe(true);
+    });
+
      it("Modifying values of a flipped card should not cause errors", async () => {
         const clicker = game.obtainCard("r-the_clicker") as ItemCard;
         game.cardHandler.addInPlay(player1, clicker);
@@ -500,7 +547,7 @@ describe("Requiem Loots ", () => {
 
             game.random = () => 3/6-0.01;
             game.cardHandler.recharge(item);
-            await game.activateItem(player1, item, [], "tap");
+            await game.activateItem(player1, item, [player2], "tap"); // the player to give it to is chosen with the activation
             await game.actions.resolveStack();
             expect(player1.inPlay.includes(item)).toBe(false);
             expect(player2.inPlay.includes(item)).toBe(true);
@@ -509,7 +556,7 @@ describe("Requiem Loots ", () => {
             expect(item.counters.value("normal")).toBe(1);
 
             game.cardHandler.recharge(item);
-            await game.activateItem(player2, item, [], "tap");
+            await game.activateItem(player2, item, [player1], "tap");
             await game.actions.resolveStack();
             expect(player1.inPlay.includes(item)).toBe(true);
             expect(player2.inPlay.includes(item)).toBe(false);
@@ -518,7 +565,7 @@ describe("Requiem Loots ", () => {
             expect(item.counters.value("normal")).toBe(2);
 
             game.cardHandler.recharge(item);
-            await game.activateItem(player1, item, [], "tap");
+            await game.activateItem(player1, item, [player2], "tap");
             await game.actions.resolveStack();
             expect(player1.inPlay.includes(item)).toBe(false);
             expect(player2.inPlay.includes(item)).toBe(true);
@@ -668,7 +715,7 @@ describe("Requiem Loots ", () => {
             await game.actions.resolveStack();
             expect(player1.coins).toBe(9);
             game.cardHandler.recharge(item);
-            await game.activateItem(player1, item, [], "tap");
+            await game.activateItem(player1, item, [player2], "tap"); // the player to give it to is chosen with the activation
             await game.actions.resolveStack();
             expect(player1.coins).toBe(10);
             expect(player1.inPlay.includes(item)).toBe(false);
@@ -677,7 +724,7 @@ describe("Requiem Loots ", () => {
             expect(game.stack.isEmpty()).toBe(true);
             expect(player2.coins).toBe(0);
             game.cardHandler.recharge(item);
-            await game.activateItem(player2, item, [], "tap");
+            await game.activateItem(player2, item, [player1], "tap");
             await game.actions.resolveStack();
             expect(player2.coins).toBe(2);
             expect(player1.inPlay.includes(item)).toBe(true);
@@ -761,7 +808,28 @@ describe("Requiem Loots ", () => {
             expect(player1.hand.length).toBe(hand + 1);
             expect(jar.counters.value("normal")).toBe(3);
         });
-    
+
+        it("placebo copying decoy, then taken by the other player: swapping it with itself does nothing", async () => {
+            const decoy = game.obtainCard("b2-decoy") as ItemCard; // "Swap this with a non-eternal item another player controls."
+            const placebo = game.obtainCard("b2-placebo") as ItemCard;
+            game.cardHandler.addInPlay(player2, decoy);
+            game.cardHandler.addInPlay(player1, placebo);
+            game.cardHandler.recharge(placebo);
+            await game.activateItem(player1, placebo, [decoy], "tap");
+            game.cardHandler.removeInPlay(player1, placebo, false, true);
+            game.cardHandler.addInPlay(player2, placebo, true);
+            let options: any[] = [];
+            game.select = async (_p: Player, _min: number, _max: number, opts: any[]) => {
+                options = opts;
+                return { selected: [opts.find((o) => o === placebo) ?? opts[0]], remaining: opts };
+            };
+            await game.actions.resolveStack(); // Placebo: the copy's target is chosen, Placebo among player2's items
+            await game.actions.resolveStack(); // the copy
+            expect(options).toContain(placebo);
+            expect(player2.inPlay.filter((c) => c === placebo).length).toBe(1);
+            expect(player2.inPlay.includes(decoy)).toBe(true);
+        });
+
         it("handicapped_placard", async () => {
             game.gameParameters.nbSoulsToWin.value = 10;
             const gurdy = game.obtainCard("b2-gurdy") as MonsterCard;

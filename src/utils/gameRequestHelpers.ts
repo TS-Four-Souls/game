@@ -366,12 +366,23 @@ export function executeDebugPutMonsterCardInSlotRequest(
   : game.encounters._slots
     .map((slot) => slot[slot.length - 1]?.globalId)
     .indexOf(payload.toCover.globalId);
+  // Taken from that slot, the card would leave it to refill (maybe revealing an event), then cover what was revealed.
+  if (payload.toCover !== "top" && payload.toCover.globalId === payload.card.globalId)
+    throw new GameError("A monster can't cover itself.", toSerializedTranslation("error.invalidMonsterPosition"));
   if (index === -1) {
     throw new GameError(
       "Monster to cover not found in any slot.",
       toSerializedTranslation("error.invalidMonsterPosition")
     );
   }
+  // Checked before obtainCard, which removes the card from its zone (e.g. Grubfather, a monster become an item).
+  const found = game.getCardByGlobalId(payload.card.globalId);
+  if (found) game.assert.cardMatchesDeck("monster", found);
+  // An event in a slot is resolving, a dying monster stays in its slot till its death finishes: covering or moving them
+  // would reveal the event again while its effect is on the stack, or leave the death without its monster.
+  const resolving = game.encounters.visible.filter((c, i) => c?.isEvent || game.encounters.monsterIn(i)?.isDead);
+  if (resolving.some((c) => c === found || (index !== "top" && c === game.encounters.visible[index])))
+    throw new GameError("An event being resolved or a dying monster can't be moved or covered.", toSerializedTranslation("error.invalidMonsterPosition"));
   const card = game.obtainCard(
     payload.card.slug,
     payload.card.globalId,

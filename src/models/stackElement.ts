@@ -9,6 +9,7 @@ import { trueEffect } from "./effects/activeEffect";
 import { toSerializedTranslation } from "@/utils/translation";
 import type { DamageSource } from "./handlers/entityHandler";
 import type { Effect } from "./effects/effects";
+import type { Replacement } from "./types/eventTypes";
 
 interface StackElementJsonBase {
   id: number;
@@ -194,10 +195,8 @@ export class DiceRoll extends StackElement {
   }
 
   override onCancel(game: Game): void {
-    const card = this.card;
-    // If the dice is linked to a curse or an event, discard it.
-    if(card instanceof MonsterCard && (card.isEvent || card.isCurse))
-      game.cardHandler.discard(card);
+    if(this.card)
+      game.cardHandler.discardCancelledEvent(this.card);
   }
 
   get additionalDamageDealt(): number {
@@ -711,14 +710,39 @@ export class EffectOnStack extends StackElement {
     }
 
     override onCancel(game: Game): void {
-      const card = this._data.it;
-      if(card instanceof MonsterCard && (card.isEvent || card.isCurse))
-        game.cardHandler.discard(card);
+      game.cardHandler.discardCancelledEvent(this._data.it);
       this._onCancel?.();
     }
 
     override get debugLogs(): string {
         return `card effect ${this.data.it.name} ${this.data.it.globalId} ISSUER ${this._data.issuer.id} EFFECT "${this._description}" `;
         // TARGETS: ${JSON.stringify(TargetBuilder.convertToSelectionItems(this._data.targets))}
+    }
+}
+
+/**
+ * One of the replacement effects on an event, put on the stack with the others for the affected player to order them
+ * (rules, Replacement Effects; see `Game.emitReplaceable`). Nothing goes above them; resolving the top one applies the
+ * whole group from the top while the event still `happens`.
+ */
+export class ReplacementOnStack extends EffectOnStack {
+    constructor(private readonly game: Game, private readonly replacement: Replacement, private readonly happens: () => boolean) {
+        super(trueEffect(), replacement.data, "", "passive", replacement.data.visualEffectBox);
+    }
+
+    /** Removed from the stack without resolving (e.g. the stack is reset): it just doesn't apply. */
+    override onCancel(): void {}
+
+    override async onResolve(): Promise<boolean> {
+        const stack = this.game.stack.elements;
+        const groupId = this.reordering?.groupId;
+        const rest = stack.filter((e): e is ReplacementOnStack => e instanceof ReplacementOnStack && e.reordering?.groupId === groupId).reverse();
+        for (const element of rest)
+            stack.splice(stack.indexOf(element), 1);
+        for (const element of [this, ...rest]) {
+            if (!this.happens()) break;
+            await element.replacement.apply();
+        }
+        return true;
     }
 }

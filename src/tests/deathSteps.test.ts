@@ -134,4 +134,100 @@ describe("The dying active player (58, 59)", () => {
         expect(p1.coins).toBe(coins); // no penalty
         expect(game.currentPlayer).toBe(p2);
     });
+
+    it("the stack reset during the death of a player who must attack (loop vote): the turn still ends", async () => {
+        inPlay(p1, "rwz-girlfriend");
+        game.entityHandler.kill(p2, p1, { card: p2.character, visualEffectBox: undefined });
+        await resolveDeath();
+        p1.mustAttack("topDeck", p2.character, false); // e.g. I Am Error resolving above the death: "You must make an additional attack on the monster deck."
+        game.cancelEverything();
+        await game.resolveCallbacks();
+        await drain();
+        expect(p1.isDead).toBe(false);
+        expect(game.currentPlayer).toBe(p2);
+    });
+});
+
+// Rules, Leaving Play: a card that leaves play and comes back is a new object.
+describe("A monster back in play before its death finishes", () => {
+    it("stays in its slot (Ragling put on the monster deck, then drawn by the refill of an event's slot)", async () => {
+        await game.resolveEntireStack();
+        const ragling = game.obtainCard("g2-ragling") as MonsterCard; // "When this dies, after gaining rewards, the active player rolls- 1 or 6: Put this on top of the Monster Deck."
+        game.encounters.forceSetMonsterAtSlot(0, ragling);
+        game.decks.monster.addTopPosition(game.obtainCard("b2-chest_2") as MonsterCard); // an event: it refills Ragling's slot, then its own slot draws Ragling
+        game.random = () => 5.5 / 6;
+        game.entityHandler.kill(p1, game.monsters.find((m) => m.card === ragling)!, { card: ragling, visualEffectBox: undefined });
+        await game.resolveEntireStack();
+
+        expect(game.encounters._slots.flat().filter((c) => c === ragling).length).toBe(1);
+        expect(game.monsters.some((m) => m.card === ragling)).toBe(true);
+        expect(game.decks.monster.discard).not.toContain(ragling);
+    });
+});
+
+describe("A dying monster, still in its slot till its death finishes", () => {
+    it("isn't a monster not being attacked (Broken Remote can't put it into discard)", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["b2-samson", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        await game.resolveEntireStack();
+        const [dying, other] = game.monsters;
+        dying!.die();
+        let options: unknown[] = [];
+        game.select = (async (_p: unknown, _min: number, _max: number, opts: unknown[]) => { options = opts; return { selected: [], remaining: opts }; }) as never;
+
+        await active.putRoomOrMonsterIntoDiscardEffect(game, true)(new EffectData(player1.character, () => player1, []));
+        expect(options).toContain(other!.card);
+        expect(options).not.toContain(dying!.card);
+    });
+
+    it("Ballos back in another slot while its dead copy's death finishes: Broken Remote discards the new one", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["b2-samson", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        await game.resolveEntireStack();
+        const ballos = game.obtainCard("rwz-ballos") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, ballos);
+        const dying = game.monsters[0]!;
+        const fatty = game.monsters[1]!.card;
+        dying.die();
+        // Its death trigger puts it in a slot not being attacked, as a new monster.
+        game.select = (async (_p: unknown, _min: number, _max: number, opts: unknown[]) => ({ selected: [opts.includes(fatty) ? fatty : ballos], remaining: [] })) as never;
+        await game.encounters.selectValidIndexAndDraw(game, player1, new EffectData(ballos, () => player1, []), false, [ballos], ballos);
+        const back = game.monsters[1]!;
+        expect(back.card).toBe(ballos);
+        expect(back).not.toBe(dying);
+
+        await active.putRoomOrMonsterIntoDiscardEffect(game, true)(new EffectData(player1.character, () => player1, []));
+        expect(game.monsters[1]!.card).toBe(fatty);
+        expect(game.monsters[0]).toBe(dying); // it leaves its slot as its death finishes
+        expect(game.decks.monster.discard).toContain(ballos);
+    });
+
+    it("Ballos back in another slot while its dead copy's death finishes: the slot chosen by its card is the new one's (The Adversary covers it)", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["b2-samson", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        await game.resolveEntireStack();
+        const ballos = game.obtainCard("rwz-ballos") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, ballos);
+        const dying = game.monsters[0]!;
+        const fatty = game.monsters[1]!.card;
+        dying.die();
+        game.select = (async (_p: unknown, _min: number, _max: number, opts: unknown[]) => ({ selected: [opts.includes(fatty) ? fatty : ballos], remaining: [] })) as never;
+        await game.encounters.selectValidIndexAndDraw(game, player1, new EffectData(ballos, () => player1, []), false, [ballos], ballos);
+
+        await active.putTopMonsterInAnotherSlotEffect(game)(new EffectData(fatty, () => player1, []));
+        expect(game.encounters.slots[0]).toEqual([ballos]); // the dying one isn't covered
+        expect(game.encounters.slots[1]!.length).toBe(3);
+    });
+
+    it("stays dead as the turn ends (not healed: damage to each monster doesn't kill it again, e.g. Wrath)", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["b2-samson", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        await game.resolveEntireStack();
+        const [dying, other] = game.monsters;
+        dying!.die();
+        game.entityHandler.dealDamage(player1, other!, { card: player1.character, visualEffectBox: undefined }, 1);
+        await game.resolveEntireStack();
+
+        await game.endTurn();
+        await game.resolveEntireStack();
+        expect(dying!.isDead).toBe(true);
+        expect(dying!.currentHealthPoints).toBe(0);
+        expect(other!.currentHealthPoints).toBe(other!.healthPoints);
+    });
 });

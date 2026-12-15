@@ -536,6 +536,7 @@ class Card {
             cleanup: [...this._cleanup], // Store a COPY of the cleanup array
             owner: this._owner,
             flipData: this._flipData,
+            onFlip: this._onFlip,
             startingCountersGiven: this.startingCountersGiven,
         };
         // A copy of an item that starts with counters starts with them (rules, Counters).
@@ -567,6 +568,7 @@ class Card {
         
         // Attach effects if callback provided
         if (attachEffects) {
+            this._onFlip = []; // attaching the effects adds the flip ones again
             attachEffects(this);
         }
         // The card has lost all its abilities: it gets the copied ones when it regains them.
@@ -594,6 +596,7 @@ class Card {
             else
                 this._effectInterface = originalState.effectInterface;
             this._flipData = originalState.flipData;
+            this._onFlip = originalState.onFlip;
             this.startingCountersGiven = originalState.startingCountersGiven;
             restoreSubclassState();
             this._tags.lastCopiedRestoreOriginalStateIndex = prevIdx; // Restore the previous index for potential nested copies
@@ -797,6 +800,10 @@ class LootCard extends ItemCard {
 
     set afterEffect(value: AfterEffectType) {
         this._afterEffect = value;
+    }
+
+    resetAfterEffect(): void {
+        this._afterEffect = this._trinket ? "addInPlay" : "discard";
     }
 
     get trinket(): boolean {

@@ -43,6 +43,20 @@ describe("Requiem Rooms", () => {
         expect(() => game.actions.declareAttack(player1)).toThrow();
     });
 
+    it("tax_for_the_mighty - checking whether you can attack keeps your forced attacks; you can end your turn while you can't pay", async () => {
+        const room = game.obtainCard("r-tax_for_the_mighty") as RoomCard;
+        game.rooms?.forceRoomAtSlot(0, room);
+        const soul = game.obtainCard("b2-lost_soul")!;
+        soul.soul = 1;
+        game.cardHandler.addSoul(player1, soul);
+        game.loseCoins(player1, player1.coins, true);
+        player1.mustAttack([game.attackableEntities[0]!], room, false);
+
+        expect(game.actions.canDeclareAttack(player1)).not.toBe(true);
+        expect(player1.hasAttackRequirement).toBe(true);
+        expect(game.actions.canEndTurn(player1)).toBe(true);
+    });
+
     it("tax_for_the_mighty - charges coins on attack declaration when affordable", async () => {
         const room = game.obtainCard("r-tax_for_the_mighty") as RoomCard;
         game.rooms?.forceRoomAtSlot(0, room);
@@ -1561,3 +1575,66 @@ describe("Requiem Rooms", () => {
     });
 });
 
+
+describe("Rooms running out", () => {
+    it("discarding the last room leaves its slot empty, without ending the game; it is refilled as the next turn starts", async () => {
+        const { game } = await setupTestGame({ characters: ["fsp2-guppy", "b2-lilith"], monsters: ["b2-fly", "b2-fatty"], playerCount: 2, rooms: true });
+        await game.resolveEntireStack();
+        const room = game.rooms!.activeRooms[0]!;
+        game.decks.room._order = [];
+        game.decks.room._discard = [];
+
+        game.cardHandler.discard(room);
+        expect(game.isGameOver).toBe(false);
+        expect(game.rooms!.activeRooms).toEqual([]);
+
+        await game.endTurn();
+        await game.resolveEntireStack();
+        expect(game.rooms!.activeRooms).toEqual([room]);
+    });
+
+    it("looking at the top card of each deck skips the empty room deck (XII - The Hanged Man)", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["fsp2-guppy", "b2-lilith"], monsters: ["b2-fly", "b2-fatty"], playerCount: 2, rooms: true });
+        await game.resolveEntireStack();
+        game.decks.room._order = [];
+        game.decks.room._discard = [];
+        const card = game.obtainCard("b2-xii_the_hanged_man") as LootCard;
+        game.cardHandler.addCardToHand(player1, card);
+        const hand = player1.hand.cards.length;
+
+        game.actions.playCard(player1, hand - 1);
+        await game.resolveEntireStack();
+        expect(game.isGameOver).toBe(false);
+        expect(player1.hand.cards.length).toBe(hand + 1); // then loot 2
+    });
+
+    it("looking at the top 5 cards of the room deck holding fewer looks at those (Hagalaz)", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["fsp2-guppy", "b2-lilith"], monsters: ["b2-fly", "b2-fatty"], playerCount: 2, rooms: true });
+        await game.resolveEntireStack();
+        game.decks.room._order = game.decks.room._order.slice(-2);
+        game.decks.room._discard = [];
+        const deck = [...game.decks.room._order];
+        const card = game.obtainCard("r-hagalaz") as LootCard;
+        game.cardHandler.addCardToHand(player1, card);
+
+        game.actions.playCard(player1, player1.hand.cards.length - 1, [game.decks.room]);
+        await game.resolveEntireStack();
+        expect(game.isGameOver).toBe(false);
+        expect([...game.decks.room._order].sort()).toEqual(deck.sort());
+    });
+
+    it("putting the top card of each deck into discard skips the empty room deck (Potato Peeler)", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["fsp2-guppy", "b2-lilith"], monsters: ["b2-fly", "b2-fatty"], playerCount: 2, rooms: true });
+        await game.resolveEntireStack();
+        game.decks.room._order = [];
+        game.decks.room._discard = [];
+        const peeler = game.obtainCard("b2-potato_peeler") as ItemCard;
+        game.cardHandler.addInPlay(player1, peeler);
+        const lootDiscard = game.decks.loot.discard.length;
+
+        await game.activateItem(player1, peeler, [], "tap");
+        await game.resolveEntireStack();
+        expect(game.isGameOver).toBe(false);
+        expect(game.decks.loot.discard.length).toBe(lootDiscard + 1);
+    });
+});

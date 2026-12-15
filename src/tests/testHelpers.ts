@@ -16,6 +16,15 @@ export function emptyHands(game: Game): void {
     }
 }
 
+/** Ends turns until the turn of `player` has started, resolving everything on the way. */
+export async function playUntilTurnOf(game: Game, player: Player): Promise<void> {
+    do {
+        await game.resolveEntireStack();
+        await game.endTurn();
+        await game.resolveEntireStack();
+    } while (game.currentPlayer !== player);
+}
+
 export function dischargeEachItemsAndRemoveCoins(game: Game): void {
     for (const player of game.players) {
         for (const item of player.inPlay) {
@@ -249,14 +258,15 @@ export async function setupTestGame(config: GameSetupConfig = {}): Promise<GameS
         }
     }
 
-    // An indomitable monster drawn at game start opens an extra slot that the forced monsters don't replace:
-    // keep them at the bottom of the monster deck.
-    const indomitables: MonsterCard[] = [];
-    let indomitable: MonsterCard | undefined;
-    while ((indomitable = game.decks.monster.getCard(c => c.indomitable)))
-        indomitables.push(indomitable);
-    for (const card of indomitables)
-        game.decks.monster.addBottomPosition(card);
+    // A monster drawn at game start that is indomitable or has an "enters play" ability (Lil Hunter's extra slot and attack,
+    // Golden Idol becoming an item) leaves effects the forced monsters don't undo: keep them at the bottom of the monster deck.
+    const lasting = (c: MonsterCard) => c.indomitable || c.effectOutcomes.some(t => t.toLowerCase().startsWith("when this enters play"));
+    const keptAtBottom: MonsterCard[] = [];
+    let card: MonsterCard | undefined;
+    while ((card = game.decks.monster.getCard(lasting)))
+        keptAtBottom.push(card);
+    for (const c of keptAtBottom)
+        game.decks.monster.addBottomPosition(c);
 
     // initialize monster deck with specified cards. Ensuring encounters to be initialized with expected monsters.
     for (const slug of monsterDeck) {

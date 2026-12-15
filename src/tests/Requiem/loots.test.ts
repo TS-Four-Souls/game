@@ -452,6 +452,19 @@ describe("Requiem Loots ", () => {
         expect(game.decks.loot.discard.length).toBe(1);
     });
 
+    it("sticky_nickel put back into its player's hand before its roll resolves (Hallowed Ground): it isn't given", async () => {
+        const loot = game.obtainCard("r-sticky_nickel") as LootCard;
+        game.cardHandler.addCardToHand(player1, loot);
+        game.random = () => 0.01;
+        game.actions.playCard(player1, 0, []);
+        await game.actions.resolveStack(); // the roll is on the stack, the card in the discard
+        expect(game.decks.loot.getFromDiscard(loot)).toBe(true);
+        game.cardHandler.addCardToHand(player1, loot);
+        await game.actions.resolveStack();
+        expect(player1.hand.cards).toEqual([loot]);
+        expect(player2.hand.cards).not.toContain(loot);
+    });
+
     it("pills 2", async () => {
         let loot = game.obtainCard("r-pills") as LootCard;
         game.cardHandler.addCardToHand(player1, loot);

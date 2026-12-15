@@ -59,11 +59,11 @@ export const selectPlayerInCombat = (game: Game, min: number = 1, max: number = 
 export const selectMonsterBeingAttacked = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.monsterBeingAttacked"), (issuer: Player) => game.monsters.filter(m => m.isEngagedInCombat && m.currentHealthPoints > 0), min, max)];
 export const selectMonsterNotBeingAttacked = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
-    [createSelector(toSerializedTranslation("selector.monsterNotBeingAttacked"), (issuer: Player) => game.monsters.filter(m => !m.isEngagedInCombat && m.currentHealthPoints > 0), min, max)];
+    [createSelector(toSerializedTranslation("selector.monsterNotBeingAttacked"), (issuer: Player) => game.encounters.monstersNotBeingAttacked, min, max)];
 export const selectCoverableMonster = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.monster"), (issuer: Player) => game.encounters.coverableSlots, min, max)];
 export const selectMonsterNotAttackedOrShopItem = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
-    [createSelector(toSerializedTranslation("selector.monsterNotBeingAttackedOrShopItem"), (issuer: Player) => (game.monsters.filter(m => !m.isEngagedInCombat && m.currentHealthPoints > 0).map(e=>e.card) as Card[]).concat(game.shop.cardsOnTop.filter(c=>c!=undefined)), min, max)];
+    [createSelector(toSerializedTranslation("selector.monsterNotBeingAttackedOrShopItem"), (issuer: Player) => (game.encounters.monstersNotBeingAttacked.map(e=>e.card) as Card[]).concat(game.shop.cardsOnTop.filter(c=>c!=undefined)), min, max)];
 export const selectMonster = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.monster"), (issuer: Player) => game.monsters.filter(m => m.currentHealthPoints > 0), min, max)];
 export const selectMomMonster = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>

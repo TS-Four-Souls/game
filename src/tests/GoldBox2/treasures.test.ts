@@ -125,11 +125,13 @@ describe("Gold Box 2 Treasures", () => {
 
         await game.activateItem(player1, card1, [], "tap");
         await game.resolveEntireStack();
-        const bottom = game.decks.monster.cards.slice(-2);
-        expect(bottom.includes(c1)).toBe(true);
-        expect(bottom.includes(c4)).toBe(true);
-        expect(game.decks.monster.discard.includes(c2)).toBe(true);
-        expect(game.decks.monster.discard.includes(c3)).toBe(true);
+        // "You may put an event card revealed this way in a monster slot": one chest is played, the other goes to the bottom with the rest.
+        const played = [c2, c3].filter((c) => game.decks.monster.discard.includes(c));
+        expect(played.length).toBe(1);
+        const bottom = game.decks.monster.cards.slice(-3);
+        expect(bottom).toContain(c1);
+        expect(bottom).toContain(c4);
+        expect(bottom).toContain([c2, c3].find((c) => c !== played[0])!);
     });
  
     it("g2-moms_knife", async () => {

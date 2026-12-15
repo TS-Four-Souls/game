@@ -209,13 +209,31 @@ export class EntityHandler {
     // An entity can only have one pending death; a cancelled death is removed from the stack, so it can die again later.
     if (this.game.stack.elements.some(e => e instanceof DeathOnStack && e.receiver === receiver)) return;
 
-    const deathOnStack = new DeathOnStack(receiver, from, source, this.game);
-    this.game.addToStack(deathOnStack);
-    this.game.emit("on:death:would-death", {
-      eventIssuer: receiver,
-      target: from,
-      source: source,
-      deathOnStack: deathOnStack,
+    this.game.addToStack(new DeathOnStack(receiver, from, source, this.game));
+  }
+
+  /**
+   * Resolves the death on top of the stack, after its replacement effects (rules, Replacement Effects): one that prevents
+   * it removes it from the stack.
+   */
+  async resolveDeathOnStack(): Promise<void> {
+    const elem = this.game.stack.peek();
+    if (!(elem instanceof DeathOnStack)) return;
+    const stackIds = this.game.stack.currentStackIds;
+    await this.game.emitReplaceable("on:death:would-death", {
+      eventIssuer: elem.receiver,
+      target: elem.from,
+      source: elem.source,
+      deathOnStack: elem,
+      replacements: [],
+    }, () => this.game.stack.elements.includes(elem));
+    await this.game.executeWhenStackSubset(stackIds, async () => {
+      if (this.game.stack.peek() !== elem) return;
+      this.game.stack.resolve();
+      await elem.onResolve();
+      this.game.addToHistory(elem.json);
+      this.game.dispatch();
+      await this.game.resolveCallbacks();
     });
   }
   /** Cancels previous death entry for a player and stabilizes at 1 HP if needed. */
@@ -383,7 +401,8 @@ export class EntityHandler {
           () => {
             // Soul or discard, then refill: with an empty monster deck, the refill can reshuffle it back.
             const slotIndex = this.game.encounters.takeKilled(receiver);
-            this.game.cardHandler.obtainMonsterSoulOrDiscard(receiver);
+            if (receiver.card.entity === receiver) this.game.cardHandler.obtainMonsterSoulOrDiscard(receiver);
+            else receiver.card.resetAfterEffect(); // back in play as a new monster meanwhile: it stays there
             this.game.encounters.refillAfterDeath(slotIndex);
           });
       }else if (receiver instanceof Animated) {
@@ -412,8 +431,9 @@ export class EntityHandler {
       // The dying active player's turn still ends (End step), once what is left resolves.
       if (receiver instanceof Player && this.game.currentPlayer === receiver)
         this.game.scheduleWhenStackEmpty(async () => {
-          if (this.game.turnHandler.numberOfTurnsSinceBeginning === turnId && !this.game.isEndPhase)
-            await this.game.endTurn();
+          if (this.game.turnHandler.numberOfTurnsSinceBeginning !== turnId || this.game.isEndPhase) return;
+          receiver.clearAttackRequirement(); // e.g. added by I Am Error meanwhile: forced attacks are "if able", the turn ends
+          await this.game.endTurn();
         });
     }).catch((error) => {
       console.error("Failed to resolve death follow-up", error);
@@ -602,11 +622,12 @@ export class EntityHandler {
         await this.game.resolveCallbacks();
         return;
       }
-    this.game.emit("on:damage:would-take", {
+    await this.game.emitReplaceable("on:damage:would-take", {
       eventIssuer: elem.receiver,
       target: elem.from,
       source: elem._source,
       damageArray: elem.damage,
+      replacements: [],
     });
     // console.log(`Resolving damage on stack: ${elem.damage[0]} damage from ${dealer instanceof Player ? `Player ${dealer.id}` : dealer instanceof Monster ? `Monster ${dealer.card.name}` : "Animated"} to ${receiver instanceof Player ? `Player ${receiver.id}` : receiver instanceof Monster ? `Monster ${receiver.card.name}` : "Animated"}.`);
     await this.game.executeWhenStackSubset(stackIds, async () => {
@@ -668,7 +689,7 @@ export class EntityHandler {
   /** Everyone heals to full at the end of the turn, dead players included (not an ability). */
   healEveryone(): void {
     this.players.forEach((p) => p.heal());
-    this.game.monsters.forEach((m) => m.heal());
+    this.game.monsters.filter((m) => !m.isDead).forEach((m) => m.heal()); // a dying monster stays dead till its death finishes
     this.animatedList.all.forEach((a) => a.heal());
   }
 /** Removes an entity from the combat list if present. */

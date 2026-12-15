@@ -338,98 +338,33 @@ describe("Target Builder Interface", () => {
     }
   });
 
-  it("should handle chaos card choose-one - option 1: Kill a player or monster", async () => {
-    const chaosCard = game.obtainCard("b2-chaos_card") as ItemCard;
-    game.cardHandler.addInPlay(player1, chaosCard);
+  it("should handle a choose-one option with a target (The Capricious: put a shop item into discard)", async () => {
+    const capricious = game.obtainCard("r-the_capricious") as ItemCard;
+    game.cardHandler.addInPlay(player1, capricious);
+    game.cardHandler.recharge(capricious);
+    const shopItem = game.shop.itemsInShop[0]!;
 
-    // Step 1: Get the choose-one selector
-    const step1 = TargetBuilder.getNextSelector(
-      game,
-      player1,
-      chaosCard,
-      [],
-      "tap",
-    );
+    const step1 = TargetBuilder.getNextSelector(game, player1, capricious, [], "tap");
+    expect(step1.isChooseOne && step1.options.length >= 2).toBe(true);
+    const chosenOption = step1.options[1]!;
 
-    // Chaos card has "if you do, choose one-" which might affect structure
-    // Just verify basic progressive disclosure works
-    expect(typeof step1.complete).toBe("boolean");
-    expect(Array.isArray(step1.options)).toBe(true);
+    const step2 = TargetBuilder.getNextSelector(game, player1, capricious, [chosenOption], "tap");
+    expect(step2.complete).toBe(false);
+    const shopSelection = TargetBuilder.convertToSelectionItems([shopItem])[0]!;
+    const step3 = TargetBuilder.getNextSelector(game, player1, capricious, [chosenOption, shopSelection], "tap");
+    expect(step3.complete).toBe(true);
 
-    if (step1.isChooseOne && step1.options.length > 0) {
-      // Choose first option
-      const chosenOption = step1.options[0]!;
-      const step2 = TargetBuilder.getNextSelector(
-        game,
-        player1,
-        chaosCard,
-        [chosenOption],
-        "tap",
-      );
-
-      // Should make progress
-      expect(typeof step2.complete).toBe("boolean");
-    }
+    const targets = TargetBuilder.buildTargets(game, player1, capricious, [chosenOption, shopSelection]);
+    await game.activateItem(player1, capricious, targets);
+    await game.actions.resolveStack();
+    expect(game.shop.itemsInShop).not.toContain(shopItem);
+    expect(game.decks.treasure.discard).toContain(shopItem);
   });
 
-  it("should handle chaos card choose-one - option 2: Destroy an item or soul", async () => {
+  it("Chaos Card: the choice after \"If you do\" is made on resolution", () => {
     const chaosCard = game.obtainCard("b2-chaos_card") as ItemCard;
-    const targetItem = game.obtainCard("b2-blank_card") as ItemCard;
     game.cardHandler.addInPlay(player1, chaosCard);
-    game.cardHandler.addInPlay(player2, targetItem);
-    game.cardHandler.recharge(chaosCard);
-
-    // Step 1: Get the choose-one selector
-    const step1 = TargetBuilder.getNextSelector(
-      game,
-      player1,
-      chaosCard,
-      [],
-      "tap",
-    );
-
-    // Verify basic behavior
-    expect(typeof step1.complete).toBe("boolean");
-    expect(Array.isArray(step1.options)).toBe(true);
-
-    expect(step1.isChooseOne && step1.options.length >= 2).toBe(true);
-    if (step1.isChooseOne && step1.options.length >= 2) {
-      // Choose second option
-      const chosenOption = step1.options[1]!;
-      const step2 = TargetBuilder.getNextSelector(
-        game,
-        player1,
-        chaosCard,
-        [chosenOption],
-        "tap",
-      );
-
-      // Should make progress
-      expect(step2.complete).toBe(false);
-      const step3 = TargetBuilder.getNextSelector(
-        game,
-        player1,
-        chaosCard,
-        [chosenOption, TargetBuilder.convertToSelectionItems([targetItem])[0]!],
-        "tap",
-      );
-      expect(step3.complete).toBe(true);
-
-      const targets = TargetBuilder.buildTargets(game, player1, chaosCard, [
-        chosenOption,
-        TargetBuilder.convertToSelectionItems([targetItem])[0]!,
-      ]);
-
-      await game.activateItem(player1, chaosCard, targets);
-      await game.actions.resolveStack();
-      // Verify the item was destroyed
-      expect(
-        player2.inPlay.find((i) => i.slug === targetItem.slug),
-      ).toBeUndefined();
-      expect(
-        player1.inPlay.find((i) => i.slug === chaosCard.slug),
-      ).toBeUndefined();
-    }
+    expect(TargetBuilder.getNextSelector(game, player1, chaosCard, [], "tap").complete).toBe(true);
   });
 
   it("should handle b", async () => {
@@ -614,7 +549,7 @@ describe("Target Builder - validTargetExists", () => {
 
   describe("Choose-One Selectors", () => {
     it("should backtrack to the next randomized choose-one option after a dead end", () => {
-      const item = game.obtainCard("b2-chaos_card") as ItemCard;
+      const item = game.obtainCard("g2-the_bible") as ItemCard;
       game.cardHandler.addInPlay(player1, item);
 
       const [deadEndBranch, validBranch] = item.getEffectRange(0)!;
@@ -665,7 +600,7 @@ describe("Target Builder - validTargetExists", () => {
     });
 
     it("should validate only the choose-one branch identified by visualEffectId", () => {
-      const item = game.obtainCard("b2-chaos_card") as ItemCard;
+      const item = game.obtainCard("g2-the_bible") as ItemCard;
       game.cardHandler.addInPlay(player1, item);
 
       const firstBranch = item.getEffectRange(0)[0]!;

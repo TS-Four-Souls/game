@@ -56,6 +56,21 @@ describe("Warp Zone Treasures", () => {
         expect(player2.inPlay.length).toBe(2);
     });
 
+    it("rwz-grubfather can't be paid twice with the same dying attackable item (Punching Bag)", async () => {
+        const card1 = game.obtainCard("rwz-grubfather") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, card1);
+        await game.actions.resolveStack();
+        await game.actions.resolveStack();
+        const grubfather = player1.inPlay.find((c) => c.slug === "rwz-grubfather")!;
+        const bag = game.obtainCard("r-punching_bag") as ItemCard; // "This item can be attacked."
+        game.cardHandler.addInPlay(player1, bag);
+
+        await game.activateItem(player1, grubfather, [bag, player2], 0); // the bag is destroyed: its death goes on the stack
+        const stackSize = game.stack.elements.length;
+        await expect(game.activateItem(player1, grubfather, [bag, player2], 0)).rejects.toThrow(); // still dying: it can't pay again
+        expect(game.stack.elements.length).toBe(stackSize);
+    });
+
     it("rwz-grubfather loses its DC bonus when the last non-eternal item leaves", async () => {
         const card1 = game.obtainCard("rwz-grubfather") as MonsterCard;
         game.encounters.forceSetMonsterAtSlot(0, card1);
@@ -175,7 +190,8 @@ describe("Warp Zone Treasures", () => {
         await game.actions.resolveStack();
         await game.actions.resolveStack();
         expect(player1.inPlay.length).toBe(2);
-        await game.activateItem(player1, player1.inPlay[1]!, [player2], "tap" );
+        game.select = async (_issuer, _min, _max, opts: any[]) => ({ selected: [opts.includes(player2) ? player2 : opts[0]], remaining: [] }) as any;
+        await game.activateItem(player1, player1.inPlay[1]!, [], "tap");
         await game.actions.resolveStack();
         await game.actions.resolveStack();
         expect(player2.isDead).toBe(true);
@@ -389,6 +405,26 @@ describe("Warp Zone Treasures", () => {
         await game.actions.resolveStack();
         await game.actions.resolveStack();
         expect(game.decks.monster.cards[3]!.slug).toBe("rwz-lil_hunter");
+
+        // Back in play then killed: it goes to discard (or souls) as usual.
+        game.decks.monster.getCardFromSlug(card1.slug, card1.globalId);
+        game.encounters.forceSetMonsterAtSlot(0, card1);
+        await game.resolveEntireStack();
+        game.entityHandler.kill(player2, game.monsters.find(m => m.card === card1)!, {card: card1, visualEffectBox: null as any});
+        await game.resolveEntireStack();
+        expect(game.decks.monster.discard.includes(card1) || game.players.some(p => p.souls.includes(card1))).toBe(true);
+    });
+
+    it("rwz-lil_hunter killed before its end of turn trigger resolves: it stays in the discard", async () => {
+        const card1 = game.obtainCard("rwz-lil_hunter") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, card1);
+        await game.actions.resolveStack();
+        player1.clearAttackRequirement();
+        await game.endTurn();
+        game.entityHandler.kill(player2, game.monsters.find(m => m.card === card1)!, {card: card1, visualEffectBox: null as any});
+        await game.resolveEntireStack();
+        expect(game.decks.monster.discard.includes(card1) || game.players.some(p => p.souls.includes(card1))).toBe(true);
+        expect(game.decks.monster.cards).not.toContain(card1);
     });
  
     it("rwz-keke_is_you", async () => {
@@ -440,10 +476,12 @@ describe("Warp Zone Treasures", () => {
         // the active player chooses ANOTHER player
         expect(player1.isDead).toBe(false);
         expect(player2.isDead).toBe(true);
+        expect(game.decks.monster.discard).toContain(card1); // till the end of the turn
         await game.endTurn();
         await game.actions.resolveStack();
         await game.actions.resolveStack();
         expect(game.monsters.map(m => m.card.slug)).toContain("rwz-hubert_cumberdale");
+        expect(game.decks.monster.discard).not.toContain(card1);
         game.entityHandler.kill(mob, game.monsters.find(m => m.card === card1)!, {card: card1, visualEffectBox: null as any});
         await game.resolveEntireStack();
         await game.endTurn();

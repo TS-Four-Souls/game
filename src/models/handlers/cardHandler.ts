@@ -27,12 +27,12 @@ import { Monster } from "@/models/entities/monster";
 import { Player } from "@/models/entities/player";
 import type { DeckType, DeckTypeToCardType, DecksCollection, EffectType, TargetsSelector } from "@/models/types/cardTypes";
 import { EffectData } from "@/models/types/cardTypes";
-import { type OnSoulGainedOrRemovedData, type RechargeReason } from '@/models/types/eventTypes';
+import { type OnItemGainedData, type OnSoulGainedOrRemovedData, type RechargeReason } from '@/models/types/eventTypes';
 import { loadCards } from "@/utils/loadCards";
 import { Effect, PassiveEffect } from '../effects/effects';
 import { Game } from '../game';
 import { GameError } from "@/models/GameError";
-import { LootCardEffect } from '../stackElement';
+import { DeathOnStack, LootCardEffect } from '../stackElement';
 import { type CounterType, type PendingSelectionReason, type SerializedTranslation } from "@/shared/api"
 import { toSerializedTranslation } from "@/utils/translation";
 import { bSoulEffectParser } from "../effects/bonusSoulEffects";
@@ -391,6 +391,16 @@ export class CardHandler {
       || (this.game.rooms?.activeRooms.includes(card as RoomCard) ?? false);
   }
 
+  /**
+   * An effect or roll of an event being resolved is cancelled: the event, still in its slot, is discarded.
+   * Not a curse a player has, whose own ability was cancelled.
+   */
+  discardCancelledEvent(card: Card): void {
+    if(card instanceof MonsterCard && (card.isEvent || card.isCurse) && this.game.encounters.visible.includes(card)
+      && !this.game.players.some(p => p.curses.includes(card)))
+      this.discard(card);
+  }
+
   /** A copy standing in for another card (see Card.standsFor) leaves play: the original card goes to its own discard. */
   discardStandIn(standIn: Card): void {
     const original = standIn.standsFor!;
@@ -423,6 +433,8 @@ export class CardHandler {
   }
 
   putXUnderY(Y: Card, X: Card): void {
+    if (X.standsFor !== undefined)
+      return this.discardStandIn(X); // it leaves play: the card it stands for (e.g. an ambush) goes to its own discard
     this.putOutsideGame(X);
     if(Y.tags.underThis === undefined)
       Y.tags.underThis = [];
@@ -450,6 +462,7 @@ export class CardHandler {
   swapItems(item1: ItemCard, item2: ItemCard): boolean {
     const owner1 = this.game.getOwner(item1);
     const owner2 = this.game.getOwner(item2);
+    if (owner1 === owner2) return false; // nothing to swap (e.g. Placebo copying Decoy while another player controls it targets itself)
     if (owner1 && owner2) {
       this.removeInPlay(owner1, item1, false, true);
       this.removeInPlay(owner2, item2, false, true);
@@ -552,8 +565,8 @@ export class CardHandler {
   gainTreasure(player: Player, nb: number = 1): void {
     this.game.assert.gameOngoing();
     this.game.assert.positiveNumber(nb);
-    const eventData = { eventIssuer: player, amount: nb };
-    this.game.emit("on:item:gained", eventData);
+    const eventData: OnItemGainedData = { eventIssuer: player, amount: nb, replacements: [] };
+    this.game.emitGain("on:item:gained", eventData);
 
     for (let i = 0; i < eventData.amount; i++) {
       const treasureDeck = this.decks["treasure"]!;
@@ -601,9 +614,10 @@ export class CardHandler {
   destroyAndGetDestroyed(cards: Card[]): Card[] | null {
     if (cards.length === 0 || cards.some((card) => card === undefined) || cards.some((card) => card.eternal === true) || cards.some((card) => card.type === "loot" && card.soul === 0 && (card as LootCard).trinket === false))
       return null;
-    // You can not destroy a card that is already destroyed.
+    // You can not destroy a card that is already destroyed, or dying (e.g. Punching Bag: its death is on the stack).
     for(const card of cards)
-      if(this.decks[card.type].discard.includes(card as any))
+      if(this.decks[card.type].discard.includes(card as any)
+        || this.game.stack.elements.some((e) => e instanceof DeathOnStack && e.receiver === card.entity))
         return null;
     // console.log("Destroying cards:", cards.map(c => c.name));
     const eventData = { eventIssuer: null, cards };
@@ -901,6 +915,7 @@ export class CardHandler {
           );
         }
         this.addInPlay(player, card);
+        player.startingItem = card as ItemCard;
       }
     });
   }
@@ -931,11 +946,7 @@ export class CardHandler {
 
     const n = [number];
     const lootDeck = this.decks["loot"]!;
-    this.game.emit("on:loot:would", {
-      eventIssuer: player,
-      numberOfCards: n,
-      reason
-    });
+    this.game.emitGain("on:loot:would", { eventIssuer: player, numberOfCards: n, reason, replacements: [] });
     const toLoot = n[0]!;
     this.game.addAnimation({
       id: this.game.nextAnimationId,
@@ -969,6 +980,12 @@ export class CardHandler {
     for (let i = 0; i < number; i++)
       this.addCardToHand(player, lootDeck.draw()!);
     this.game.dispatch();
+  }
+
+  /** A played loot card put into the loot deck, a hand, play or souls while its effect resolves: it is another card now. */
+  movedSincePlayed(card: LootCard): boolean {
+    return this.game.decks.loot.cards.includes(card)
+      || this.game.players.some(p => p.hand.cards.includes(card) || p.inPlay.includes(card) || p.souls.includes(card));
   }
 
   /**
@@ -1249,7 +1266,7 @@ export class CardHandler {
     card.swapEffectInterfaces();
     card.addFlipEffect(() => {
       card.effectOutcomes = card.flipped ? newEffects : originalEffects;
-      card.cleanup();
+      card.unsubscribeAbilities(); // it stays in play: a copy it is (e.g. Magic Marker's) goes on
       card.swapEffectInterfaces();
       card.resubscribe(() => card.owner!); // flipping isn't entering play
     });
@@ -1379,13 +1396,16 @@ export class CardHandler {
   }
 
   async replaceCharacter(player: Player, newCharacter: CharacterCard, triggerFindNewEternalIfUndefined: boolean = true): Promise<void> {
-     // Remove the starting item (eternal, so we cannot use removeInPlay()). The character is handled by setCharacter().
-    const oldStartingItem = player.inPlay[0]!;
-
+    // Remove the starting item, if the player still has it (eternal, so we cannot use removeInPlay()). The character is handled by setCharacter().
+    const oldStartingItem = player.startingItem;
+    player.startingItem = undefined;
     this.setCharacter(player, this.copyCard(newCharacter) as CharacterCard);
-    if(oldStartingItem !== undefined && oldStartingItem.eternal === true)
+    if(oldStartingItem !== undefined && player.inPlay.includes(oldStartingItem))
     {
+      player.inPlay.splice(player.inPlay.indexOf(oldStartingItem), 1);
       oldStartingItem.cleanup();
+      if(oldStartingItem.canBeDiscarded) // not a copy: it goes outside the game, like starting items not in play (rules, Outside the Game)
+        this.putOutsideGame(oldStartingItem);
     }
 
     const newStartingItemSlug = newCharacter.eternalCard;
@@ -1399,15 +1419,12 @@ export class CardHandler {
     if(newStartingItem === undefined)
     {
       if(triggerFindNewEternalIfUndefined)
-      {
         await selectEternalAmongX(this.game, 3)(new EffectData(newCharacter, () => player, []));
-        player.inPlay[0] = player.inPlay[player.inPlay.length - 1]!;
-        player.inPlay.pop();
-      } 
     }
     else{
       newStartingItem.onAddInPlay(() => player);
-      player.inPlay[0] = newStartingItem!;
+      player.inPlay.unshift(newStartingItem);
+      player.startingItem = newStartingItem;
     }
   }
 
@@ -1444,6 +1461,8 @@ export class CardHandler {
     if(!(gainer.hasTapEffect()))
     {
       gainer.canBeActivated = true;
+      // The next free text box: its own may hold paid abilities (e.g. Is You become Bag of Crafting as Glitch's trigger resolves).
+      const box = Math.max(-1, ...gainer.activeEffectList.map(e => e.visualEffectBox.endIndex)) + 1;
         const grantedAbility = new Effect("Choose a card to use its effect.",
             "active",
             gainer,
@@ -1490,7 +1509,7 @@ export class CardHandler {
                     }
                 return true;
             }
-        ,[copiedSelector], [{startIndex: 0, endIndex: 0, description: "Choose a card to use its effect."}]
+        ,[copiedSelector], [{startIndex: box, endIndex: box, description: "Choose a card to use its effect."}]
     );
         // The chosen card only models "this has the abilities of that card": it is not a target, so the ability
         // doesn't fizzle if the card is no longer granted when it resolves (it was checked on activation).
@@ -1501,6 +1520,7 @@ export class CardHandler {
     copied.parentCard = gainer.slug;
     copied.setEternal(gainer.eternal);
     copied.tags.copiedFrom = toCopy;
+    copied.tags.grantedTo = gainer; // "this" in its abilities is the gainer (e.g. Friendly Ball's "under this")
     gainer.tags.copiedCards.push(copied);
     copied.resubscribe(() => issuer); // gaining abilities isn't entering play
     gainer.entity = copied.entity;

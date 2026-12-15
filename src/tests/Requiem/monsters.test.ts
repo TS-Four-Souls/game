@@ -1,4 +1,4 @@
-import { MonsterCard, MonsterType } from "@/models/cards";
+import { type ItemCard, MonsterCard, MonsterType } from "@/models/cards";
 import { DiceRoll } from "@/models/stackElement";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Player } from "../../models/entities/player";
@@ -125,6 +125,20 @@ describe("Requiem Monsters ", () => {
         await game.actions.resolveStack();
         expect(player1.isDead).toBe(true);
         expect(player2.isDead).toBe(true);
+    });
+
+    it("dogma's death leaves the_harbingers under friendly_ball (not outside the game)", async () => {
+        const harbingers = game.obtainCardFromOutsideGame("r-the_harbingers") as MonsterCard;
+        const ball = game.obtainCard("r-friendly_ball") as ItemCard;
+        game.cardHandler.addInPlay(player1, ball);
+        game.cardHandler.putXUnderY(ball, harbingers);
+        const mob = game.obtainCard("r-dogma") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, mob);
+        game.entityHandler.kill(player1, game.monsters[0]!, {card: mob, visualEffectBox: undefined});
+        await game.actions.resolveStack();
+        await game.actions.resolveStack();
+        expect(ball.tags.underThis).toEqual([harbingers]);
+        expect(game.encounters.visible.includes(harbingers)).toBe(false);
     });
 
     it("dogma", async () => {
@@ -768,6 +782,19 @@ describe("Requiem Monsters ", () => {
         expect(player1.curses.includes(mob)).toBe(false);
         expect(player2.curses.includes(mob)).toBe(true);
         expect(game.decks.monster.discard.includes(mob)).toBe(false);
+    });
+
+    it("curse_of_the_soulless - cancelling its give-away discards it", async () => {
+        const mob = game.obtainCard("r-curse_of_the_soulless") as MonsterCard;
+        await game.cardHandler.addCurse(player1, mob);
+        game.cardHandler.removeCurse(player1, mob);
+        game.cardHandler.discard(mob); // given away instead, on the stack
+        const giveAway = game.stack.elements.at(-1)!;
+        expect(giveAway.json.type).toBe("effect");
+
+        game.cancelStackElement(giveAway);
+        expect(game.decks.monster.discard.includes(mob)).toBe(true);
+        expect(game.players.some((p) => p.curses.includes(mob))).toBe(false);
     });
 
     it("dressing_table", async () => {

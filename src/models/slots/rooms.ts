@@ -23,12 +23,14 @@ export class Rooms extends Slots<RoomCard> {
     }
 
     /**
-     * Draws a card from the monster deck and places it on top of a specific slot.
-     * Creates a new Monster entity for the drawn card.
+     * Draws a room from the room deck and places it on top of a specific slot.
      *
      * @param position - The slot index to draw to
      */
     override draw(position: number): void {
+        // No room left in the deck or its discard (e.g. the room being discarded was the last one): the slot stays
+        // empty till the next turn starts (registerTurnStart).
+        if (this._deck._order.length === 0 && this._deck._discard.length === 0) return;
         const card = this._deck.draw();
         if (card === undefined)
             throw new GameError(`Cannot draw card from deck for slot ${position}.`,
@@ -42,6 +44,7 @@ export class Rooms extends Slots<RoomCard> {
 
     /** Called when a turn starts (or is skipped): records the rooms in place for the whole turn. */
     registerTurnStart(): void {
+        this.fillEmptySpots();
         this._topAtTurnStart = this._slots.map((_, i) => this.roomIn(i)?.globalId);
     }
 

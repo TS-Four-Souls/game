@@ -1061,7 +1061,7 @@ describe("Four Souls+2 Eternal Items", () => {
                     await nextTurn();
                 await resolveWholeStack();
                 expect(game.currentPlayer).toBe(player1);
-                expect(choices).toBe(turn);
+                expect(choices).toBe(turn - 1); // the first choice was made as the game started
                 expect(isYou.name).toBe(incubus.name);
                 expect(isYou.hasTapEffect()).toBe(true);
                 await nextTurn();
@@ -1207,6 +1207,17 @@ describe("Four Souls+2 Eternal Items", () => {
             await resolveWholeStack();
             expect(player1.coins).toBe(10);
             expect(player2.coins).toBe(0);
+        });
+
+        it("rwz-strange_marble: a player who can't play loot cards now (e.g. Shadow of Famine) is skipped", async () => {
+            await setupCharacters(["rwz-bum_bo_the_weird", "b2-lilith"]);
+            const loot = game.obtainCard("b2-a_dime") as LootCard;
+            game.decks.loot.addTopPosition(loot);
+            player2.addToCanIUseLootThisTurn(1);
+            await resolveWholeStack();
+            expect(player1.coins).toBe(10);
+            expect(player2.coins).toBe(0);
+            expect(player2.hand.freeCards.length).toBe(0);
         });
 
         it("rwz-strange_marble: a player who can't play the revealed card is skipped", async () => {

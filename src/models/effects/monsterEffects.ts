@@ -30,7 +30,7 @@ import * as active from "./activeEffect";
 import * as passive from "./passiveEffect";
 import { addInPlayEffect } from "./activeEffect";
 import { effectParser } from "./parsing/effectParser";
-import { addPassiveEffectToStack } from "./passiveEffect";
+import { addPassiveEffectToStack, addReplacement } from "./passiveEffect";
 import { makeAnAttackRollAfterEachAttackRollEffect } from './roomEffects';
 import { Animated } from '../entities/animated';
 import { toSerializedTranslation } from '@/utils/translation';
@@ -130,7 +130,10 @@ export function discardEachOtherMonsterEffect(game: Game): SyncEffectFunction {
 
 export function putHarbingersIntoMonsterSlotEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        const card = game.obtainCardFromOutsideGame("r-the_harbingers");
+        // Cards under another card are kept outside the game too (e.g. under Friendly Ball): that one isn't taken.
+        const under = new Set([...game.cardHandler.cardMapping.values()].flatMap((c) => c.tags.underThis ?? []));
+        const harbingers = game.outsideGameCards.find((c) => c.slug === "r-the_harbingers" && !under.has(c));
+        const card = harbingers && game.obtainCardFromOutsideGame(harbingers.slug, harbingers.globalId);
         if(!card || !(card instanceof MonsterCard))
             return false;
         const index:number = 0; // does not matter, it is indomitable, so it move to an expended slot anyway.
@@ -168,11 +171,14 @@ export function preventDeathGainTreasureCancelAttackAndHealEffect(game: Game, x:
         let offWouldDeath: (() => void) | null = null;
         offWouldDeath = game.emitter.on("on:death:would-death", (eventData: OnDeathWouldDeathData) => {
             if(eventData.eventIssuer.card !== data.it) return;
-            game.entityHandler.preventDeath(eventData.eventIssuer);
-            game.cardHandler.addToCounter(data.issuer, data.it, "normal", 1);
-            game.entityHandler.heal(data.issuer, 9999);
-            game.gainTreasure(game.currentPlayer, x);
-            game.entityHandler.endCombat();
+            addReplacement(game, eventData, data, () => {
+                game.entityHandler.preventDeath(eventData.eventIssuer);
+                game.cardHandler.addToCounter(data.issuer, data.it, "normal", 1);
+                game.entityHandler.heal(data.issuer, 9999);
+                game.gainTreasure(game.currentPlayer, x);
+                game.entityHandler.endCombat();
+                return true;
+            });
         });
 
         data.it.cleaners.push(() => {
@@ -243,19 +249,16 @@ export function putInMonsterSlotAtEndOfTurnIfDealtCombatDamageEffect(game: Game)
             if(player.damageTakenThisTurn.find(d => d.dealer === data.issuer))
                 shouldSkip = false;
         if(shouldSkip) return false;
-        let offTurn: (() => void) | null = null;
-        if(data.it instanceof MonsterCard === false)
+        const card = data.it;
+        if(card instanceof MonsterCard === false)
             return false;
-        data.it.afterEffect = "handled"; // Card placement is handled by this effect
-        offTurn = game.emitter.on("on:turn:end", async (eventData: OnTurnEndData) => {
-            if(data.it instanceof MonsterCard === false)
-            return false;
-            game.decks.monster.addTopPosition(data.it);
-            await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer as Player, data);
-            offTurn?.();
-            offTurn = null;
+        // It goes to discard as it dies, and comes back from there if it is still there.
+        const offTurn = game.emitter.on("on:turn:end", async () => {
+            offTurn();
+            if (!game.encounters.obtainCardFromDiscard(card.slug, card.globalId)) return;
+            game.decks.monster.addTopPosition(card);
+            await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer, data);
         });
-
         return true;
     };
 }
@@ -443,8 +446,8 @@ export function putInMonsterDeckNFromTopEffect(game: Game, n: number): SyncEffec
                 toSerializedTranslation("error.behaviorError", { error: `Invalid n for putInMonsterDeckNFromTopEffect: ${n}` })
             );
         }
+        if (!game.encounters.removeFromSlot(data.it)) return false; // it left play meanwhile (e.g. Lil Hunter killed before the end of turn)
         data.it.afterEffect = "handled"; // Card placement is handled by this effect
-        game.encounters.removeFromSlot(data.it);
         monsterDeck.addCardAtPosFromTop(data.it, n-1);
         return true;
     };
@@ -525,15 +528,14 @@ export function noCombatDamageOnAttackRollEffect(game: Game, rollValues: number[
                         game.entityHandler.endCombat();
                         return true;
                     };
-                    addPassiveEffectToStack(game, effect, data, `${data.it.name} and ${target.card.name} cannot damage each other. They opted for a truce.`);
+                    addReplacement(game, eventData, data, effect);
                     return false;
                 }
-            // Add all effects as a single stack element
             const effect = (effectData: EffectData): boolean => {
                 damageArray[0] = 0; // remove all damage
                 return true;
             };
-            addPassiveEffectToStack(game, effect, data, `When ${data.it.name} is attacked, if the attack roll is ${rollValues.join(" or ")}, it takes no combat damage ${roll.value} ${minDiceValue} ${maxValidValue}.`);
+            addReplacement(game, eventData, data, effect);
         });
 
         // Store cleanup function on the card for when it's removed/destroyed
@@ -678,10 +680,9 @@ export function putAcounterAndInSlot(game: Game): AsyncEffectFunction
     return async (data: EffectData) => {
         if(data.it instanceof MonsterCard === false) return false;
         if(data.it.counters.counterOwned.length > 0) return true;
-        data.it.afterEffect = "handled";
-        game.decks.monster.addTopPosition(data.it);
         const idx = data.it.cleaners.length;
-        const slot = await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer, data, false);
+        // Its dead copy leaves its slot as its death finishes, which then leaves the new one where it is.
+        const slot = await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer, data, false, [data.it], data.it);
         const remainingCleaners = data.it.cleaners.slice(idx);
         data.it.cleaners.splice(idx);
         data.it.cleaners.push(() => {
@@ -797,7 +798,6 @@ export function combatDamageIsEffect(game: Game, s: string): SyncEffectFunction 
             if (data.issuer !== target) return;
             if(!(source instanceof DiceRoll)) return;
             if(numbers.includes((source as DiceRoll).value) === false) return;
-            // Add all effects as a single stack element
             const effect = (effectData: EffectData): boolean => {
                 if((damageArray[0] ?? 0) <= 0) return true; // prevented damage stays prevented
                 if(effectOnDamage === "double") {
@@ -807,7 +807,7 @@ export function combatDamageIsEffect(game: Game, s: string): SyncEffectFunction 
                 }
                 return true;
             };
-            addPassiveEffectToStack(game, effect, data, `Combat damage ${data.it.name} deals is ${effectOnDamage === "double" ? "doubled" : "increased by " + effectOnDamage}`);
+            addReplacement(game, eventData, data, effect);
         });
 
         // Store cleanup function on the card for when it's removed/destroyed
@@ -897,7 +897,7 @@ export function onlyTakesCombatDamageOnAttackRollEffect(game: Game, values: numb
                     game.entityHandler.endCombat();
                     return true;
                 };
-                addPassiveEffectToStack(game, effect, data, `${data.it.name} and ${target.card.name} cannot damage each other. They opted for a truce.`);
+                addReplacement(game, eventData, data, effect);
                 return false;
             }
             if(!values.includes(source.value)) {
@@ -905,7 +905,7 @@ export function onlyTakesCombatDamageOnAttackRollEffect(game: Game, values: numb
                     damageArray[0] = 0; // remove all damage
                     return true;
                 };
-                addPassiveEffectToStack(game, effect, data, `${data.it.name} only takes combat damage on an attack roll of ${values.join(" or ")} (current roll: ${source.value}).`);
+                addReplacement(game, eventData, data, effect);
             }
         });
 
@@ -1044,7 +1044,6 @@ export function preventDamageOnRollEffect(game: Game, rolls: number[]): SyncEffe
             const { eventIssuer, target, source, damageArray } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(!(eventIssuer instanceof Monster)) return;
-            // Add all effects as a single stack element
             const effect = (effectData: EffectData): boolean => {
                 const dice = game.rollDice(game.currentPlayer as Player, data.it); // to get the roll value
                 dice.attachEffect([1,2,3,4,5,6].map(n => (data:EffectData): boolean => {
@@ -1056,7 +1055,7 @@ export function preventDamageOnRollEffect(game: Game, rolls: number[]): SyncEffe
                 }), data.it, []);
                 return true;
             };
-            addPassiveEffectToStack(game, effect, data, `Each time ${data.it.name} would take damage, if the active player rolls ${rolls.join(" or ")}, prevent that damage.`);
+            addReplacement(game, eventData, data, effect);
         });
 
         // Store cleanup function on the card for when it's removed/destroyed
@@ -1079,8 +1078,8 @@ export function preventDeathFirstTimeEachTurnHealAndStatModifierEffect(game: Gam
             if (data.issuer !== eventIssuer) return;
             if(!(eventIssuer instanceof Monster)) return;
             if(hasPreventedDeathThisTurn) return;
-            hasPreventedDeathThisTurn = true;
             const effect = (effectData: EffectData): boolean => {
+                hasPreventedDeathThisTurn = true;
                 if(data.issuer instanceof Monster === false)
                     throw new GameError("preventDeathFirstTimeEachTurnHealAndStatModifierEffect can only be applied to monsters.",
                         toSerializedTranslation("error.behaviorError", { error: "preventDeathFirstTimeEachTurnHealAndStatModifierEffect can only be applied to monsters." })
@@ -1091,7 +1090,7 @@ export function preventDeathFirstTimeEachTurnHealAndStatModifierEffect(game: Gam
                 game.entityHandler.addAttack(data.issuer, atk, data.it); // lose the specified amount of attack
                 return true;
             };
-            addPassiveEffectToStack(game, effect, data, `The first time each turn ${data.it.name} would be reduced to 0 health, prevent that damage, heal ${heal} HP, and give it +${dc} DC and ${atk} ATK.`);
+            addReplacement(game, eventData, data, effect);
         });
 
         offTurnStart = game.emitter.on("on:turn:start", (eventData: OnTurnEndData) => {
@@ -1448,7 +1447,7 @@ export function noCombatDamageEveryOtherAttackRollEffect(game: Game): SyncEffect
                 }
                 return true;
             };
-            addPassiveEffectToStack(game, effect, data, "", data.visualEffectBox);
+            addReplacement(game, eventData, data, effect);
         });
 
 
