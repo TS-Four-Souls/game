@@ -92,6 +92,28 @@ describe("death and rewards interactions", () => {
         expect(p1.currentHealthPoints).toBe(hp - 1);
     });
 
+    it("rwz-focus LV3: the shield is there as the turn starts (damage in response is the first instance)", async () => {
+        const { game, p1, p2 } = await setup(["rwz-the_knight", "b2-lilith"]);
+        for (let i = 0; i < 3; i++) {
+            const card = game.decks.loot.draw();
+            card.soul = 1;
+            game.cardHandler.addSoul(p1, card);
+            await drain(game);
+        }
+        await game.endTurn(); await drain(game);
+        await game.endTurn();
+        for (let i = 0; i < 20 && game.currentPlayer !== p1; i++) await game.actions.resolveStack();
+        expect(game.currentPlayer).toBe(p1);
+        game.entityHandler.addHealth(p1, 5, "other");
+        const hp = p1.currentHealthPoints;
+        game.entityHandler.dealDamage(p2, p1, { card: p2.character!, visualEffectBox: undefined }, 1);
+        await drain(game);
+        expect(p1.currentHealthPoints).toBe(hp);
+        game.entityHandler.dealDamage(p2, p1, { card: p2.character!, visualEffectBox: undefined }, 1);
+        await drain(game);
+        expect(p1.currentHealthPoints).toBe(hp - 1);
+    });
+
     it("box-dogma: players killed by 'each player dies' are not killed by the attacking player", async () => {
         const { game, p1, p2 } = await setup(["b2-isaac", "b2-lilith"]);
         const mob = game.obtainCard("box-dogma") as MonsterCard;
@@ -169,6 +191,36 @@ describe("death and rewards interactions", () => {
         await drain(game);
         expect(player1.inPlay.length - i1).toBe(1);
         expect(p2.inPlay.length - i2).toBe(1);
+    });
+
+    // Rules, continuous effects: the helper's attack rolls last for the attack even if Sibling Rivalry changes control
+    // meanwhile (found with the round-trip fuzz).
+    it("r-sibling_rivalry: the helper still rolls after the item changed control during the attack", async () => {
+        const s = await setupTestGame({
+            characters: ["r-jacob_and_esau", "b2-samson"],
+            monsters: ["b2-fly", "b2-fatty"],
+            monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
+            playerCount: 2
+        });
+        const { game, player1, player2 } = s;
+        const p2 = player2!;
+        const eternal = player1.inPlay[0]!;
+        const mob = game.monsters[1]!;
+        game.entityHandler.addHealth(mob, 20, "other");
+        game.cardHandler.recharge(eternal);
+        await game.activateItem(player1, eternal, [p2], "tap");
+        await drain(game);
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, mob);
+        await drain(game);
+        game.cardHandler.stealItemAnywhere(p2, eternal);
+        game.cardHandler.stealItemAnywhere(player1, eternal);
+        let helperRolls = 0;
+        game.emitter.on("on:attack:roll", (e: any) => { if (e.eventIssuer === p2) helperRolls++; });
+        game.random = () => 0.01;
+        game.actions.attackRoll(player1);
+        await drain(game);
+        expect(helperRolls).toBe(1);
     });
 
     it("rwz-dont_starve ends after 3 rounds in a row where nothing changes", async () => {

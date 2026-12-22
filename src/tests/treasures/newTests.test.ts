@@ -52,6 +52,31 @@ describe("b2-placebo - copies tap ability of non-eternal item", () => {
         expect(placebo.charged).toBe(false);
     });
 
+    // Found with the round-trip fuzz: copying Diplopia's ability made Placebo a copy of Curved Horn, a loot trinket,
+    // and the copied ability then took it for a loot card played for that ability: it was cleaned up (back to Placebo
+    // with no ability subscribed at all, till it changed zones).
+    it("placebo copying diplopia's ability becomes a copy of a loot trinket (Curved Horn) till end of turn", async () => {
+        const placebo = game.obtainCard("b2-placebo") as ItemCard;
+        const diplopia = game.obtainCard("b2-diplopia") as ItemCard;
+        const horn = game.obtainCard("b2-curved_horn") as unknown as ItemCard;
+        game.cardHandler.addInPlay(player1, placebo);
+        game.cardHandler.addInPlay(player1, diplopia);
+        game.cardHandler.addInPlay(player2, horn);
+        const ownCleaners = placebo.cleaners.length;
+        game.select = (async (_p: Player, _min: number, _max: number, options: unknown[]) =>
+            ({ selected: [options.includes(horn) ? horn : options[0]], remaining: [] })) as never;
+        game.cardHandler.recharge(placebo);
+        await game.activateItem(player1, placebo, [diplopia]);
+        await game.resolveEntireStack();
+        expect(placebo.slug).toBe("b2-curved_horn");
+        expect(placebo.cleaners.length).toBeGreaterThan(0); // its (copied) ability is subscribed
+        await game.endTurn();
+        await game.resolveEntireStack();
+        expect(placebo.slug).toBe("b2-placebo");
+        expect(placebo.cleaners.length).toBe(ownCleaners);
+        expect(player1.inPlay).toContain(placebo);
+    });
+
     it("placebo can copy mr_boom tap effect (deal 1 damage to monster)", async () => {
         const placebo = game.obtainCard("b2-placebo") as ItemCard;
         const mrBoom = game.obtainCard("b2-mr_boom") as ItemCard;

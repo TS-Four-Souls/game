@@ -1,4 +1,4 @@
-import type { ItemCard, LootCard, MonsterCard } from "@/models/cards";
+import type { ItemCard, LootCard, MonsterCard, RoomCard } from "@/models/cards";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { setTimeout } from "timers/promises";
 import { Game } from "../../models/game";
@@ -1069,6 +1069,194 @@ describe("Four Souls+2 Eternal Items", () => {
                 // Till the start of your next turn.
                 expect(isYou.name).toBe(incubus.name);
             }
+        });
+
+        // A change of control while it is a copy used to unsubscribe its own "As your turn starts" ability for good
+        // (only the copied abilities were subscribed again): it skipped its next choice (found with the round-trip fuzz).
+        it("rwz-is_you still copies an eternal item as your turn starts after another player controlled it meanwhile", async () => {
+            await setupCharacters(["rwz-baba", "b2-lilith"]);
+            const isYou = player1.inPlay[0]! as ItemCard;
+            const incubus = player2.inPlay[0]! as ItemCard;
+            await resolveWholeStack();
+            expect(isYou.name).toBe(incubus.name);
+            game.cardHandler.stealItemAnywhere(player2, isYou);
+            game.cardHandler.stealItemAnywhere(player1, isYou);
+            let choices = 0;
+            const select = game.select.bind(game);
+            game.select = (async (player: Player, min: number, max: number, options: any[], ...rest: any[]) => {
+                if(options.includes(incubus))
+                    choices++;
+                return (select as any)(player, min, max, options, ...rest);
+            }) as any;
+            await nextTurn();
+            await nextTurn();
+            expect(game.currentPlayer).toBe(player1);
+            expect(choices).toBe(1);
+            expect(isYou.name).toBe(incubus.name);
+        });
+
+        // Copying an item that "starts with 3 counters", a change of control subscribed the copied abilities again
+        // as if it had just entered play: 3 more counters each time (found with the round-trip fuzz).
+        it("rwz-is_you copying Spelunking Pack is not given its starting counters again by a change of control", async () => {
+            await setupCharacters(["rwz-baba", "rwz-guy_spelunky"]);
+            const isYou = player1.inPlay[0]! as ItemCard;
+            const pack = player2.inPlay[0]! as ItemCard;
+            expect(pack.slug).toBe("rwz-spelunking_pack");
+            await resolveWholeStack();
+            expect(isYou.name).toBe(pack.name);
+            const counters = isYou.counters.value("normal");
+            game.cardHandler.stealItemAnywhere(player2, isYou);
+            await resolveWholeStack();
+            game.cardHandler.stealItemAnywhere(player1, isYou);
+            await resolveWholeStack();
+            expect(isYou.name).toBe(pack.name);
+            expect(isYou.counters.value("normal")).toBe(counters);
+        });
+
+        // Found with the round-trip fuzz (Is You having gained Spelunking Pack's abilities, then Girlfriend's): a card
+        // gaining abilities while it keeps its own was marked as not having been given its starting counters, and its own
+        // "This starts with 3 counters", subscribed again by a change of control, gave them again.
+        it("a card keeping its own 'starts with' ability as it gains others' is not given those counters again by a change of control", async () => {
+            await setupCharacters(["rwz-guy_spelunky", "b2-lilith"]);
+            const pack = player1.inPlay[0]! as ItemCard;
+            expect(pack.slug).toBe("rwz-spelunking_pack");
+            await resolveWholeStack();
+            const counters = pack.counters.value("normal");
+            expect(counters).toBe(3);
+            const girlfriend = game.obtainCard("rwz-girlfriend") as ItemCard;
+            pack.becomesCopyOf(girlfriend, (card) => game.cardHandler.attachEffectsToCard(card, true), undefined, false, true);
+            pack.resubscribe(() => player1);
+            await resolveWholeStack();
+            expect(pack.counters.value("normal")).toBe(counters);
+            game.cardHandler.stealItemAnywhere(player2, pack);
+            await resolveWholeStack();
+            game.cardHandler.stealItemAnywhere(player1, pack);
+            await resolveWholeStack();
+            expect(pack.counters.value("normal")).toBe(counters);
+        });
+
+        // Turned into a D6 by the Isaac of Isaac room while it was a copy, it kept "As your turn starts" under the D6,
+        // and lost it for good once the room left: it never chose again (found with the round-trip fuzz).
+        it("rwz-is_you is only a D6 under the Isaac of Isaac room, and copies again once the room left", async () => {
+            const setup = await setupTestGame({
+                characters: ["rwz-baba", "b2-lilith"],
+                monsters: ["b2-fly", "b2-fatty"],
+                monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
+                treasureDeck: ["b2-blank_card"],
+                playerCount: 2,
+                rooms: true,
+            });
+            game = setup.game;
+            player1 = setup.player1;
+            player2 = setup.player2!;
+            const isYou = player1.inPlay[0]! as ItemCard;
+            const incubus = player2.inPlay[0]! as ItemCard;
+            await resolveWholeStack();
+            expect(isYou.name).toBe(incubus.name);
+            const room = game.obtainCard("rwz-the_isaac_of_isaac_re_isaac") as RoomCard;
+            game.decks.room.addTopPosition(room);
+            game.rooms?.discardTop(0);
+            await resolveWholeStack();
+            expect(isYou.slug).toBe("b2-the_d6");
+            const turnStart = (): number => ((game.emitter as any).listeners.get("as:turn:start") ?? []).filter((l: { callback: unknown }) => String(l.callback).includes("addReplacement")).length;
+            expect(turnStart()).toBe(0); // only the D6's reroll
+            game.rooms?.discardTop(0);
+            await resolveWholeStack();
+            expect(isYou.slug).not.toBe("b2-the_d6");
+            expect(turnStart()).toBe(1);
+            let choices = 0;
+            const select = game.select.bind(game);
+            game.select = (async (player: Player, min: number, max: number, options: any[], ...rest: any[]) => {
+                if(options.includes(incubus))
+                    choices++;
+                return (select as any)(player, min, max, options, ...rest);
+            }) as any;
+            if(game.currentPlayer === player1)
+                await nextTurn();
+            await nextTurn();
+            await resolveWholeStack();
+            expect(game.currentPlayer).toBe(player1);
+            expect(choices).toBe(1);
+            expect(isYou.name).toBe(incubus.name);
+        });
+
+        // Its gained abilities ending as your turn starts ended the D6 made on top of them: it was Is You again while the
+        // room was still in play.
+        it("rwz-is_you stays a D6 under the Isaac of Isaac room as your turn starts, and copies again once the room left", async () => {
+            const setup = await setupTestGame({
+                characters: ["rwz-baba", "b2-lilith"],
+                monsters: ["b2-fly", "b2-fatty"],
+                monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
+                treasureDeck: ["b2-blank_card"],
+                playerCount: 2,
+                rooms: true,
+            });
+            game = setup.game;
+            player1 = setup.player1;
+            player2 = setup.player2!;
+            const isYou = player1.inPlay[0]! as ItemCard;
+            const incubus = player2.inPlay[0]! as ItemCard;
+            await resolveWholeStack();
+            const room = game.obtainCard("rwz-the_isaac_of_isaac_re_isaac") as RoomCard;
+            game.decks.room.addTopPosition(room);
+            game.rooms?.discardTop(0);
+            await resolveWholeStack();
+            if (game.currentPlayer === player1)
+                await nextTurn();
+            await nextTurn();
+            await resolveWholeStack();
+            expect(game.currentPlayer).toBe(player1);
+            expect(isYou.slug).toBe("b2-the_d6");
+            expect(incubus.slug).toBe("b2-the_d6");
+            game.rooms?.discardTop(0);
+            await resolveWholeStack();
+            expect(isYou.slug).toBe("rwz-is_you");
+            expect(incubus.slug).toBe("b2-incubus");
+            await nextTurn();
+            await nextTurn();
+            await resolveWholeStack();
+            expect(game.currentPlayer).toBe(player1);
+            expect(isYou.name).toBe(incubus.name);
+        });
+
+        // Magic Marker changing a number of the copy unsubscribed what was subscribed after the copy began, its own
+        // "As your turn starts" included once a change of control had subscribed it again: it was lost for good (found with the round-trip fuzz).
+        it("rwz-is_you still copies as your turn starts after a change of control and a Magic Marker on the copied text", async () => {
+            await setupCharacters(["rwz-baba", "b2-samson"]);
+            const isYou = player1.inPlay[0]! as ItemCard;
+            const sleight = player2.inPlay[0]! as ItemCard;
+            await resolveWholeStack();
+            expect(isYou.name).toBe(sleight.name);
+            game.cardHandler.stealItemAnywhere(player2, isYou);
+            game.cardHandler.stealItemAnywhere(player1, isYou);
+            await resolveWholeStack();
+            const turnStart = (): number => ((game.emitter as any).listeners.get("as:turn:start") ?? []).filter((l: { callback: unknown }) => String(l.callback).includes("addReplacement")).length;
+            expect(turnStart()).toBe(1);
+            const mm = game.obtainCard("r-magic_marker") as LootCard;
+            game.cardHandler.addCardToHand(player1, mm);
+            const select = game.select.bind(game);
+            let choices = 0;
+            game.select = (async (player: Player, min: number, max: number, options: any[], ...rest: any[]) => {
+                if (typeof options[0] === "number")
+                    return { selected: [options[0]], remaining: options.slice(1) };
+                if (options.includes(sleight))
+                    choices++;
+                return (select as any)(player, min, max, options, ...rest);
+            }) as any;
+            if (game.currentPlayer !== player1)
+                await nextTurn();
+            (player1 as any)._remainingLootPlay = 1;
+            game.actions.playCard(player1, player1.hand.cards.indexOf(mm), [isYou]);
+            await resolveWholeStack();
+            expect(isYou.effectOutcomes.join(" ")).not.toContain("+1 [ATK]");
+            expect(turnStart()).toBe(1);
+            choices = 0;
+            await nextTurn();
+            await nextTurn();
+            await resolveWholeStack();
+            expect(game.currentPlayer).toBe(player1);
+            expect(choices).toBe(1);
+            expect(turnStart()).toBe(1);
         });
 
         it("rwz-baba reveals the hand to the other players, and the free copy expires at the end of the turn", async () => {

@@ -327,6 +327,27 @@ describe("Requiem Monsters ", () => {
         expect(player1.hand.length).toBe(0);
     });
 
+    it("sisters_vis killed during the end phase still gives the chosen player a treasure (\"this turn\")", async () => {
+        const mob = game.obtainCard("r-sisters_vis") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, mob);
+        const ent = game.monsters[0]!;
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, ent);
+        await game.actions.resolveStack(); // player 2 is chosen
+        game.entityHandler.endCombat();
+        await game.resolveEntireStack();
+        const items = player2.inPlay.length;
+        // An end of turn effect kills it.
+        const off = game.emitter.on("on:turn:end", () => {
+            off();
+            game.entityHandler.kill(player1, ent, { card: mob, visualEffectBox: undefined });
+        });
+        await game.endTurn();
+        for (let i = 0; i < 20 && game.currentPlayer === player1; i++) await game.actions.resolveStack();
+        expect(ent.isDead || !game.monsters.includes(ent)).toBe(true);
+        expect(player2.inPlay.length).toBe(items + 1);
+    });
+
     it("sisters_vis", async () => {
         const mob = game.obtainCard("r-sisters_vis") as MonsterCard;
         expect(mob).toBeInstanceOf(MonsterCard);

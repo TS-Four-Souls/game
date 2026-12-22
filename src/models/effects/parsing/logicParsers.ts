@@ -12,7 +12,7 @@ import { addToStackEffect } from "@/models/effects/activeEffect.ts";
 import { toSerializedTranslation } from "@/utils/translation";
 import { GameError } from "@/models/GameError";
 import { DiceRoll } from "@/models/stackElement";
-import { LootCard, MonsterCard } from "@/models/cards";
+import { LootCard, MonsterCard, RoomCard } from "@/models/cards";
 import { addPassiveEffectToStack } from "@/models/effects/passiveEffect.ts";
 
 export function eachTimeActivateItemEffect(s: string, game: Game): SyncParsedEffect {
@@ -181,6 +181,10 @@ export function parseAtTheEndOfTheTurnItWasPlayedEffect(s: string, game: Game, o
     const restParsed = effectParser(restOfEffect, game, true);
     return {
         effectFunction: (data: EffectData) => {
+                // "At the end of the turn, ..." is a static ability of a room or a monster (each turn: "put this into
+                // discard"); in an item's ability that resolves (Plan C: "... At the end of the turn, kill all players.")
+                // it is a delayed trigger for the end of that turn only.
+                const oneTurn = onlyOneTurn || !(data.it instanceof RoomCard || data.it instanceof MonsterCard);
                 let offEvent: (() => void) | null = null;
                 let turn = game.turnHandler.numberOfTurnsSinceBeginning;
         
@@ -190,11 +194,11 @@ export function parseAtTheEndOfTheTurnItWasPlayedEffect(s: string, game: Game, o
                     data.clearSelectionRecord();
                     // Add all effects as a single stack element
                     const effect = async (effectData: EffectData): Promise<boolean> => {
-                        if (game.turnHandler.numberOfTurnsSinceBeginning !== turn && onlyOneTurn) return false;
+                        if (game.turnHandler.numberOfTurnsSinceBeginning !== turn && oneTurn) return false;
                         await restParsed.effectFunction(effectData);
                         return true;
                     };
-                    if(onlyOneTurn)
+                    if(oneTurn)
                     {
                         offEvent?.();
                         offEvent = null;
@@ -202,11 +206,13 @@ export function parseAtTheEndOfTheTurnItWasPlayedEffect(s: string, game: Game, o
                     addPassiveEffectToStack(game, effect, data, s);
                 });
         
-                // Store cleanup function on the card for when it's removed/destroyed
-                data.it.cleaners.push(() => {
-                    offEvent?.();
-                    offEvent = null;
-                });
+                // A static ability ends with its card. A delayed trigger made by an ability that resolved (oneTurn)
+                // still triggers if the card changed control or left play meanwhile (rules, continuous effects).
+                if(!oneTurn)
+                    data.it.cleaners.push(() => {
+                        offEvent?.();
+                        offEvent = null;
+                    });
                 return true;
             },
         targetSelectors: restParsed.targetSelectors
@@ -292,30 +298,36 @@ export function parseAtTheStartOfYourTurnEffect(s: string, game: Game): SyncPars
 
 export function parseEachTimeRollSameResXInRowEffect(s: string, x: number, game: Game): SyncParsedEffect {
     const restParsed = effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true);
-    let val: number = 0;
-    let inRow: number = 0;
-    let currentTurn: number = game.turnHandler.numberOfTurnsSinceBeginning;
-    return noTargetSyncEffect( passive.onYourEventEffect("on:dice:resolved", [restParsed.effectFunction], game, s, true, (
+    // Kept on the card for its controller: subscribing the ability again for the same controller keeps the streak,
+    // a new controller starts a new one.
+    const memory = (effectData: EffectData): { val: number, inRow: number, turn: number } =>
+        effectData.it.abilityMemory(`rollSameResInRow:${s}`, effectData.issuer, () => ({ val: 0, inRow: 0, turn: game.turnHandler.numberOfTurnsSinceBeginning }));
+    const listen = passive.onYourEventEffect("on:dice:resolved", [restParsed.effectFunction], game, s, true, (
         effectData: EffectData, event: OnRollData) => {
+            const streak = memory(effectData);
             // A new turn starts a new streak.
-            if(currentTurn !== game.turnHandler.numberOfTurnsSinceBeginning) {
-                currentTurn = game.turnHandler.numberOfTurnsSinceBeginning;
-                inRow = 0;
+            if(streak.turn !== game.turnHandler.numberOfTurnsSinceBeginning) {
+                streak.turn = game.turnHandler.numberOfTurnsSinceBeginning;
+                streak.inRow = 0;
             }
             if(event.eventIssuer !== effectData.issuer) return false;
             // Only rolls made on your own turn count.
             if(game.currentPlayer !== effectData.issuer) return false;
             if(event.dice instanceof DiceRoll === false) return false;
             const roll = event.dice as DiceRoll;
-            if(roll.value === val) {
-                inRow++;
+            if(roll.value === streak.val) {
+                streak.inRow++;
             } else {
-                val = roll.value;
-                inRow = 1;
+                streak.val = roll.value;
+                streak.inRow = 1;
             }
-            return inRow >= x;
+            return streak.inRow >= x;
         }, false
-    ));
+    );
+    return noTargetSyncEffect((data: EffectData) => {
+        memory(data); // a new controller: a new streak
+        return listen(data);
+    });
 }
 
 export function parseOnDamageTakenEffect(s: string, game: Game): SyncParsedEffect {
@@ -462,15 +474,9 @@ export function tillEndTurnOnAttackRoll(game: Game, s: string, values: number[])
                 passive.addPassiveEffectToStack(game, restParsed, data, s);
             }
         });
+        // Rules, continuous effects: it lasts till end of turn, even if the card that created it (Lemon Mishap's ↷)
+        // changes control or leaves play meanwhile (so it isn't one of the card's cleaners).
         offEndTurn = game.emitter.on("till:turn:end", () => {
-            offRoll?.();
-            offRoll = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
             offRoll?.();
             offRoll = null;
             offEndTurn?.();

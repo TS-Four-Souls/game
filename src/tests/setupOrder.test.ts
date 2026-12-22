@@ -83,4 +83,26 @@ describe("Setup order: room, start-of-game abilities, then dealing", () => {
         expect(handsAtChoice).toEqual([[0, 0]]);
         expect(otherPlayer(game).hand.length).toBe(3);
     });
+
+    it("requests other than answering a prompt are refused until the start-of-game decisions are done", async () => {
+        // Players enter the game while atGameStartDecisions runs. A request accepted then acted on a half set-up game
+        // (no character, no ¢ yet), while a replay (rollback) applies it after the whole setup: the rollback then failed.
+        const helper = await import("@/utils/gameRequestHelpers");
+        const game = new Game("setup-order-requests", new GameParameters(() => {}));
+        mockGameSelections(game);
+        game.cardHandler.setupDecks();
+        const started = game.start([
+            { issuer: "P1", character: "b2-isaac", team: Team.Team1 },
+            { issuer: "P2", character: "b2-cain", team: Team.Team2 },
+        ], false);
+        const [p1, p2] = [game.entityHandler.getPlayerById("P1"), game.entityHandler.getPlayerById("P2")];
+        expect(game.isResolvingStartOfGame).toBe(true);
+        await expect(helper.executeGiveCoinsRequest(game, { target: "P2", coins: 1 }, p1)).rejects.toThrow("still being set up");
+        expect(() => helper.executeDeclarePurchaseRequest(game, game.currentPlayer)).toThrow("still being set up");
+        await expect(helper.executeEndTurnRequest(game, p2)).rejects.toThrow("still being set up");
+        await started;
+        expect(game.isResolvingStartOfGame).toBe(false);
+        expect(game.assert.startOfGameResolved(false)).toBe(true);
+        expect(game.players.every((p) => p.coins === 3)).toBe(true);
+    });
 });

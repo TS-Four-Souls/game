@@ -413,7 +413,7 @@ export class TargetBuilder {
         switch(identifier.type) {
             case "card":
                 return possibleTargets.find(t =>
-                    t && (t as Card).jsonAPI.slug === identifier.payload.slug &&
+                    t instanceof Card && t.jsonAPI.slug === identifier.payload.slug &&
                     (identifier.payload.globalId === undefined || t.globalId === identifier.payload.globalId)
                 );
             case "player":
@@ -428,7 +428,7 @@ export class TargetBuilder {
             case "chooseOne":
                 return (possibleTargets as SerializedChooseOne[]).find(t => t && t.description === identifier.payload.description)
             case "cardEffect":
-                return (possibleTargets as CardEffect[]).find(t => t && t.index === identifier.payload.index && t.visualEffectBox.startIndex === identifier.payload.visualEffectBox.startIndex && t.visualEffectBox.endIndex === identifier.payload.visualEffectBox.endIndex);
+                return (possibleTargets as CardEffect[]).find(t => t && t.index === identifier.payload.index && t.visualEffectBox?.startIndex === identifier.payload.visualEffectBox.startIndex && t.visualEffectBox?.endIndex === identifier.payload.visualEffectBox.endIndex);
             case "number":
             case "string":
             case "boolean":
@@ -440,12 +440,12 @@ export class TargetBuilder {
                         target.matches(identifier.payload),
                 );
             case "serializedTranslation":
-                return possibleTargets.find(t => t.key === identifier.payload.key);
+                return possibleTargets.find(t => t && t.key === identifier.payload.key);
             case "null":
                 return possibleTargets.find(t => t === null);
             case "couplePlayerHand":
                 return possibleTargets.find(t => 
-                    typeof t === 'object' && 'player' in t && 'hand' in t &&
+                    t && typeof t === 'object' && t.player && t.hand?.cards &&
                     t.player.slug === identifier.payload.player.slug &&
                     t.player.globalId === identifier.payload.player.globalId &&
                     JSON.stringify(t.hand.cards.map((c: Card) => ({ slug: c.slug, globalId: c.globalId }))) === JSON.stringify(identifier.payload.hand)
@@ -661,8 +661,16 @@ export class TargetBuilder {
                 return toSerializedTranslation("capability.notEnoughLoot");
             }
         }
-        if(s.startsWith("[paid effect] destroy this") && card.eternal)
-            return toSerializedTranslation("capability.cannotDestroyEternal");
+        if(s.startsWith("[paid effect] destroy this")) {
+            // "This" in an ability a card has from another card (Golden Trinket having Pageant Boy's) is the card that
+            // has it: that card is destroyed, and it must still be in play (it may have left play in response).
+            let holder: Card = card;
+            for (let i = 0; i < 10 && holder.tags.grantedTo instanceof Card; i++) holder = holder.tags.grantedTo;
+            if (holder.eternal)
+                return toSerializedTranslation("capability.cannotDestroyEternal");
+            if (holder !== card && !game.cardHandler.isInPlay(holder))
+                return toSerializedTranslation("capability.cannotActivate");
+        }
         if(s.startsWith("[paid effect] give another non-eternal item you control") && player.inPlay.filter(i => i !== card && !i.eternal).length === 0)
             return toSerializedTranslation("capability.noItemToGive");
         

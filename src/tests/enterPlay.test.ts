@@ -17,8 +17,13 @@ beforeEach(async () => {
         monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
         treasureDeck: ["b2-boomerang", "b2-no", "b2-blank_card"],
         playerCount: 2,
+        // A fixed seed: with some seeds the first shop already holds Keeper's Box (the shop then starts expanded,
+        // and obtainCard returns that card), which makes the Keeper's Box tests fail.
+        randomSeed: "enter-play",
     });
     game = s.game;
+    if (game.shop.itemsInShop.some(c => c?.slug === "r-keepers_box"))
+        throw new Error("The seed of enterPlay.test.ts puts Keeper's Box in the first shop: choose another seed.");
     p1 = s.player1;
     p2 = s.player2!;
     game.resetStack();

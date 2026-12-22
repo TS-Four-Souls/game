@@ -104,6 +104,13 @@ export interface AsyncParsedEffect {
 /**
  * Prepares the effect string for parsing by removing markers and unnecessary punctuation (namely, "!"), converting to lowercase, and normalizing numbers.
  */
+/** Whether the controller has a shield of this ability right now ("prevent the first instance ... each turn"). */
+function hasShieldOf(effect: EffectData): boolean {
+    const issuer = effect.issuer;
+    if (!(issuer instanceof Player)) return false;
+    return issuer.temporaryEffects.some(t => t.card.globalId === effect.it.globalId && t.visualEffectBox === effect.visualEffectBox);
+}
+
 function prepareStringForParsing(s: string): string {
     s = s.replace("[Tap Effect] ", ""); 
     s = s.replace("[Paid Effect] ", ""); 
@@ -696,7 +703,8 @@ if (s.startsWith("you may") &&
         const restParsed = effectParser(s.substring("destroy this.".length).trim(), game, selectionOnResolve, youMayEffectHanging);
         return {
             effectFunction: async (data:EffectData): Promise<boolean> => { 
-                const destroyResult = game.cardHandler.destroyCardsOrSouls([data.it]); 
+                // "This" in an ability another card has (Golden Trinket copying 1-Up) is that card, not the copy.
+                const destroyResult = game.cardHandler.destroyCardsOrSouls([active.holderOf(data)]); 
                 if (s.substring("destroy this.".length).trim() === ".")
                     return destroyResult;
                 if(destroyResult)
@@ -1041,7 +1049,7 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "put a non-event monster card in discard in a monster slot not being attacked":
             return { effectFunction: active.putMonstersFromDiscardIntoSlotsEffect(game, 1), targetSelectors: selectXCardsFromDiscard(game, "monster", 1, 1, (card) => card instanceof MonsterCard && !card.isEvent) };
         case "choose a shop item. this gains the abilities of that item till end of turn":
-            return { effectFunction: passive.gainAbilitiesUntilEffect(game, "on:turn:end", selectShopItem(game)[0]!, false), targetSelectors: selectShopItem(game) };
+            return { effectFunction: passive.gainAbilitiesUntilEffect(game, "till:turn:end", selectShopItem(game)[0]!, false), targetSelectors: selectShopItem(game) };
         case "choose a shop item. this gains the abilities of that item till the start of your next turn. recharge this":
             return { effectFunction: passive.gainAbilitiesUntilEffect(game, "on:turn:start", selectShopItem(game)[0]!, true), targetSelectors: selectShopItem(game) };
         case "they give you a loot card. reveal it":
@@ -1187,7 +1195,7 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "recharge an item you control":
             return { effectFunction: active.rechargeItemsEffect(game, selectionOnResolve, youMayEffectHanging, selectItemYouControl(game)[0]), targetSelectors: selectItemYouControl(game) };
         case "look at the top x cards of the treasure deck. gain x of them, then put the rest on the bottom of the deck in a random order":
-            return logic.noTargetEffect(active.lookXtreasuresGainY(game, 7, 2));
+            return logic.noTargetEffect(active.lookXtreasuresGainY(game, nr.nextNumber(), nr.nextNumber()));
         case "you may put the top card of a deck into discard":
             youMayEffectHanging[0] = true;
             return { effectFunction: active.discardTopOfDeckEffect(game, youMayEffectHanging), targetSelectors: selectDeck(game) };
@@ -1371,7 +1379,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "while this has x+ counters on it, it has -x [dc]":
             const countersMin = nr.nextNumber();
             const DCsub = nr.nextNumber();
-            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], -DCsub, (entity: Entity, card: Card) => card.counters.value("normal") >= countersMin, ["on:counter:modified"], game, false));
+            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], -DCsub, (entity: Entity, card: Card) => card.counters.value("normal") >= countersMin, ["on:counter:modified"], game, false, false));
         case "players can be attacked and have x+ [dc]":
             return logic.noTargetSyncEffect(room.otherPlayersAreAttackableEffect(game, nr.nextNumber()));
         case "players can be attacked till end of turn. they have x+ [dc] for the attack":
@@ -1434,9 +1442,10 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
                     [game.entityHandler.addAttack.bind(game.entityHandler)],
                     nr.nextNumber(),
                     (entity: Entity, card: Card) => entity instanceof Player && entity.inPlay.filter((item) => !item.isEternal() && item !== card).length === 0,
-                    ["on:enter:play:after", "on:item:destroyed", "on:item:removed:after", "on:card:copy:changed"],
+                    ["on:enter:play:after", "on:item:destroyed", "on:item:removed:after", "on:card:copy:changed", "on:card:eternal:changed"],
                     game,
-                    false
+                    false,
+                    false, // any player: others can change it too
                 ));
         case "while you control x or more non-eternal items, monsters have x [dc] on your turn":
             {
@@ -1446,7 +1455,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
                         [game.entityHandler.addDCToEachMonster.bind(game.entityHandler)],
                         dcMod,
                         (entity: Entity, card: Card) => entity instanceof Player && entity === game.currentPlayer && entity.inPlay.filter((item) => !item.isEternal() && item !== card).length >= minItems,
-                        ["on:enter:play:after", "on:item:destroyed", "on:item:removed:after", "on:card:copy:changed", "on:turn:start", "till:turn:end"],
+                        ["on:enter:play:after", "on:item:destroyed", "on:item:removed:after", "on:card:copy:changed", "on:card:eternal:changed", "on:turn:start", "till:turn:end"],
                         game,
                         false,
                         false // re-evaluate on other players' turns too, so the modifier is removed when it's not your turn.
@@ -1459,7 +1468,8 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
                     (entity: Entity, card: Card) => entity.card.counters.counterOwned.length > 0,
                     ["on:counter:modified"],
                     game,
-                    false
+                    false,
+                    false, // any player: others can change it too
                 ));
         case "this gains x [atk]":
         case "x [atk]":
@@ -1518,6 +1528,8 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
                     ["on:coin:gained:after", "on:coin:lost:after", "on:coin:given"],
                     game,
                     false,
+                    // Any of these events: "on:coin:given" is issued by the giver, also when you receive ¢ (given or stolen).
+                    false,
                 ));
         }
         case "each player rolls x times-\neach player who rolls the highest sum or tied for it gains x treasure.\neach player who rolls the lowest sum or tied for it dies. each player gains x¢":
@@ -1531,7 +1543,8 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
                     (entity: Entity) => entity instanceof Player && entity.hand.length === lootCount,
                     ["on:loot:added:after", "on:loot:removed:after"],
                     game,
-                    false
+                    false,
+                    false, // any player: others can change it too
                 ));
         }
         case "each player who controls a character named johnny loots x":
@@ -1575,17 +1588,26 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
                     game,
                     "issuer",
                 ));
-        case "prevent the first instance of combat damage you would take each turn":
+        case "prevent the first instance of combat damage you would take each turn": {
+            // A static ability: as the turn starts (or as it applies, entering play or changing control), its controller
+            // has a shield until their first instance of combat damage this turn, prevented or not (noteDamageInstance).
+            // One at a time: a shield of this ability still there (entering play before the first turn starts, a
+            // starting item) is kept; a shield removed with its abilities (a change of control and back) is made again.
             return logic.noTargetSyncEffect(passive.onAnyEventEffect("on:turn:start", [], game, s, (effect: EffectData) => {
-                if (effect.issuer.damageTakenThisTurn.filter((damage) => damage.with instanceof DiceRoll).length === 0){
-                    passive.preventNextDamageUpToEffect(INFINITY, game, "combat", true)(effect);
-                }
+                if (hasShieldOf(effect) || effect.issuer.hadDamageInstanceThisTurn(source => source instanceof DiceRoll)) return false;
+                passive.preventNextDamageUpToEffect(INFINITY, game, "combat", true)(effect);
                 return false;
-        }, false, true));
-        case "prevent the first instance of damage you would take each turn":
-            return logic.noTargetSyncEffect(passive.onAnyEventEffect("on:turn:start", [passive.preventNextDamageUpToEffect(INFINITY, game, "any")], game, s, (effect: EffectData) => {
-                return effect.issuer.damageTakenThisTurn.length === 0;
-        }, false, true));
+            }, false, true));
+        }
+        case "prevent the first instance of damage you would take each turn": {
+            // As above, for any damage: the shield is there as the turn starts, without the stack (damage dealt in
+            // response to a trigger would otherwise be the first instance, unprevented).
+            return logic.noTargetSyncEffect(passive.onAnyEventEffect("on:turn:start", [], game, s, (effect: EffectData) => {
+                if (hasShieldOf(effect) || effect.issuer.hadDamageInstanceThisTurn()) return false;
+                passive.preventNextDamageUpToEffect(INFINITY, game, "any", true)(effect);
+                return false;
+            }, false, true));
+        }
         case "at the start of each turn or each time this deals combat damage, the active player deals x damage to a player chosen at random":
             return logic.noTargetSyncEffect(passive.atStartAndDamageGivenDealDamageToRandomPlayerEffect(nr.nextNumber(), game));
         case "your death penalty item is chosen at random":
@@ -1731,7 +1753,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "till end of turn, if a player would roll a x or x, it becomes a x instead":
             return logic.noTargetSyncEffect(passive.changeRollToXIfItIsXEffect(game, [nr.nextNumber(), nr.nextNumber()], nr.nextNumber()));
         case "the first shop item a player purchases this turn costs x¢":
-            return logic.noTargetSyncEffect(passive.nextShopItemThisTurnCosts(game, nr.nextNumber()));
+            return logic.noTargetSyncEffect(passive.nextShopItemThisTurnCosts(game, nr.nextNumber(), true));
         case "the next shop item you purchase this turn costs x¢":
             return logic.noTargetSyncEffect(passive.nextShopItemThisTurnCosts(game, nr.nextNumber()));
         case "recharge up to x other items in play":
@@ -1769,19 +1791,19 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             const nbSouls1 = nr.nextNumber();
             const nbSouls2 = nr.nextNumber();
             const atkBonus = nr.nextNumber();
-            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], atkBonus, (entity: Entity) => entity instanceof Player && [nbSouls1, nbSouls2].includes(entity.totalSouls), ["on:soul:gained", "on:soul:removed", "on:character:set"], game, true));
+            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], atkBonus, (entity: Entity) => entity instanceof Player && [nbSouls1, nbSouls2].includes(entity.totalSouls), ["on:soul:gained", "on:soul:removed", "on:character:set"], game, true, false));
         case "if you control x+ souls, you have x [atk] instead":
             const nbSouls = nr.nextNumber();
             const atk = nr.nextNumber();
-            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], atk, (entity: Entity) => entity instanceof Player && entity.totalSouls >= nbSouls, ["on:soul:gained", "on:soul:removed", "on:character:set"], game, true));
+            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], atk, (entity: Entity) => entity instanceof Player && entity.totalSouls >= nbSouls, ["on:soul:gained", "on:soul:removed", "on:character:set"], game, true, false));
         case "when you control x or x souls, you have x [atk] . if you control x+ souls, you have x [atk] instead":
             const _nbSouls1 = nr.nextNumber();
             const _nbSouls2 = nr.nextNumber();
             const _atkBonus = nr.nextNumber();
             const _nbSouls = nr.nextNumber();
             const _atk = nr.nextNumber();
-            const eff1 =  passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], _atkBonus, (entity: Entity) => entity instanceof Player && [_nbSouls1, _nbSouls2].includes(entity.totalSouls), ["on:soul:gained", "on:soul:removed", "on:character:set"], game, true);
-            const eff2 =  passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], _atk, (entity: Entity) => entity instanceof Player && entity.totalSouls >= _nbSouls, ["on:soul:gained", "on:soul:removed", "on:character:set"], game, true);
+            const eff1 =  passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], _atkBonus, (entity: Entity) => entity instanceof Player && [_nbSouls1, _nbSouls2].includes(entity.totalSouls), ["on:soul:gained", "on:soul:removed", "on:character:set"], game, true, false);
+            const eff2 =  passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], _atk, (entity: Entity) => entity instanceof Player && entity.totalSouls >= _nbSouls, ["on:soul:gained", "on:soul:removed", "on:character:set"], game, true, false);
             return logic.noTargetSyncEffect(active.combineSyncEffectFunctions([eff1, eff2]));
         case "when this would deal combat damage to the active player, prevent it, then this deals x damage to a player chosen at random":
             return logic.noTargetSyncEffect(passive.preventDamageToCurrentPlayerAndDealToRandomPlayerEffect(game, nr.nextNumber()));
@@ -1790,7 +1812,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "while this has x counters on it, you have x [atk]":
             const counters = nr.nextNumber();
             const atkBonus2 = nr.nextNumber();
-            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], atkBonus2, (entity: Entity, card: Card) => card.counters.value("normal") === counters, ["on:counter:modified"], game, false));
+            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], atkBonus2, (entity: Entity, card: Card) => card.counters.value("normal") === counters, ["on:counter:modified"], game, false, false));
         case "each time the active player deals damage to this, they roll-\nx-x: they take x damage.\nx-x: each player takes x damage.\nx-x: this takes x damage":
             return logic.noTargetSyncEffect(monster.OnDamageByActivePlayerRollDealDamageEffect(game, nr.numbers));
         case "gain ¢ equal to the number of counters on this":
@@ -1839,14 +1861,26 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), game, "issuer"));
         case "choose a player.\nthey gain x [hp] till end of turn":
             return { effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), game, "next"), targetSelectors: selectPlayer(game) };
-        case "choose a player.\nthey gain x [atk] and x [hp] till end of turn":
-            return { effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler), game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), game, "next"), targetSelectors: selectPlayer(game) };
-        case "choose a player.\nthey gain x [atk] and x to dice rolls till end of turn":
-            return { effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler), game.entityHandler.addDiceModifier.bind(game.entityHandler)], nr.nextNumber(), game, "next"), targetSelectors: selectPlayer(game) };
-        case "choose a player.\nthey gain x [atk] till end of turn and may attack an additional time this turn":
-            return { effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler), game.entityHandler.addAttackThisTurn.bind(game.entityHandler)], nr.nextNumber(), game, "next"), targetSelectors: selectPlayer(game) };
+        // Each number is its own (Magic Marker can change one of them): the adders scale an amount of 1 (and -1 as it ends).
+        case "choose a player.\nthey gain x [atk] and x [hp] till end of turn": {
+            const atk = nr.nextNumber(), hp = nr.nextNumber();
+            const eh = game.entityHandler;
+            return { effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), (e, v, c) => eh.addHealth(e, v * hp, c)], 1, game, "next"), targetSelectors: selectPlayer(game) };
+        }
+        case "choose a player.\nthey gain x [atk] and x to dice rolls till end of turn": {
+            const atk = nr.nextNumber(), dice = nr.nextNumber();
+            const eh = game.entityHandler;
+            return { effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), (e, v, c) => eh.addDiceModifier(e, v * dice, c)], 1, game, "next"), targetSelectors: selectPlayer(game) };
+        }
+        case "choose a player.\nthey gain x [atk] till end of turn and may attack an additional time this turn": {
+            // One additional attack whatever x is (x read as the number of attacks gave two with "+2 [ATK]").
+            const atk = nr.nextNumber();
+            const eh = game.entityHandler;
+            return { effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), eh.addAttackThisTurn.bind(eh)], 1, game, "next"), targetSelectors: selectPlayer(game) };
+        }
         case "you have x [hp] while this has a counter on it":
-            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), (player, card) => card.counters.value("normal") > 0, ["on:counter:modified"], game, false ));
+            return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), (player, card) => card.counters.value("normal") > 0, ["on:counter:modified"], game, false,
+                /* any player's counter change: another player can put or remove a counter on this */ false));
         case "choose a player. prevent the next x damage they would take this turn. till end of turn, when that player dies, deal x damage to each player other than that player and you":
             return { effectFunction: passive.preventDamageAndDealOnDeathEffect(game, nr.nextNumber(), nr.nextNumber()), targetSelectors: selectAlivePlayer(game) };
         case "you have x to attack rolls":
@@ -2392,7 +2426,7 @@ function parseSplittedEffect(s: string, game: Game, nr: NumberRobustString, sele
     if(s.includes(", then") 
         && s !== "they give you half of their ¢ and loot cards rounded down, then gives you an item."
         && s !== "choose a monster being attacked. heal that monster to full [hp] , then deal damage equal to the number of [hp] healed in this way to another monster. if it's not your turn, cancel the attack and the active player may make an additional attack this turn."
-        && s !== "when this would deal combat damage to the active player, prevent it, then this deals 1 damage to a player chosen at random."
+        && nr.normalizedMasked !== "when this would deal combat damage to the active player, prevent it, then this deals x damage to a player chosen at random"
         && !s.startsWith("the player attacking this gains its reward, then you flip it.")
         ){
         const [first, ...rest] = s.split(", then");

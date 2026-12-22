@@ -104,16 +104,46 @@ export function otherPlayersAreAttackableEffect(game: Game, evasion: number, onl
     return (data: EffectData) => {
         let offTurnStart: (() => void) | null = null;
         let offTurnEnd: (() => void) | null = null;
-        if(!onlyIssuerCanAttack || game.currentPlayer === data.issuer)
+        // Applies now (only on its controller's turn if onlyIssuerCanAttack), till its turn end.
+        let active = !onlyIssuerCanAttack || game.currentPlayer === data.issuer;
+        if(active)
             for(const player of game.players) {
                 if(player !== game.currentPlayer && condition(player)) {
                     game.entityHandler.makePlayerAttackable(player, evasion, data.cardAndBox);
                 }
             }
         game.entityHandler.makePlayerUnattackable(game.currentPlayer, data.cardAndBox);
+        // The condition may change during the turn (Backstabber: "players who control more souls than you"): the
+        // players it applies to are checked again each time a soul is gained or lost.
+        const refresh = (): void => {
+            if(!active) return;
+            for(const player of game.players) {
+                if(player !== game.currentPlayer && condition(player))
+                    game.entityHandler.makePlayerAttackable(player, evasion, data.cardAndBox);
+                else
+                    game.entityHandler.makePlayerUnattackable(player, data.cardAndBox);
+            }
+        };
+        let offSoulGained: (() => void) | null = game.emitter.on("on:soul:gained", refresh);
+        let offSoulRemoved: (() => void) | null = game.emitter.on("on:soul:removed", refresh);
+        const offSouls = (): void => {
+            offSoulGained?.();
+            offSoulGained = null;
+            offSoulRemoved?.();
+            offSoulRemoved = null;
+        };
 
         offTurnStart = game.emitter.on("on:turn:start", (eventData) => {
-            if(onlyIssuerCanAttack && eventData.eventIssuer !== data.issuer) return;
+            if(onlyIssuerCanAttack && eventData.eventIssuer !== data.issuer) {
+                // Entered play as its controller's turn was ending (after "on:turn:end"): it ends now at the latest.
+                if(active) {
+                    active = false;
+                    for(const player of game.players)
+                        game.entityHandler.makePlayerUnattackable(player, data.cardAndBox);
+                }
+                return;
+            }
+            active = true;
             for(const player of game.players) {
                 if(player !== game.currentPlayer && condition(player)) {
                     game.entityHandler.makePlayerAttackable(player, evasion, data.cardAndBox);
@@ -125,12 +155,15 @@ export function otherPlayersAreAttackableEffect(game: Game, evasion: number, onl
         {
             offTurnEnd = game.emitter.on("on:turn:end", (eventData) => {
                 if(eventData.eventIssuer !== data.issuer) return;
+                active = false;
                 for(const player of game.players)
                     game.entityHandler.makePlayerUnattackable(player, data.cardAndBox);
             });
         }
         if(tillEndOfTurn)
             offTurnEnd = game.emitter.on("till:turn:end", (eventData) => {
+                active = false;
+                offSouls();
                 offTurnStart?.();
                 offTurnStart = null;
                 offTurnEnd?.();
@@ -139,16 +172,20 @@ export function otherPlayersAreAttackableEffect(game: Game, evasion: number, onl
                     game.entityHandler.makePlayerUnattackable(player, data.cardAndBox);
                 }
             });
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offTurnStart?.();
-            offTurnStart = null;
-            offTurnEnd?.();
-            offTurnEnd = null;
-            for(const player of game.players) {
-                game.entityHandler.makePlayerUnattackable(player, data.cardAndBox);
-            }
-        });
+        // A static ability (a room's "on your turn ...") ends with its card. "Till end of turn" (The Nail's ↷) is a
+        // continuous effect of a resolved ability: it lasts till then even if the card changes control or leaves play.
+        if(!tillEndOfTurn)
+            data.it.cleaners.push(() => {
+                active = false;
+                offSouls();
+                offTurnStart?.();
+                offTurnStart = null;
+                offTurnEnd?.();
+                offTurnEnd = null;
+                for(const player of game.players) {
+                    game.entityHandler.makePlayerUnattackable(player, data.cardAndBox);
+                }
+            });
         return true;
     }
 }
@@ -204,19 +241,21 @@ export function cheaperShopItemsEffect(game: Game, discount: number): SyncEffect
     return (data: EffectData) => {
         let offTurnStart: (() => void) | null = null;
         let offEndTurn: (() => void) | null = null;
-        game.currentPlayer.priceModifier -= discount;
-        let active: boolean = true;
-        offTurnStart = game.emitter.on("on:turn:start", (eventData) => {
-            if(active) return;
-            active = true;
-            game.currentPlayer.priceModifier -= discount;
+        // The player who has the discount now: it is given back to them only (removed between two turns, the
+        // room must not make the next player's items more expensive).
+        let appliedTo: Player | null = game.currentPlayer;
+        appliedTo.priceModifier -= discount;
+        const remove = (): void => {
+            if (appliedTo) appliedTo.priceModifier += discount;
+            appliedTo = null;
+        };
+        offTurnStart = game.emitter.on("on:turn:start", () => {
+            if(appliedTo) return;
+            appliedTo = game.currentPlayer;
+            appliedTo.priceModifier -= discount;
         });
 
-        offEndTurn = game.emitter.on("till:turn:end", (eventData) => {
-            if(!active) return;
-            active = false;
-            game.currentPlayer.priceModifier += discount;
-        });
+        offEndTurn = game.emitter.on("till:turn:end", remove);
 
         // Store cleanup function on the card for when it's removed/destroyed
         data.it.cleaners.push(() => {
@@ -224,9 +263,7 @@ export function cheaperShopItemsEffect(game: Game, discount: number): SyncEffect
             offTurnStart = null;
             offEndTurn?.();
             offEndTurn = null;
-            game.currentPlayer.priceModifier += discount;
-            active = false;
-
+            remove();
         });
         return true;
     };
@@ -241,8 +278,8 @@ export function lookAtTopNOnAttackEffect(game: Game, n: number): SyncEffectFunct
                 return; // Not the current player, ignore
             }
             const effect = async (effectData: EffectData): Promise<boolean> => { 
-                const topN = game.decks.monster.drawSeveral(n);
-                const order = (await data.selectAndRecord(game, game.currentPlayer, n, n, topN, toSerializedTranslation("pending.lookAtTopCardsOfMonsterDeck", { value: n }), data.serializedCardAndBox, false, false)).selected as MonsterCard[];
+                const topN = game.decks.monster.takeTopToLook(n);
+                const order = (await data.selectAndRecord(game, game.currentPlayer, topN.length, topN.length, topN, toSerializedTranslation("pending.lookAtTopCardsOfMonsterDeck", { value: n }), data.serializedCardAndBox, false, false)).selected as MonsterCard[];
                 for(let i = order.length - 1; i >= 0; i--) {
                     game.decks.monster.addTopPosition(order[i]!);
                 }
@@ -601,25 +638,34 @@ export function skipNextTurnOnSoulGainEffect(game: Game): SyncEffectFunction {
 export function canBeAttackedEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         const card = data.it;
-        if(card.json.stats === undefined)
-        {
-            throw new GameError("Expected card stats to be defined for canBeAttackedEffect.",
-                toSerializedTranslation("error.behaviorError", { error: "Expected card stats to be defined for canBeAttackedEffect." })
-            );
-        }
-        const { healthPoints, attackPoints, evasionPoints } = card.json.stats;
+        // The card's stats, or those of the side this ability is printed on: a card that gained another card's abilities
+        // and kept its own (The Revenant gaining Possession's: it shows Possession, which has no stats).
+        const stats = card.json.stats ?? card.flipData?.stats;
+        const { healthPoints, attackPoints, evasionPoints } = stats ?? {};
+        // Without stats it can't be attacked: never an error while abilities are subscribed (it would stop the effect
+        // that subscribes them midway, e.g. Cow on a Trash Farm, and lose cards).
         if(healthPoints === undefined || attackPoints === undefined || evasionPoints === undefined)
-            throw new GameError("Expected all card stats to be defined for canBeAttackedEffect.",
-                toSerializedTranslation("error.behaviorError", { error: "Expected all card stats to be defined for canBeAttackedEffect." })
-            );
-        card.entity = new Animated(card, card.slug, attackPoints, healthPoints, evasionPoints);
-        card.entity.attackable = true;
-        game.entityHandler.addAnimated(card.entity as Animated);
+            return false;
+        const remove = (entity: Animated): void => {
+            game.entityHandler.removeAnimated(entity);
+            entity.attackable = false;
+            if (card.entity === entity) card.entity = undefined;
+        };
+        // A change of control isn't leaving play (rules): the same attackable object stays, with its damage and in the
+        // combat it is in. Its abilities are subscribed again for the new controller, which finds it kept.
+        const kept = card.tags.controlChangeCleanup as (() => void) | undefined;
+        if (kept !== undefined && card.entity instanceof Animated)
+            delete card.tags.controlChangeCleanup;
+        else {
+            card.entity = new Animated(card, card.slug, attackPoints, healthPoints, evasionPoints);
+            card.entity.attackable = true;
+            game.entityHandler.addAnimated(card.entity as Animated);
+        }
+        const entity = card.entity as Animated;
         card.cleaners.push(() => {
-            if(!card.entity) return;
-            game.entityHandler.removeAnimated(card.entity as Animated);
-            card.entity!.attackable = false;
-            card.entity = undefined;
+            if (card.entity !== entity) return;
+            if (card.tags.changingControl === true) { card.tags.controlChangeCleanup = () => remove(entity); return; }
+            remove(entity);
         });
         return true;
     };
@@ -669,12 +715,11 @@ export function makeAnAttackRollAfterEachAttackRollEffect(game: Game): SyncEffec
             addPassiveEffectToStack(game, effect, data, "You must make an attack roll against this after each attack roll the active player makes this attack.");
         });
 
+        // Rules, continuous effects: it lasts till the combat ends, even if the card whose ability created it (e.g. Sibling
+        // Rivalry) changes control or leaves play meanwhile (so it isn't one of the card's cleaners).
         offCombatEnd = game.emitter.on("on:combat:end", (eventData) => {
             unsubscribe();
         });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(unsubscribe);
         return true;
     };
 }
@@ -811,7 +856,7 @@ export function payHpForTreasureBoostEffect(game: Game, hpAfterPay: number, trea
                             }
                     });
 
-                    offTurnEnd = game.emitter.on("on:turn:end", (eventData) => {
+                    offTurnEnd = game.emitter.on("till:turn:end", (eventData) => {
                         offMonsterDeath?.();
                         offMonsterDeath = null;
                         offTurnEnd?.();

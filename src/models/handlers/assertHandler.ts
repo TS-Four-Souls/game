@@ -135,6 +135,19 @@ export class AssertHandler {
     return this.game.turnHandler.round;
   }
 
+  /**
+   * Requests other than answering a prompt wait for the end of the start-of-game decisions: a replay applies them
+   * after the whole setup (starting resources, first turn), so accepting them earlier would desync rollbacks.
+   */
+  startOfGameResolved(shouldThrow: boolean = true): Capability {
+    if (this.game.isResolvingStartOfGame) {
+      if (shouldThrow)
+        throw new GameError("The game is still being set up.", toSerializedTranslation("error.gameNotStarted"));
+      return toSerializedTranslation("error.gameNotStarted");
+    }
+    return true;
+  }
+
   gameNotStarted(shouldThrow: boolean = true): Capability {
     if (this.game.turnHandler.isInitialized) {
       if (shouldThrow) {

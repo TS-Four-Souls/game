@@ -9,6 +9,7 @@ import type {
   SetGameParameterRequest,
   DeckName,
 } from "@/shared/api";
+import { isParameterKey } from "@/shared/api";
 import { toSerializedTranslation } from "@/utils/translation";
 import type { Card, CharacterCard, DeckType } from "./cards";
 import { FORBIDDEN_PREFIXES } from "@/utils/loadCards";
@@ -43,6 +44,10 @@ class NumericGameParameter {
       this._max,
     );
     this.onChange();
+  }
+
+  get initialValue(): number {
+    return this._initialValue;
   }
 
   get min(): number {
@@ -113,10 +118,20 @@ class DeckParameter {
     }
   }
 
+  /** Whether the counts are the ones resetCardCounts gives (no card count was customised). */
+  get hasStandardCounts(): boolean {
+    return this._cards.every(
+      (card) =>
+        card.param.value ===
+        (this._filter(card.card) ? card.param.initialValue : 0),
+    );
+  }
+
   setExpansionEnabled(prefix: string, enabled: boolean): void {
     for (const card of this._cards) {
       if (!card.card.slug.startsWith(prefix)) continue;
-      if (enabled) {
+      // Same as resetCardCounts: cards the filter excludes (e.g. too many players needed) stay out.
+      if (enabled && this._filter(card.card)) {
         card.param.reset(false);
       } else {
         card.param.value = 0;
@@ -169,7 +184,17 @@ class DeckParameter {
 
   /** Apply a deck configuration: set counts for provided cards and recompute total */
   applyDeckConfig(cards: DeckConfigCard[]): void {
-    for (const c of cards) {
+    // Saved settings are untrusted JSON.
+    if (!Array.isArray(cards)) return;
+    cards = cards.filter((c) => c && typeof c === "object" && typeof c.slug === "string");
+    // Counts are clamped one card at a time against the running total: apply the decreases first,
+    // so that a legal configuration isn't clamped because an increase came before a decrease.
+    const current = (slug: string) =>
+      this._cards.find((x) => x.card.slug === slug)?.param.value ?? 0;
+    const ordered = cards.toSorted(
+      (a, b) => a.count - current(a.slug) - (b.count - current(b.slug)),
+    );
+    for (const c of ordered) {
       this.setCardParameter(c.slug, c.count, false);
     }
     this.onChange();
@@ -710,6 +735,10 @@ export class GameParameters {
   ): void {
     for (const key in json) {
       if (!json.hasOwnProperty(key)) continue;
+      // Saved settings are untrusted JSON: only known parameters holding an object are read.
+      if (!isParameterKey(key)) continue;
+      const entry = (json as any)[key];
+      if (!entry || typeof entry !== "object") continue;
       if (key === "decksConfig") {
         const decks = (json as any).decksConfig as DeckConfig;
         // Apply flags first: expansion toggles restore that expansion's default
@@ -894,6 +923,24 @@ export class GameParameters {
     this.bsoul.reset();
     this.room.reset();
     this._deckMode = "standard";
+  }
+
+  /**
+   * Loads settings saved by a player (toJson output). They always list every card count, so the deck
+   * mode is not known: it is custom when some count differs from the standard deck, which keeps
+   * those counts when the player count changes (setPlayerCount resets standard decks only).
+   */
+  loadSavedSettings(json: GameParametersJson): void {
+    this.loadFromJson(json);
+    const decks = [
+      this.character,
+      this.monster,
+      this.treasure,
+      this.loot,
+      this.bsoul,
+      this.room,
+    ];
+    if (decks.some((deck) => !deck.hasStandardCounts)) this._deckMode = "custom";
   }
 
   setPlayerCount(count: number): void {

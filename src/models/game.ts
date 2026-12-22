@@ -81,6 +81,8 @@ export class Game {
   private _historicHandler: HistoricHandler = new HistoricHandler(this);
   private _gameOver: boolean = false;
   private _isWon: boolean = false;
+  private _settingUpStart: boolean = false;
+  private _playerRequestsInFlight: number = 0;
   private _turnStep: TurnStep = "settingUp";
   /** Turn whose start-of-turn steps (recharge, start triggers, loot step) may still proceed. */
   private _turnStructureTurnId: number = -1;
@@ -490,6 +492,13 @@ export class Game {
           this.dispatch();
           return;
         }
+        // The roll left the stack meanwhile (e.g. its attack was cancelled while a "would roll" trigger
+        // resolved): it doesn't resolve, and the top of the stack is something else.
+        if (this.stack.peek() !== elem)
+        {
+          this.dispatch();
+          return;
+        }
         this.stack.resolve();
         this.emit("on:roll:modifier", { eventIssuer: elem.issuer, diceRoll: elem });
         
@@ -572,7 +581,10 @@ export class Game {
         this
       );
     }
-  } 
+    // The characters were set before the win condition listened: their souls (e.g. The Lost) count from the start.
+    for (const player of this.players)
+      this.checkWinCondition(player);
+  }
   /**
    * Select character cards when eternal should also be displayed. This is used for the mulliganCharacters method, as well as for the clicket effect.
    * @param game 
@@ -622,7 +634,27 @@ export class Game {
     return;
   }
 
+  private _gameStartEventsSent = false;
+  /** "As the game starts" has happened (on:game:start:before and on:game:start were sent): those abilities are spent. */
+  get gameStartEventsSent(): boolean {
+    return this._gameStartEventsSent;
+  }
+
+  /** While the start-of-game decisions run (atGameStartDecisions), only the prompts they open can be answered. */
+  get isResolvingStartOfGame(): boolean {
+    return this._settingUpStart;
+  }
+
   async atGameStartDecisions(): Promise<void> {
+    this._settingUpStart = true;
+    try {
+      await this.startOfGameDecisions();
+    } finally {
+      this._settingUpStart = false;
+    }
+  }
+
+  private async startOfGameDecisions(): Promise<void> {
     // Rulebook setup order: the starting room's "when this enters play" abilities resolve immediately (no one has priority
     // during setup), then the characters' start-of-game abilities, and only then are loot and ¢ dealt.
     await this.resolveEntireStack();
@@ -632,6 +664,7 @@ export class Game {
     this.assignColorsToPlayers();
     this.entityHandler.healEveryone();
     this.emit("on:game:start", {}); // Eden starting item choice
+    this._gameStartEventsSent = true;
     await this.awaitPromises();
     this.dealStartingResources();
     if(this.gameParameters.miniDraft.value)
@@ -730,6 +763,7 @@ export class Game {
     this._selectionHandler.resetPendingSelections();
     this._stackSubsetCallbacks = [];
     this._isWon = false;
+    this._settingUpStart = false;
     this._turnStep = "settingUp";
     this._turnStructureTurnId = -1;
   }
@@ -960,6 +994,42 @@ export class Game {
    */
   addToHistory(entry: HistoricEntry): void {
     this._historicHandler.addToHistory(entry);
+  }
+
+  /**
+   * Runs a player request (network) once the requests in progress have settled, as the replay of a rollback runs them:
+   * one after the other. The game never waits on a timer, so a request still in progress after a macrotask is waiting
+   * for a prompt answer: then only answers are accepted (pending selection). Otherwise a request sent right after an
+   * answer (same tick) acted on the state of a half-resolved effect, and the replay (which completes it first) diverged.
+   */
+  async runPlayerRequest<T>(request: () => T | Promise<T>): Promise<T> {
+    if (!this.isSettled(false))
+      await this.waitUntilSettled(false); // not awaited when settled: the request starts at once, before any other
+    if (this._playerRequestsInFlight > 0)
+      this.assert.noPendingSelection();
+    this._playerRequestsInFlight++;
+    try {
+      return await request();
+    } finally {
+      this._playerRequestsInFlight--;
+    }
+  }
+
+  /**
+   * Waits until the player requests in progress (and, with startOfGame, the start-of-game decisions) are done or wait
+   * for a prompt answer. Rollback and save cut the logs there: in between, an answer could be recorded while the prompt
+   * it lets open next is not yet (the replay would then wait for an answer the logs don't have).
+   */
+  async waitUntilSettled(startOfGame: boolean = true): Promise<void> {
+    for (let waited = 0; !this.isSettled(startOfGame); waited++) {
+      if (waited >= 1000)
+        throw new GameError("The previous request is still in progress.", toSerializedTranslation("error.behaviorError", { error: "The previous request is still in progress." }));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  private isSettled(startOfGame: boolean): boolean {
+    return !(this._playerRequestsInFlight > 0 || (startOfGame && this._settingUpStart)) || this.hasPendingSelections;
   }
 
   /**

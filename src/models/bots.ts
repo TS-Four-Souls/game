@@ -140,8 +140,16 @@ export class PurchaseAction extends Action {
         this._index = index;
     }
 
+    /** Feasible when any shop item or the top of the treasure deck can be purchased (e.g. an empty shop): picks one when the current index can't be. */
     isFeasible(game: Game): boolean {
-        return game.actions.canPurchase(this.me, this._index, false) === true;
+        if (game.actions.canPurchase(this.me, this._index, false) === true)
+            return true;
+        const choices = [...game.shop.itemsInShop.keys(), "top" as const].filter(i => game.actions.canPurchase(this.me, i, false) === true);
+        if (choices.length === 0)
+            return false;
+        // Not game.random: the bot's choices must not draw from the game's generator (a replay wouldn't draw the same).
+        this._index = choices[Math.floor(Math.random() * choices.length)]!;
+        return true;
     }
 }
 

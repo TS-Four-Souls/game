@@ -1,4 +1,4 @@
-import { ActionType, Bot } from "@/models/bots";
+import { Bot } from "@/models/bots";
 import type { Player } from "@/models/entities/player";
 import { Game } from "@/models/game";
 import { GameParameters } from "@/models/gameParameters";
@@ -6,6 +6,7 @@ import { TargetBuilder } from "@/models/targetBuilder";
 import * as helper from "@/utils/gameRequestHelpers";
 import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
 import { afterEach, describe, expect, it } from "bun:test";
+import { idle, sendRandomRequest } from "./simulationHelpers";
 
 /**
  * Plays random games the way the server does: every action goes through the logged request helpers,
@@ -17,8 +18,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 const seedrandom = require("seedrandom");
 
-const SEEDS = ["rollback-0", "rollback-1", "rollback-2", "rollback-3"];
-const STEPS = 300;
+// FUZZ_ROLLBACK=n: n other seeds instead (FUZZ_OFFSET changes them; FUZZ_CHEATS adds cheat requests, see simulationHelpers).
+const SEEDS = process.env.FUZZ_ROLLBACK
+  ? Array.from({ length: Number(process.env.FUZZ_ROLLBACK) }, (_, i) => `rollback-${process.env.FUZZ_OFFSET ?? "x"}-${i}`)
+  : ["rollback-0", "rollback-1", "rollback-2", "rollback-3"];
+const STEPS = Number(process.env.FUZZ_STEPS ?? 300);
 const ROLLBACK_PROBABILITY = 0.03;
 const SAVE_DURING_PROMPT_PROBABILITY = 0.1;
 
@@ -26,10 +30,6 @@ const originalMathRandom = Math.random;
 const originalRandomUUID = crypto.randomUUID;
 const originalConsole = { log: console.log, warn: console.warn, error: console.error };
 
-// Let chained timers (e.g. the loot step's setTimeout) drain, as when players take time between requests.
-const idle = async () => {
-  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-};
 
 function silenceConsole(): void {
   console.log = () => {};
@@ -128,82 +128,6 @@ async function simulate(seed: string, sharedUser: boolean): Promise<{ rollbacks:
   return { rollbacks, savesDuringPrompt };
 }
 
-/** Sends one request through the same helpers as the socket endpoints. Requests that may wait for a selection are not awaited. */
-async function sendRandomRequest(
-  game: Game,
-  me: Player,
-  action: any,
-  rng: () => number,
-  pick: <T>(array: T[]) => T,
-  sharedUser: boolean,
-  ignoreRejection: (promise: Promise<unknown>) => void,
-): Promise<void> {
-  const extra = rng();
-  if (extra < 0.04 && game.stack.elements.length >= 2) {
-    const element = pick(game.stack.elements);
-    const target = rng() < 0.3 ? "start" : pick(game.stack.elements).stackId;
-    helper.executeInsertStackElementBeforeRequest(game, { elementToMoveStackId: element.stackId, targetStackId: target }, me);
-    return;
-  }
-  if (extra < 0.06) {
-    const target = pick(game.players.filter((player) => player !== me));
-    ignoreRejection(helper.executeGiveCoinsRequest(game, { target: target.id, coins: 1 }, me));
-    return;
-  }
-
-  switch (action.type) {
-    case ActionType.RESOLVE_STACK: {
-      const issuer = sharedUser && rng() < 0.5
-        ? pick(game.players.filter((player) => player.user === game.currentPlayer.user))
-        : me;
-      ignoreRejection(helper.executeResolveRequest(game, issuer));
-      return;
-    }
-    case ActionType.END_TURN:
-      ignoreRejection(helper.executeEndTurnRequest(game, me));
-      return;
-    case ActionType.DECLARE_ATTACK:
-      helper.executeDeclareAttackRequest(game, me);
-      return;
-    case ActionType.ROLL:
-      helper.executeAttackRollRequest(game, me);
-      return;
-    case ActionType.DECLARE_PURCHASE:
-      helper.executeDeclarePurchaseRequest(game, me);
-      return;
-    case ActionType.CANCEL_PURCHASE:
-      helper.executeCancelPurchaseRequest(game, me);
-      return;
-    case ActionType.PURCHASE: {
-      const index = rng() < 0.3 ? "top" : Math.floor(rng() * game.shop._slots.length);
-      helper.executePurchaseRequest(game, { index }, me);
-      return;
-    }
-    case ActionType.ATTACK: {
-      const target = action._target;
-      const payload = target === "topDeck"
-        ? { card: "top" as const, toCoverIndex: Math.floor(rng() * game.encounters.slots.length) }
-        : { card: { globalId: target.card.globalId } as any };
-      ignoreRejection(helper.executeAttackMonsterRequest(game, payload, me));
-      return;
-    }
-    case ActionType.PLAY_LOOT:
-    case ActionType.USE_ITEM: {
-      const where = action.type === ActionType.PLAY_LOOT ? "hand" : "inPlay";
-      const card = where === "hand" ? me.hand.cards[action._index] : action.item;
-      const targets = TargetBuilder.buildRandomValidTargets(game, me, card, where);
-      if (typeof targets === "string") return;
-      const index = where === "hand" ? action._index : me.inPlay.indexOf(card);
-      ignoreRejection(helper.executeActivateRequest(
-        game,
-        { type: where, index, effectIndex: targets.index, targetChoices: TargetBuilder.convertToSelectionItems(targets.targets) },
-        me,
-      ));
-      return;
-    }
-  }
-}
-
 describe("Rollback and save on simulated games", () => {
   afterEach(() => {
     Math.random = originalMathRandom;
@@ -216,8 +140,11 @@ describe("Rollback and save on simulated games", () => {
       silenceConsole();
       const { rollbacks, savesDuringPrompt } = await simulate(seed, index % 2 === 1);
       restoreConsole();
-      expect(rollbacks).toBeGreaterThan(0);
-      expect(savesDuringPrompt).toBeGreaterThan(0);
+      // The default seeds must exercise both (other seeds may not: only their loads are checked).
+      if (!process.env.FUZZ_ROLLBACK) {
+        expect(rollbacks).toBeGreaterThan(0);
+        expect(savesDuringPrompt).toBeGreaterThan(0);
+      }
     }, 120_000);
   }
 });

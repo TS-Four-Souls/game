@@ -221,6 +221,8 @@ const generateRoomChangedPayload = (
   if (game && isSpectator) {
     game.me.hand = [];
     game.me.pendingSelection = undefined;
+    // The top card of the treasure deck is only visible to the viewed player (e.g. Guppy's Eye).
+    game.treasure.firstCardTreasureDeck = undefined;
   }
 
   return {

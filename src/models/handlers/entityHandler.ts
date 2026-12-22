@@ -338,11 +338,7 @@ export class EntityHandler {
     if(this.game.assert.isAlive(receiver, false) !== true
       || this.game.assert.entityIsInPlay(receiver, false) !== true)
       return;// if the receiver is not alive or not in play anymore, do nothing.
-    if(this.game.timerIsUsed && receiver === this.game.currentPlayer)
-    {
-      this.game.gameParameters.timer.value -= 1; // reset timer if the current player dies.
-      this.game.verifyTimerLosingCondition();
-    }
+    const activePlayerDies = this.game.timerIsUsed && receiver === this.game.currentPlayer;
     if (receiver instanceof Player) {
       // Rules (Player Death): the dying player's purchase and attack declarations stop and their attack is cancelled
       // before anything else, death triggers included.
@@ -365,6 +361,11 @@ export class EntityHandler {
     receiver.die();
     await this.game.executeWhenStackSubset(stackIds, async () => {
       const stackIds = this.game.stack.currentStackIds;
+      // The death happened (it can't be cancelled anymore): the active player's death costs a round of the timer.
+      if (activePlayerDies) {
+        this.game.gameParameters.timer.value -= 1;
+        this.game.verifyTimerLosingCondition();
+      }
       if(from instanceof Player)
       {
         if(from === receiver)
@@ -400,8 +401,12 @@ export class EntityHandler {
           () => this.game.emit("on:death:monster:after-rewards", eventData),
           () => {
             // Soul or discard, then refill: with an empty monster deck, the refill can reshuffle it back.
+            // Its card put in a deck or a discard pile meanwhile has left play: it isn't gained as a soul.
+            const card = receiver.card;
+            const leftPlay = Object.values(this.game.decks).some((deck) => deck !== undefined && (deck.discard.includes(card) || deck.cards.includes(card)));
             const slotIndex = this.game.encounters.takeKilled(receiver);
-            if (receiver.card.entity === receiver) this.game.cardHandler.obtainMonsterSoulOrDiscard(receiver);
+            if (leftPlay) card.resetAfterEffect();
+            else if (card.entity === receiver) this.game.cardHandler.obtainMonsterSoulOrDiscard(receiver);
             else receiver.card.resetAfterEffect(); // back in play as a new monster meanwhile: it stays there
             this.game.encounters.refillAfterDeath(slotIndex);
           });
@@ -421,10 +426,14 @@ export class EntityHandler {
         source: source,
       });
       this.game.dispatch();
+      // Not cancellable: the death already happened, so "cancel everything" afterwards (e.g. with the
+      // rest of an "each player takes damage" still on the stack) must not keep the dead player's turn going.
       if(receiver instanceof Player && this.game.currentPlayer === receiver && !this.game.isEndPhase)
-        await this.game.executeWhenStackEmpty(async () => {
-          if(this.game.turnHandler.numberOfTurnsSinceBeginning === turnId )
-            await this.game.endTurn();});
+        await this.game.executeWhenStackSubset([], async () => {
+          if (this.game.turnHandler.numberOfTurnsSinceBeginning !== turnId || this.game.isEndPhase) return;
+          receiver.clearAttackRequirement(); // forced attacks are "if able": the turn ends
+          await this.game.endTurn();
+        }, false);
     }, true, () => {
       // Cancelled before paying penalties (e.g. "cancel everything"): no penalty, no rewards, no after-death triggers.
       receiver.undoDeath();
@@ -622,6 +631,9 @@ export class EntityHandler {
         await this.game.resolveCallbacks();
         return;
       }
+    // An instance of damage, even if it is prevented (Mom's Heels: "the first instance of damage you would take each turn").
+    if ((elem.damage[0] ?? 0) > 0)
+      receiver.noteDamageInstance(source);
     await this.game.emitReplaceable("on:damage:would-take", {
       eventIssuer: elem.receiver,
       target: elem.from,
@@ -631,7 +643,12 @@ export class EntityHandler {
     });
     // console.log(`Resolving damage on stack: ${elem.damage[0]} damage from ${dealer instanceof Player ? `Player ${dealer.id}` : dealer instanceof Monster ? `Monster ${dealer.card.name}` : "Animated"} to ${receiver instanceof Player ? `Player ${receiver.id}` : receiver instanceof Monster ? `Monster ${receiver.card.name}` : "Animated"}.`);
     await this.game.executeWhenStackSubset(stackIds, async () => {
-      // console.log(`Executing damage resolution for ${elem.damage[0]} damage from ${dealer instanceof Player ? `Player ${dealer.id}` : dealer instanceof Monster ? `Monster ${dealer.card.name}` : "Animated"} to ${receiver instanceof Player ? `Player ${receiver.id}` : receiver instanceof Monster ? `Monster ${receiver.card.name}` : "Animated"}.`);
+      // The damage left the stack meanwhile (e.g. the attack ended while a "would take damage" roll was
+      // resolving): it isn't dealt, and the top of the stack is something else that mustn't be resolved here.
+      if (this.game.stack.peek() !== elem) {
+        this.game.dispatch();
+        return;
+      }
       const damage = elem.damage[0]!;
       this.game.stack.resolve();
       this.healthLoss(dealer, receiver, source, damage, false);

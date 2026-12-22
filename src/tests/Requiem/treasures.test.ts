@@ -51,7 +51,8 @@ describe("Requiem Loots ", () => {
         });
     
     it("the_clicker puts Eden's treasure, replaced as the starting item, outside the game", async () => {
-        const setup = await setupTestGame({ characters: ["b2-eden", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        // A fixed seed: Eden's treasure is random (it may be The Clicker itself, or an item with a trigger on the stack).
+        const setup = await setupTestGame({ characters: ["b2-eden", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"], randomSeed: "clicker-eden" });
         const eden = setup.player1;
         const treasure = eden.inPlay[0]!;
         expect(treasure.type).toBe("treasure");
@@ -59,7 +60,7 @@ describe("Requiem Loots ", () => {
         setup.game.cardHandler.addInPlay(eden, clicker);
         setup.game.cardHandler.recharge(clicker);
         await setup.game.activateItem(eden, clicker, [setup.game.decks.character.cards.find((c) => c.slug === "r-the_deserter")], "tap");
-        await setup.game.actions.resolveStack();
+        await setup.game.resolveEntireStack();
         expect(eden.inPlay.includes(treasure)).toBe(false);
         expect(setup.game.cardHandler.outsideGameCards.includes(treasure)).toBe(true);
     });
@@ -1020,6 +1021,19 @@ describe("Requiem Loots ", () => {
             expect(player1.totalSouls).toBe(1);
         });
 
+        it("experimental_treatment 6 once it is back in the treasure deck: it is another card, no soul (found with the invariant fuzz)", async () => {
+            const item = game.obtainCard("r-experimental_treatment") as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            game.random = () => 0.99;
+            await game.activateItem(player1, item, [], 0);
+            // Destroyed as the cost, then put back on top of the treasure deck before the roll resolves.
+            game.decks.treasure.getFromDiscard(item);
+            game.decks.treasure.addTopPosition(item);
+            await game.resolveEntireStack();
+            expect(player1.totalSouls).toBe(0);
+            expect(game.decks.treasure.cards[0]).toBe(item);
+        });
+
         it("experimental_treatment 5", async () => {
             let item = game.obtainCard("r-experimental_treatment") as ItemCard;
             expect(item).toBeDefined();
@@ -1117,6 +1131,25 @@ describe("Requiem Loots ", () => {
         expect(effect2.value).toBe(3);
         expect(game.stack.isEmpty()).toBe(true);
     });
+
+    // Rules, continuous effects: an effect created by a resolved ability lasts till the end point it names, even if its
+    // source changes control or leaves play meanwhile (found with the round-trip invariant fuzz).
+    for (const move of ["stolen", "destroyed"] as const)
+        it(`eternal_d6's effect lasts till end of turn once the item is ${move}`, async () => {
+            const item = game.obtainCard("r-eternal_d6") as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            game.cardHandler.addToCounter(player1, item, "normal", 2);
+            await game.activateItem(player1, item, [], 0);
+            await game.actions.resolveStack();
+            if (move === "stolen") game.cardHandler.stealItemAnywhere(player2, item);
+            else { item.setEternal(false); game.cardHandler.destroyCardsOrSouls([item]); }
+            await game.actions.resolveStack();
+            const roll = new DiceRoll(() => 0.4, player1, item); // a 3
+            game.addToStack(roll);
+            await game.actions.resolveStack();
+            await game.actions.resolveStack();
+            expect(roll.value).toBe(1);
+        });
 
     it("damocles", async () => {
         let item = game.obtainCard("r-damocles") as ItemCard;
@@ -1371,6 +1404,18 @@ describe("Requiem Loots ", () => {
         await game.actions.resolveStack();
         expect(player1.hand.length).toBe(1);
         expect(player2.hand.length).toBe(0);
+    });
+
+    it("hand_me_downs with no loot left: the loot ends the game (ruling: a draw from an exhausted deck)", async () => {
+        const item = game.obtainCard("r-hand_me_downs") as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        game.cardHandler.recharge(item);
+        const deck = game.decks.loot;
+        deck.drawSeveral(deck.cards.length);
+        for (const card of [...deck.discard]) deck.remove(card);
+        await game.activateItem(player1, item, [], "tap");
+        try { await game.actions.resolveStack(); } catch { /* the loot fails */ }
+        expect(game.isGameOver).toBe(true);
     });
 
     it("r_key", async () => {
@@ -1724,7 +1769,39 @@ describe("Requiem Loots 3 layers ", () => {
         game.actions.declareAttack(player2);
         expect(game.actions.canDeclareAttackOnEntity(player2, player1, false)).not.toBe(true);
         expect(game.actions.canDeclareAttackOnEntity(player2, player3, false)).not.toBe(true);
-        
+
+    });
+
+    // Found with the round-trip fuzz: the players it applies to were only checked at the start of the turn (or as it
+    // entered play), so a player who no longer had more souls stayed attackable for the rest of the turn.
+    it("backstabber: checks the souls again when they change during your turn", async () => {
+        const item = game.obtainCard("r-backstabber") as ItemCard;
+        const soul = game.decks.treasure.draw();
+        soul.soul = 1;
+        game.cardHandler.addSoul(player3, soul);
+        game.cardHandler.addInPlay(player1, item);
+        expect(player3.attackable).toBe(true);
+        const mine = game.decks.treasure.draw();
+        mine.soul = 1;
+        game.cardHandler.addSoul(player1, mine); // as many souls as player 3
+        expect(player3.attackable).toBe(false);
+        game.cardHandler.removeSoul(player1, mine);
+        expect(player3.attackable).toBe(true);
+    });
+
+    // Found with the round-trip fuzz: entering play as your turn ends (after "on:turn:end"), it applied through the
+    // other players' turns.
+    it("backstabber gained as your turn ends: only on your turn", async () => {
+        const item = game.obtainCard("r-backstabber") as ItemCard;
+        const soul = game.decks.treasure.draw();
+        soul.soul = 1;
+        game.cardHandler.addSoul(player3, soul);
+        expect(game.currentPlayer).toBe(player1);
+        game.emit("on:turn:end", { eventIssuer: player1 });
+        game.cardHandler.addInPlay(player1, item);
+        expect(player3.attackable).toBe(true); // still your turn
+        game.emit("on:turn:start", { eventIssuer: player2 });
+        expect(player3.attackable).toBe(false);
     });
 
     it("auction_gavel", async () => {
@@ -1740,11 +1817,13 @@ describe("Requiem Loots 3 layers ", () => {
         }
         await game.activateItem(player1, item, [treas], "tap");
         await game.actions.resolveStack();
-        expect(player2.coins).toBe(9);
-        expect(player3.coins).toBe(0);
+        // Each bidder takes the highest bid offered (+1, +3 or +5 over the high bid, starting at 1¢):
+        // player 2 bids 5, player 3 bids 8, player 2 bids 9, player 3 can't top it.
+        expect(player2.coins).toBe(0);
+        expect(player3.coins).toBe(9);
         expect(player1.coins).toBe(9);
-        expect(player3.inPlay).toContain(treas);
-        expect(player2.inPlay).not.toContain(treas);
+        expect(player2.inPlay).toContain(treas);
+        expect(player3.inPlay).not.toContain(treas);
         expect(player1.inPlay).not.toContain(treas);
     });
 

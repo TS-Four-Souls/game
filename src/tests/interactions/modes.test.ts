@@ -11,7 +11,7 @@ describe("game modes and turn effects", () => {
     describe("Cancel everything and end the turn", () => {
         it("O The Fool with a dead monster's leave-play pending and an event on top of the monster deck", async () => {
             const s = await setupTestGame({ characters: ["b2-isaac", "b2-cain"], monsters: ["b2-boom_fly", "b2-pooter"] });
-            const game = s.game; const p1 = game.currentPlayer; const p2 = game.players.find(p => p !== p1)!;
+            const game = s.game; const p1 = game.currentPlayer;
             game.decks.monster.addTopPosition(game.obtainCard("b2-cursed_chest") as MonsterCard);
             const fly = game.monsters[0]!;
             const fool = game.obtainCard("b2-o_the_fool") as LootCard;
@@ -20,12 +20,15 @@ describe("game modes and turn effects", () => {
             game.entityHandler.kill(p1, fly, { card: p1.character, visualEffectBox: undefined });
             // resolve the death itself; the rewards stay on the stack, so the fly has not left its slot yet
             while (game.stack.elements.some(e => e instanceof DeathOnStack)) await game.actions.resolveStack();
+            // The next turn may end at once (e.g. its player dies to a roll), giving the turn back: watch p1's turn end.
+            let turnEnded = false;
+            game.emitter.on("on:turn:end", ({ eventIssuer }) => { if (eventIssuer === p1) turnEnded = true; });
             game.actions.playCard(p1, p1.hand.length - 1);
             let err: unknown = null;
             try { await game.actions.resolveStack(); } catch (e) { err = e; }
             await game.resolveEntireStack();
             expect(err).toBeNull();
-            expect(game.currentPlayer).toBe(p2);
+            expect(turnEnded).toBe(true);
         });
     });
 
@@ -70,7 +73,8 @@ describe("game modes and turn effects", () => {
 
     describe("Passing hands", () => {
         it("free cards granted by Rusty Spoons stay with their player after hands are passed", async () => {
-            const { game, player1, player2 } = await setupTestGame({ characters: ["rwz-salad_fingers", "b2-lilith"] });
+            // Monsters without abilities: a random one could react to the item activations (Cursed Psy Horf).
+            const { game, player1, player2 } = await setupTestGame({ characters: ["rwz-salad_fingers", "b2-lilith"], monsters: ["b2-fly", "b2-fatty"] });
             const p1 = player1, p2 = player2!;
             await game.resolveEntireStack();
             const spoons = p1.inPlay.find(c => c.slug === "rwz-rusty_spoons")! as ItemCard;

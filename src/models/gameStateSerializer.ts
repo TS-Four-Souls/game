@@ -110,7 +110,15 @@ export class GameStateSerializer {
   public serializedMyInPlayItems(item: ItemCard, owner: Player): api.InPlayMeCard {
     return {
       ...this.serializeOtherInPlay(owner, item, owner),
-      effects: item.activeEffectList.filter(e => TargetBuilder.validTargetExists(this.game, owner, item, e.index, e.visualEffectBox.startIndex) === true),
+      effects: item.activeEffectList.filter(e => {
+        // An error here would stop every state update (and the action that triggered it): the ability just isn't shown usable.
+        try {
+          return TargetBuilder.validTargetExists(this.game, owner, item, e.index, e.visualEffectBox.startIndex) === true;
+        } catch (error) {
+          console.error(`Could not check the targets of ${item.slug} (${String(e.index)}):`, error);
+          return false;
+        }
+      }),
     };
   }
 
@@ -291,7 +299,7 @@ export class GameStateSerializer {
     return {
       discard: this.game.decks["treasure"]!.discard.map((c) => c.jsonAPI).toReversed(),
       deckSize: this.game.decks["treasure"]!.cards.length,
-      inPlay: this.game.shop.itemsInShop.flatMap((c) => c ? [{ ...c.jsonAPI, price: this.game.shop.shopPrice + player.priceModifier }] : []),
+      inPlay: this.game.shop.itemsInShop.flatMap((c) => c ? [{ ...c.jsonAPI, price: this.game.shop.shopItemPrice(player) }] : []),
       topDeckPrice: this.game.shop.topTreasurePrice,
       firstCardTreasureDeck: player.canSeeTopOfTreasureDeck && this.game.decks["treasure"]?.cards[0] !== undefined ? this.game.decks["treasure"]?.cards[0]?.jsonAPI : undefined,
     };

@@ -27,6 +27,8 @@ export abstract class Entity {
   private _attackDiceModifier: number = 0;
   private _baseAttackPoints: number = 0;
   private _damageTakenThisTurn: DamageObj[] = [];
+  /** The source of each instance of damage this would take this turn, prevented or not ("the first instance of damage"). */
+  private _damageInstancesThisTurn: (DamageSource | null)[] = [];
   private _died: boolean = false;
   private _attackable: boolean = true;
   private _temporaryEffects: TemporaryEffect[] = [];
@@ -78,12 +80,22 @@ export abstract class Entity {
   resetEntityFlags(): void {
     this._engagedInCombat = 0;
     this._damageTakenThisTurn = [];
+    this._damageInstancesThisTurn = [];
     this._died = false;
 
   }
 
   get damageTakenThisTurn(): DamageObj[] {
     return this._damageTakenThisTurn;
+  }
+
+  /** True once this would have taken an instance of damage this turn (taken or prevented), of combat damage if combatOnly. */
+  hadDamageInstanceThisTurn(isCombat: (source: DamageSource | null) => boolean = () => true): boolean {
+    return this._damageInstancesThisTurn.some(isCombat) || this._damageTakenThisTurn.some(d => isCombat(d.with));
+  }
+
+  noteDamageInstance(source: DamageSource | null): void {
+    this._damageInstancesThisTurn.push(source);
   }
 
   get isEngagedInCombat(): boolean {

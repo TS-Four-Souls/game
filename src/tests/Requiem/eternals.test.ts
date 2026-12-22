@@ -110,6 +110,81 @@ describe("Four Souls+2 Eternal Items", () => {
         expect(player2.hand.length).toBe(hand2);
     });
 
+    // Found with the fuzz (i202): The Revenant gaining Possession's abilities (Is You) shows Possession, which has no stats;
+    // Cow on a Trash Farm subscribing its kept "can be attacked" again threw, stopping Cow midway (a card was lost).
+    it("The Revenant gaining another eternal's abilities keeps being attackable with its own stats, through Cow on a Trash Farm", async () => {
+        const setup = await setupTestGame({
+                    characters: ["r-the_deserter", "b2-samson"],
+                    monsters: ["b2-fly", "b2-fatty"],
+                    monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
+                    treasureDeck: ["b2-blank_card"],
+                    playerCount: 2
+                });
+        game = setup.game;
+        player1 = setup.player1;
+        const eternal = player1.inPlay[0]!;
+        game.cardHandler.recharge(eternal);
+        await game.activateItem(player1, eternal, [], "tap");
+        await game.actions.resolveStack();
+        expect(eternal.flipped).toBe(true);
+        const possession = game.obtainCard("rwz-possession") as ItemCard;
+        // "This gains all of that item's abilities" (Is You): a copy that keeps its own abilities.
+        eternal.becomesCopyOf(possession, (card) => game.cardHandler.attachEffectsToCard(card, true), undefined, false, true);
+        eternal.resubscribe(() => player1);
+        expect(eternal.json.stats).toBeUndefined();
+        let regain: () => void = () => {};
+        expect(() => { regain = eternal.loseAllAbilities(); }).not.toThrow();
+        expect(() => regain()).not.toThrow();
+        expect(eternal.entity?.attackable).toBe(true);
+        expect(eternal.entity?.healthPoints).toBe(2);
+    });
+
+    it("The Revenant attacked while it changes control: the same object, still in combat, with its damage", async () => {
+        const setup = await setupTestGame({
+                    characters: ["r-the_deserter", "b2-samson"],
+                    monsters: ["b2-fly", "b2-fatty"],
+                    monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
+                    treasureDeck: ["b2-blank_card"],
+                    playerCount: 2
+                });
+        game = setup.game;
+        player1 = setup.player1;
+        player2 = setup.player2!;
+        const eternal = player1.inPlay[0]!;
+        game.cardHandler.recharge(eternal);
+        await game.activateItem(player1, eternal, [], "tap");
+        await game.actions.resolveStack();
+        expect(eternal.flipped).toBe(true);
+        await game.endTurn();
+        await game.actions.resolveStack();
+        await game.actions.resolveStack();
+        game.actions.declareAttack(player2);
+        game.actions.declareAttackOnEntity(player2, eternal.entity!);
+        const revenant = eternal.entity!;
+        game.entityHandler.dealDamage(player2, revenant, {card: eternal, visualEffectBox: undefined}, 1);
+        for (let i = 0; i < 5 && !game.stack.isEmpty(); i++)
+            await game.actions.resolveStack();
+        const hp = revenant.currentHealthPoints;
+        expect(hp).toBe(revenant.healthPoints - 1);
+
+        // Its control changes (stolen, swapped...) and comes back: it never left play.
+        game.cardHandler.removeInPlay(player1, eternal, false, true);
+        game.cardHandler.addInPlay(player2, eternal, true);
+        game.cardHandler.removeInPlay(player2, eternal, false, true);
+        game.cardHandler.addInPlay(player1, eternal, true);
+
+        expect(eternal.entity).toBe(revenant);
+        expect(revenant.attackable).toBe(true);
+        expect(revenant.isEngagedInCombat).toBe(true);
+        expect(player2.isEngagedInCombat).toBe(true);
+        expect(revenant.currentHealthPoints).toBe(hp);
+
+        // Flipped back (its abilities end): it is no longer attackable.
+        game.cardHandler.flip(player1, eternal);
+        expect(eternal.entity).toBeUndefined();
+        expect(revenant.attackable).toBe(false);
+    });
+
   it("can flip Anima Sola twice without adding monster DC to a player", async () => {
     const setup = await setupTestGame({
                     characters: ["r-the_deserter", "b2-samson"],
@@ -376,6 +451,74 @@ describe("Four Souls+2 Eternal Items", () => {
         await game.endTurn();
         expect(await resolveUntilTurnOf(player1)).toContain("b2-dark_bum");
         expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug)).toEqual(["b2-dark_bum"]);
+    });
+
+    it("r-glitch: an item copied as the turn starts keeps its abilities through the end phase (its end of turn ability triggers)", async () => {
+        const setup = await setupTestGame({
+                    characters: ["r-the_capricious", "b2-samson"],
+                    monsters: ["b2-fly", "b2-fatty"],
+                    monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
+                    playerCount: 2,
+                    randomSeed: "glitch-end-phase",
+                });
+        game = setup.game;
+        player1 = setup.player1;
+        player2 = setup.player2!;
+        const eternal = player1.inPlay[0]!;
+        await game.resolveEntireStack();
+        const map = game.obtainCard("b2-the_map") as TreasureCard;
+        const darkBum = game.obtainCard("b2-dark_bum") as TreasureCard;
+        // Player 1's next turn: as it starts, Glitch copies The Map ("till end of turn").
+        game.shop._slots = [[map]];
+        for (const next of [player2, player1]) {
+            await game.endTurn();
+            for (let i = 0; i < 40 && (game.currentPlayer !== next || !game.stack.isEmpty()); i++) await game.actions.resolveStack();
+        }
+        expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug)).toContain("b2-the_map");
+        // As the turn ends, Glitch copies Dark Bum; The Map's "at the end of your turn" still triggers.
+        game.shop._slots = [[darkBum]];
+        await game.endTurn();
+        const stacked: string[] = [];
+        for (let i = 0; i < 20 && game.currentPlayer === player1; i++) {
+            stacked.push(...game.stack.elements.map((e) => e.json.type === "effect" ? e.json.card.slug : e.json.type));
+            await game.actions.resolveStack();
+        }
+        expect(stacked).toContain("b2-the_map");
+        expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug)).toEqual(["b2-dark_bum"]);
+    });
+
+    // Rules, continuous effects: "this gains the abilities of that item till end of turn" lasts till then, even if
+    // Glitch changes control meanwhile; the gained abilities work for its new controller (found with the round-trip fuzz).
+    it("r-glitch keeps the abilities it gained when another player gains control of it", async () => {
+        const setup = await setupTestGame({ characters: ["r-the_capricious", "b2-samson"], monsters: ["b2-fly", "b2-fatty"], playerCount: 2 });
+        game = setup.game;
+        player1 = setup.player1;
+        player2 = setup.player2!;
+        const glitch = player1.inPlay[0]!;
+        expect(glitch.slug).toBe("r-glitch");
+        await game.resolveEntireStack();
+        // What Glitch gained as the turn started is random (e.g. an ability preventing damage): only Forever Alone's here.
+        for (const copy of [...((glitch.tags.copiedCards ?? []) as ItemCard[])])
+            game.cardHandler.removeGainedAbilities(copy);
+        // Forever Alone: "Each time you take damage, recharge this."
+        const foreverAlone = game.obtainCard("b2-forever_alone") as TreasureCard;
+        game.cardHandler.gainAbilities(player1, glitch, foreverAlone as ItemCard, true); // lasting, as Glitch's ability makes it
+        const damageRecharges = async (owner: Player): Promise<boolean> => {
+            glitch.deactivate();
+            owner.heal("full"); // the damage must not kill them (their death would end the turn)
+            game.entityHandler.dealDamage(owner, owner, { card: owner.character, visualEffectBox: undefined }, 1);
+            for (let i = 0; i < 10 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+            return glitch.charged;
+        };
+        // "Recharge this" in a gained ability recharges Glitch (it used to recharge the hidden copy holding the ability).
+        expect(await damageRecharges(player1)).toBe(true);
+        game.cardHandler.stealItemAnywhere(player2, glitch as ItemCard);
+        expect(player2.inPlay).toContain(glitch);
+        expect((glitch.tags.copiedCards as ItemCard[]).map((c) => c.slug)).toContain("b2-forever_alone");
+        expect(await damageRecharges(player1)).toBe(false); // no longer "you"
+        expect(await damageRecharges(player2)).toBe(true);
+        game.cardHandler.stealItemAnywhere(player1, glitch as ItemCard);
+        expect(await damageRecharges(player1)).toBe(true);
     });
 
     it("r-the_capricious (character)", async () => {

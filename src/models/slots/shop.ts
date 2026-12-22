@@ -55,11 +55,24 @@ export class Shop extends Slots<TreasureCard> {
         this._shopPrice = x;
     }
 
+    /**
+     * "The next shop item you purchase this turn costs x¢": the price of one player's next shop item (of anyone's
+     * when player is null), till it is purchased or the turn ends. turnId: the turn it was given in.
+     */
+    readonly priceOverrides: { player: Player | null; price: number; turnId: number }[] = [];
+
     priceAt(idx: number | "top", player: Player)
     {
         if(idx === "top")
             return this._topTreasurePrice
-        return this.shopPrice + player.priceModifier;
+        return this.shopItemPrice(player);
+    }
+
+    /** The price of a shop item (any slot) for this player: never below 0 (discounts larger than the price). */
+    shopItemPrice(player: Player): number {
+        const override = this.priceOverrides.find((o) => o.player === null || o.player === player);
+        if (override) return Math.max(0, override.price);
+        return Math.max(0, this.shopPrice + player.priceModifier);
     }
 
     /**

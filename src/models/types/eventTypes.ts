@@ -228,6 +228,8 @@ export interface OnCardCopyChangedData {
 export interface OnItemRemovedAfterData {
   eventIssuer: Player;
   card: Card;
+  /** The item stays in play for another player (given, stolen or swapped). */
+  changeOfControl?: boolean;
 }
 
 /** Data emitted when a player would have to discard loot cards (can be modified) */
@@ -357,6 +359,8 @@ export interface OnGetMonsterEvasionData {
 export interface OnEnterPlayAfterData {
   eventIssuer: Player;
   card: Card;
+  /** The item was another player's (given, stolen or swapped): that's giving, not gaining. */
+  changeOfControl?: boolean;
 }
 
 /** Data emitted when an item is activated */
@@ -507,6 +511,7 @@ export interface TriggerEventDataMap {
   "on:item:gained:after": OnItemGainedAfterData;
   "on:item:removed:after": OnItemRemovedAfterData;
   "on:card:copy:changed": OnCardCopyChangedData;
+  "on:card:eternal:changed": OnCardCopyChangedData; // an item gained or lost eternal (Algiz)
   "on:card:discarded:before": OnCardDiscardBeforeData;
   "on:death:rewards": OnDeathRewardsData;
 }

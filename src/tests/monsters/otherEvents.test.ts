@@ -278,6 +278,33 @@ describe("Event Monsters - Other Events", () => {
         expect(game.decks["monster"]!.discard.some(c => c.slug === "b2-devil_deal")).toBe(true);
     });
     
+    // Found with the invariant fuzz: discarded by its first encounter while another event was revealed (the end of that
+    // encounter waits for that one), put back on the deck (The Curse) and revealed again, the end of the first encounter
+    // then took it from its slot, and "put into discard" chosen the first time left it nowhere (LOST card).
+    it("devil_deal revealed again before the end of its first encounter is applied: it ends in discard", async () => {
+        const devilDeal = game.obtainCard("b2-devil_deal") as MonsterCard;
+        const curse = game.obtainCard("rwz-curse_of_the_suspicious") as MonsterCard;
+        game.decks["monster"]!.addTopPosition(curse);
+        game.decks["monster"]!.addTopPosition(devilDeal); // revealed first, the curse next
+        let choice = 0; // Devil Deal: "put this into discard" the first time, "loot 2, take 1 damage" the second
+        game.select = async <T>(player: Player, min: number, max: number, options: T[]) => {
+            if (options.some(o => o instanceof Player))
+                return { selected: [player1 as unknown as T], remaining: [] };
+            const picked = options.slice(choice, choice + max);
+            return { selected: picked, remaining: options.filter(o => !picked.includes(o)) };
+        };
+        game.encounters.discardTop(0);
+        await game.actions.resolveStack(); // Devil Deal: into discard; the curse is revealed in its slot
+        expect(game.decks["monster"]!.discard).toContain(devilDeal);
+        expect(game.encounters.visible).toContain(curse);
+        game.obtainCard(devilDeal.slug, devilDeal.globalId);
+        game.decks["monster"]!.addTopPosition(devilDeal); // The Curse: back on top of its deck
+        choice = 1;
+        await game.resolveEntireStack(); // the curse goes to a player: Devil Deal is revealed again, then resolves
+        expect(game.encounters.visible).not.toContain(devilDeal);
+        expect(game.decks["monster"]!.discard).toContain(devilDeal);
+    });
+
     it("devil_deal - option 2: loot 2, take 1 damage", async () => {
         const devilDeal = game.obtainCard("b2-devil_deal") as MonsterCard;
         game.decks["monster"]!.addTopPosition(devilDeal);

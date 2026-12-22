@@ -1,7 +1,7 @@
 import { Game } from "@/models/game";
 import { GameError } from "@/models/GameError";
 import type { HistoricEntry } from "@/models/handlers/historyHandler";
-import { schemas, Team } from "@/shared/api";
+import { schemas, Team, type GameParametersJson } from "@/shared/api";
 import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
 import { generateUserId } from "@/utils/random";
 import { toSerializedTranslation } from "@/utils/translation";
@@ -24,6 +24,41 @@ import {
   sendUserAssigned,
   updatePlayerCount,
 } from "./utils";
+
+/** Parses a saved file sent by a client: invalid JSON gives undefined (refused by the caller) rather than a SyntaxError. */
+const parseSavedJson = (payload: string): unknown => {
+  try {
+    return JSON.parse(payload);
+  } catch {
+    return undefined;
+  }
+};
+
+const COPY_PREFIXES = ["Tainted", "Holy", "Cursed"];
+const MAX_NAME_LENGTH = 16;
+
+/**
+ * A name for a new copy of a player that no instance of the room has: "Tainted Bob", then "Holy Bob"…
+ * Names are unique in a game (players are identified by name), and cutting long names to the
+ * maximum length can make two of them equal, so add a number when needed.
+ */
+const copyName = (room: Room, originalName: string): string => {
+  const taken = new Set(
+    room.users.flatMap((u) => u.instances.map((instance) => instance.name)),
+  );
+  const fit = (name: string, suffix = ""): string =>
+    name.length + suffix.length > MAX_NAME_LENGTH
+      ? name.slice(0, MAX_NAME_LENGTH - suffix.length - 1) + "…" + suffix
+      : name + suffix;
+  for (const prefix of COPY_PREFIXES) {
+    const name = fit(`${prefix} ${originalName}`);
+    if (!taken.has(name)) return name;
+  }
+  for (let n = 2; ; n++) {
+    const name = fit(`${COPY_PREFIXES[0]} ${originalName}`, ` ${n}`);
+    if (!taken.has(name)) return name;
+  }
+};
 
 export const enterStartStep = (
   socket: Socket,
@@ -90,7 +125,9 @@ export const enterStartStep = (
             });
           }
 
-          if (!/\w/u.test(payload)) {
+          // Same rule as when joining (introStep/joinRoom): a name like "Tainted Bob" would
+          // collide with the names given to copies.
+          if (!/^[a-zA-Z0-9_]+$/.test(payload)) {
             return callback({
               status: 400,
               error:
@@ -118,6 +155,7 @@ export const enterStartStep = (
 
           activeInstance.name = payload;
           sendRoomChangedToAll(room);
+          return callback({ status: 200 });
         },
       ),
     ),
@@ -181,6 +219,17 @@ export const enterStartStep = (
             if (!target) {
               return callback({ status: 400, error: "User not found" });
             }
+            // Removing the host's own user would leave the room without a host (nobody could start,
+            // kick or change the parameters). Their copies can still be removed.
+            if (
+              target.user.socket.id === user.socket.id &&
+              !target.instance.isCopy
+            ) {
+              return callback({
+                status: 400,
+                error: toSerializedTranslation("error.cannotKickYourself"),
+              });
+            }
             if (target.instance.isCopy) {
               target.user.instances = target.user.instances.filter(
                 (instance) => instance.id !== target.instance.id,
@@ -228,15 +277,7 @@ export const enterStartStep = (
             if (original.instance.isCopy) {
               return callback({ status: 400, error: "User is already a copy" });
             }
-            const prefixes = ["Tainted", "Holy", "Cursed"];
-
-            const prefix =
-              prefixes[original.user.instances.length - (1 % prefixes.length)];
-
-            let newName = `${prefix} ${original.instance.name}`;
-            if (newName.length > 16) {
-              newName = newName.slice(0, 15) + "…";
-            }
+            const newName = copyName(room, original.instance.name);
 
             original.user.instances.push({
               id: generateUserId(),
@@ -278,6 +319,7 @@ export const enterStartStep = (
           (payload) => {
             registerRoomActivity(room);
             room.params.setParameterByKey(payload.parameter, payload.value);
+            return callback({ status: 200 });
           },
         ),
       ),
@@ -299,8 +341,15 @@ export const enterStartStep = (
           schemas.loadGameParametersRequest,
           callback,
           (payload) => {
-            const settings = JSON.parse(payload);
-            room.params.loadFromJson(settings);
+            const settings = parseSavedJson(payload);
+            if (!settings || typeof settings !== "object" || Array.isArray(settings))
+              throw new GameError(
+                "Settings are not valid JSON or not in the expected format.",
+                toSerializedTranslation("error.parsingError", {
+                  error: "Settings are not valid JSON or not in the expected format.",
+                }),
+              );
+            room.params.loadSavedSettings(settings as GameParametersJson);
             return callback({ status: 200 });
           },
         ),
@@ -315,8 +364,8 @@ export const enterStartStep = (
           callback,
           async (payload) => {
             // Ensure requester is an authorized player in the current room game.
-            const logs: HistoricEntry[] = JSON.parse(payload);
-            if (!logs)
+            const logs = parseSavedJson(payload) as HistoricEntry[];
+            if (!Array.isArray(logs))
               throw new GameError(
                 "Logs are not valid JSON or not in the expected format.",
                 toSerializedTranslation("error.parsingError", {
@@ -324,7 +373,24 @@ export const enterStartStep = (
                     "Logs are not valid JSON or not in the expected format.",
                 }),
               );
-            room.game = await loadGameFromLogs(logs);
+            const game = await loadGameFromLogs(logs);
+            // Every player of the room must be in the saved game (and only them): otherwise the room
+            // would hold a game it cannot show to its users, and every later broadcast would fail.
+            const roomNames = room.users.flatMap((user) =>
+              user.instances.map((instance) => instance.name),
+            );
+            const savedNames = game.players.map((player) => player.id);
+            if (
+              roomNames.length !== savedNames.length ||
+              roomNames.some((name) => !savedNames.includes(name))
+            )
+              throw new GameError(
+                `The saved game's players (${savedNames.join(", ")}) don't match the room's players (${roomNames.join(", ")}).`,
+                toSerializedTranslation("error.savedPlayersMismatch", {
+                  players: savedNames.join(", "),
+                }),
+              );
+            room.game = game;
             room.gameCount++;
 
             attachGameEventListeners(room);

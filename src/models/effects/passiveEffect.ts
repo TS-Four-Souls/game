@@ -122,7 +122,7 @@ export function preventFirstDamageEachTurnEffect(amount: number, game: Game): Sy
         if(data.targets.length == 0)
             target = data.issuer;
         // Gained after taking damage this turn: the first damage is already past, nothing to prevent until next turn.
-        let remainingDamageToPrevent = data.issuer.damageTakenThisTurn.length === 0 ? amount : 0;
+        let remainingDamageToPrevent = data.issuer.hadDamageInstanceThisTurn() ? 0 : amount;
         if(remainingDamageToPrevent > 0)
             for(let i = game.stack.size - 1; i >= 0; i--)
                 if(game.stack.elements[i] instanceof DamageOnStack)
@@ -197,6 +197,8 @@ export function preventNextDamageUpToEffect(amount: number, game: Game, type: "c
                 {
                     const current = damageOnStack.damage[0] ?? 0;
                     const prevented = Math.min(current, amount);
+                    // An instance the player would take, though prevented before it resolves (with 0 damage left, it isn't noted then).
+                    target.noteDamageInstance(damageOnStack._source);
                     damageOnStack.damage[0] = current - prevented;
                     return true;
                 }
@@ -225,7 +227,17 @@ export function preventNextDamageUpToEffect(amount: number, game: Game, type: "c
             if(type === "combat" && source instanceof DiceRoll === false)
                     return;
             const current = damageArray[0] ?? 0;
-            if( current <= 0) return false;
+            if( current <= 0) {
+                // "The first instance ... each turn" (Mom's Heels, Focus): an instance already prevented by another effect
+                // (Cube Of Meat on a roll of 2) is still the first one: this shield is spent, it doesn't wait for the next.
+                if (cleanupWithCard) {
+                    // Noted as this turn's first instance (it isn't, with 0 damage left): otherwise the ability, subscribed
+                    // again by a change of control and back, saw no instance this turn and gave a new shield.
+                    target.noteDamageInstance(source);
+                    cleanup();
+                }
+                return false;
+            }
             const effect: EffectFunction = () => {
                 cleanup(); // One-shot: used by this instance even if another effect already prevented it
                 const current = damageArray[0] ?? 0;
@@ -238,7 +250,7 @@ export function preventNextDamageUpToEffect(amount: number, game: Game, type: "c
         });
 
         // Expire at end of turn if unused
-        offTurn = game.emitter.on("on:turn:end", cleanup);
+        offTurn = game.emitter.on("till:turn:end", cleanup); // the end of the turn: it may be played after the "at the end of turn" triggers
 
         return true;
     };
@@ -362,7 +374,7 @@ export function extraAttackAndDeathTriggerEffect(game: Game, dc: number): AsyncE
             });
             eventData.itemsLost = [];
         });
-        offTurnEnd = game.emitter.on("on:turn:end", ({ eventIssuer }) => {
+        offTurnEnd = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
                 offDeath?.();
                 offTurnEnd?.();
                 offDeath = null;
@@ -463,16 +475,16 @@ export function temporaryStatModifierEffect(
 
 export function rechargeCharacterOnFirstActivationEachRoundEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let lastRoundIdx = -1;
         let offUseChara: (() => void) | null = null;
         offUseChara = game.emitter.on("on:card:activated", (eventData: OnCardActivatedData) => {
             if(eventData.eventIssuer !== data.issuer) return;
             if(eventData.effectId !== "tap") return;
             if(data.issuer instanceof Player === false) return;
             if(eventData.item !== data.issuer.character) return;
-            const round = game.turnHandler.roundOf(data.issuer);
-            if(round === lastRoundIdx) return;
-            lastRoundIdx = round;
+            // Kept on the card: a level lost and regained (or a change of control) subscribes this again.
+            const round = `${game.turnHandler.roundOf(data.issuer)}:${data.issuer.id}`;
+            if(data.it.abilityUses.get("rechargeCharacterFirstActivation") === round) return;
+            data.it.abilityUses.set("rechargeCharacterFirstActivation", round);
             game.cardHandler.recharge(data.issuer.character);
         });
         data.it.cleaners.push(() => {
@@ -503,9 +515,14 @@ export function randomDeathPenaltyItemEffect(game: Game): SyncEffectFunction {
 }            
 
 export function whileYouControlThisSoulEffect(effectFunctions: EffectFunction[], game: Game): SyncEffectFunction {
+    // The listener of the previous subscription: it is kept when the monster dies (its soul is gained afterwards),
+    // so it must go when the card is subscribed again (e.g. drawn again), or the ability would apply twice.
+    let stopPrevious: (() => void) | null = null;
     return (data: EffectData) => {
       if(data.it instanceof MonsterCard === false) return false;
+        stopPrevious?.();
         let offGained: (() => void) | null = null;
+        stopPrevious = () => { offGained?.(); offGained = null; };
         offGained = game.emitter.on("on:soul:gained", (eventData: OnSoulGainedOrRemovedData) => {
             if(eventData.soul !== data.it) return;
             const gainer = eventData.eventIssuer;
@@ -527,8 +544,8 @@ export function whileYouControlThisSoulEffect(effectFunctions: EffectFunction[],
                     cleanup();
                     offRemoved?.();
                     offRemoved = null;
-                    offGained?.();
-                    offGained = null;
+                    // Keep listening for gains: a soul stolen or given (removed, then gained by another
+                    // player) gives its ability to its new controller.
                 });
                 return true;
             };
@@ -624,12 +641,14 @@ export function onFirstKillMonsterYourTurnEffect(effectFunctions: EffectFunction
     return (data: EffectData) => {
         let offKill: (() => void) | null = null;
         let offTurnStart: (() => void) | null = null;
-        let counter = 0;
 
         offKill = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
             if(game.currentPlayer !== data.issuer) return;
             if (eventData.target !== data.issuer) return;
-            if(counter++ > 0) return;
+            // Kept on the card: a change of control and back (or a flip) subscribes this again.
+            const turn = `${game.turnHandler.turnId}:${data.issuer.id}`;
+            if(data.it.abilityUses.get("firstKillYourTurn") === turn) return;
+            data.it.abilityUses.set("firstKillYourTurn", turn);
             const effect:EffectFunction = async (effectData: EffectData) => {
                 let success = true;
                 for (const func of effectFunctions)
@@ -637,10 +656,6 @@ export function onFirstKillMonsterYourTurnEffect(effectFunctions: EffectFunction
                 return success;
             };
             addPassiveEffectToStack(game, effect, data, "First time you kill a monster on your turn.");
-        });
-
-        offTurnStart = game.emitter.on("on:turn:start", ({ eventIssuer }) => {
-            counter = 0;
         });
 
         data.it.cleaners.push(() => {
@@ -679,18 +694,15 @@ export function preventDamageNotOnYourTurnEffect(game: Game): SyncEffectFunction
 
 export function cancelLootCardThatTargetsYouEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let asBeenUsedThisTurn = false;
         let offLoot: (() => void) | null = null;
         let offTurnEnd: (() => void) | null = null;
-
-        offTurnEnd = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
-            asBeenUsedThisTurn = false;
-        });
+        // Kept on the card: a change of control and back (or a flip) subscribes this again.
+        const thisTurn = (): string => `${game.turnHandler.turnId}:${String((data.issuer as { id?: string }).id)}`;
 
         offLoot = game.emitter.on("on:loot:played", (eventData: OnLootPlayedData) => {
             const { eventIssuer, card, targets, stackId } = eventData;
             if (data.issuer === eventIssuer) return;
-            if (asBeenUsedThisTurn) return;
+            if (data.it.abilityUses.get("cancelLootTargetingYou") === thisTurn()) return;
             if (!targets.some(target => target.id === data.issuer?.id || (target instanceof Card && game.getOwner(target) === data.issuer))) return;
             const effect = async (effectData: EffectData): Promise<boolean> => {
                 const element = game.stack.elements.find(el => el.stackId === stackId);
@@ -703,7 +715,7 @@ export function cancelLootCardThatTargetsYouEffect(game: Game): SyncEffectFuncti
                 return true;
             }
             addPassiveEffectToStack(game, effect, data, "Cancel the first loot card that targets you each turn.");
-            asBeenUsedThisTurn = true;
+            data.it.abilityUses.set("cancelLootTargetingYou", thisTurn());
         });
         data.it.cleaners.push(() => {
             offLoot?.();
@@ -728,26 +740,23 @@ export function interceptFirstGainCoinYourTurnEffect(effectFunctions: EffectFunc
         let offDamage: (() => void) | null = null;
         let offTurn: (() => void) | null = null;
 
-        let unused = true;
+        // Kept on the card: a change of control and back (or a flip) subscribes this again.
+        const thisTurn = (): string => `${game.turnHandler.turnId}:${String((data.issuer as { id?: string }).id)}`;
+        const used = (): boolean => data.it.abilityUses.get("firstCoinGainYourTurn") === thisTurn();
         offDamage = onGainReplacement(game, "on:coin:gained", (eventData: OnCoinWouldGainData) => {
             if (data.issuer !== eventData.eventIssuer) return;
             if (game.currentPlayer !== data.issuer) return;
-            if(!unused) return;
+            if(used()) return;
             addReplacement(game, eventData, data, () => {
                 const coinGained = eventData.coinGained;
                 if(coinGained[0]! <= 0) return false;
-                unused = false;
+                data.it.abilityUses.set("firstCoinGainYourTurn", thisTurn());
                 const newData: EffectData = new EffectData(data.it, data.issuerProvider, [[coinGained[0]]], data.visualEffectBox);
                 coinGained[0] = 0;
                 // The roll uses the stack: the ¢ are gained when it resolves.
                 addPassiveEffectToStack(game, active.combineEffectFunctions(effectFunctions), newData, description);
                 return true;
             });
-        });
-
-        offTurn = game.emitter.on("on:turn:start", ({ eventIssuer }) => {
-            if (data.issuer !== eventIssuer) return;
-            unused = true;
         });
 
         // Store cleanup function on the card for when it's removed/destroyed
@@ -868,7 +877,7 @@ export function rollAndMayChangeNextRollForThis(game: Game): SyncParsedEffect {
             };
             savedRoll.attachEffect(effect, data.it, data.targets, data.issuer);
 
-            offEndTurn = game.emitter.on("on:turn:end", ({ eventIssuer }) => {
+            offEndTurn = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
                 offRoll?.();
                 offRoll = null;
                 offEndTurn?.();
@@ -1028,26 +1037,34 @@ export function rollXChoose1Effect(game: Game, x: number, exactlyOnce: boolean, 
     };
 }
 
-export function nextShopItemThisTurnCosts(game: Game, cost: number): SyncEffectFunction {
+/**
+ * "The next shop item you purchase this turn costs x¢" (anyPlayer: "the first shop item a player purchases this turn").
+ * A price for that player only, not the shop's price: the next shop item they purchase (not the top of the treasure
+ * deck, which isn't a shop item) costs x. It ends with this turn even when given during the end phase (e.g. Credit
+ * Card activated after the end of turn triggers), at the latest step of the turn.
+ */
+export function nextShopItemThisTurnCosts(game: Game, cost: number, anyPlayer: boolean = false): SyncEffectFunction {
     return (data: EffectData) => {
-        const initShopPrice = game.shop.shopPrice;
-        game.shop.shopPrice = cost;
+        const player = anyPlayer || !(data.issuer instanceof Player) ? null : data.issuer;
+        const override = { player, price: cost, turnId: game.turnHandler.turnId };
+        game.shop.priceOverrides.push(override);
         let offPurchase: (() => void) | null = null;
         let offEndTurn: (() => void) | null = null;
 
-        const clean:()=>void = ()=>{
-            game.shop.shopPrice = initShopPrice;
+        const clean = (): void => {
+            const index = game.shop.priceOverrides.indexOf(override);
+            if (index >= 0) game.shop.priceOverrides.splice(index, 1);
             offPurchase?.();
             offEndTurn?.();
             offPurchase = null;
             offEndTurn = null;
-        }
-        offPurchase = game.emitter.on("on:purchase:success", ({ eventIssuer }) => {
+        };
+        offPurchase = game.emitter.on("on:purchase:success", ({ eventIssuer, index }) => {
+            if (index === "top") return;
+            if (player !== null && eventIssuer !== player) return;
             clean();
         });
-        offEndTurn = game.emitter.on("on:turn:end", ({ eventIssuer }) => {
-            clean();
-        });
+        offEndTurn = game.emitter.on("till:turn:end", clean);
         return true;
     };
 }
@@ -1086,11 +1103,9 @@ export function noPriorityPassesTillEndOfTurnEffect(game: Game): SyncEffectFunct
         if(!(issuer instanceof Player))
             throw new GameError("noPriorityPassesTillEndOfTurnEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "noPriorityPassesTillEndOfTurnEffect can only be applied to Players."}));
 
+        // Lasts till end of turn, when every player's turn flags are reset; no card cleaner: the effect of the
+        // resolved loot doesn't end when the card leaves the discard (rule 351), and a -1 then would lift another restriction.
         game.entityHandler.applyLootOrActivateRestrictionForCurrentTurn(issuer);
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            game.entityHandler.applyLootOrActivateRestrictionForCurrentTurn(issuer, -1);
-        });
         return true;
     };
 }
@@ -1134,7 +1149,7 @@ export function isaacEffect(game: Game): SyncEffectFunction {
             for(const item of player.inPlay)
             {
                 // Unsubscribe the item's own abilities, like loseAllAbilities does. It may stay a copy (e.g. Modeling Clay) under the D6.
-                item.unsubscribeAbilities();
+                item.unsubscribeOwnAbilities(); // a loss of all abilities (Cow on a Trash Farm) goes on
                 transform(item);
                 item.resubscribe(() => player);
             }
@@ -1145,6 +1160,17 @@ export function isaacEffect(game: Game): SyncEffectFunction {
             if (!(card instanceof ItemCard)) return;
             transform(card);
         });
+        // A copy the item was before the D6 ending also ends the D6 made on top of it (Is You's gained abilities ending
+        // as its controller's turn starts): it becomes a D6 again.
+        let offTurnStart: (() => void) | null = game.emitter.on("on:turn:start", () => {
+            for (const player of game.players)
+                for (const item of player.inPlay) {
+                    if (restores.some(entry => entry.item === item && !entry.done)) continue;
+                    item.unsubscribeOwnAbilities();
+                    transform(item);
+                    item.resubscribe(() => player);
+                }
+        });
         
         // Store cleanup function on the card for when it's removed/destroyed
         data.it.cleaners.push(() => {
@@ -1152,6 +1178,8 @@ export function isaacEffect(game: Game): SyncEffectFunction {
                 player.removeName(data.it);
             offAddInPlay?.();
             offAddInPlay = null;
+            offTurnStart?.();
+            offTurnStart = null;
             for(const entry of restores)
             {
                 if (entry.done) continue;
@@ -1221,7 +1249,7 @@ export function setNextDamageToXEffect(setTo: number, game: Game): SyncEffectFun
             });
         });
         // Expire at end of turn if unused
-        offTurn = game.emitter.on("on:turn:end", cleanup);
+        offTurn = game.emitter.on("till:turn:end", cleanup);
         return true;
     };
 }
@@ -1234,7 +1262,9 @@ export function onYourTurnModifier(
 ): SyncEffectFunction {
     return (data: EffectData) => {
         let active = false;
-        if(game.currentPlayer === data.issuer) {
+        // Not while the game is being set up (starting items): the first turn's counters are set as it starts, which
+        // would wipe the bonus; on:turn:start applies it then.
+        if(game.currentPlayer === data.issuer && game.turnStep !== "settingUp") {
             // Apply the stat modification
             const target = data.targets.length > 0 ? data.peek() : data.issuer;
             active = true;
@@ -1482,9 +1512,8 @@ export function firstRollDiceModifier(
         if(active)
             modifier(issuer, amount, data.it);
 
-        const offTurn = game.emitter.on("on:turn:start", (eventData: OnTurnStartData) => {
-            const { eventIssuer } = eventData;
-            if (eventIssuer !== issuer) return;
+        // "each turn": every turn, not only yours (roll counts are reset at each turn start).
+        const offTurn = game.emitter.on("on:turn:start", () => {
             if(active) return;
             modifier(issuer, amount, data.it);
             active = true;
@@ -1577,13 +1606,12 @@ export function onDamageTakenEffect(
         offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
             const { eventIssuer, target: dealer, source, damage } = eventData;
             if (data.issuer !== eventIssuer) return;
-            const index = data.targets.findIndex((c) => c.damageTaken !== undefined) < 0 
-                ? data.targets.length 
-                : data.targets.findIndex((c) => c.damageTaken !== undefined);
-            data.targets = [];
-            data.clearSelectionRecord();
-            data.addTarget(damage);
-            
+            // Each trigger gets its own data: two triggers waiting on the stack (damage taken twice)
+            // must each resolve with their own damage amount.
+            const triggerData = data.withIssuer(data.issuerProvider);
+            triggerData.targets = [];
+            triggerData.addTarget(damage);
+
             // Add all effects as a single stack element
             const effect = async (effectData: EffectData): Promise<boolean> => {
                 for (const func of effectFunctions) {
@@ -1592,8 +1620,8 @@ export function onDamageTakenEffect(
                 return true;
             };
             // Should not work if damage is 0 or less
-            if(damage != null && damage > 0) 
-                addPassiveEffectToStack(game, effect, data, "On damage taken effect");
+            if(damage != null && damage > 0)
+                addPassiveEffectToStack(game, effect, triggerData, "On damage taken effect");
         });
 
         // Store cleanup function on the card for when it's removed/destroyed
@@ -1655,13 +1683,18 @@ export function gainEternalTillEndOfTurnEffect(game: Game): SyncEffectFunction {
                 inPlay.setEternal(true);
                 turnedEternal.push(inPlay);
             }
-        offTurn = game.emitter.on("on:turn:end", ({ eventIssuer }) => {
+        // Abilities that count non-eternal items check again (Tony: "while you control no other non-eternal items").
+        for(const card of turnedEternal)
+            game.emit("on:card:eternal:changed", { eventIssuer: game.getOwner(card), card }, false);
+        // Till end of turn: the end phase included (an item destroyed by an end of turn effect is still eternal).
+        // A continuous effect of a resolved ability (Algiz): it lasts till then even if the card leaves its zone meanwhile
+        // (no card cleaner: the items stayed eternal for good).
+        offTurn = game.emitter.on("till:turn:end", () => {
             for(const card of turnedEternal)
                 card.setEternal(false);
+            for(const card of turnedEternal)
+                game.emit("on:card:eternal:changed", { eventIssuer: game.getOwner(card), card }, false);
             turnedEternal = [];
-        });
-        
-        data.it.cleaners.push(() => {
             offTurn?.();
             offTurn = null;
         });
@@ -1911,8 +1944,10 @@ export function onYourEventEffect(
             if (duringYourTurnOnly && game.currentPlayer !== data.issuer) return;
             if(!condition(data, eventData)) return;
             if(effectFunctions.length === 0) return;
-            data.targets = [];
-            data.clearSelectionRecord();
+            // Each trigger gets its own data: another trigger already on the stack (or resolving and
+            // waiting for a choice) keeps its targets and recorded selections.
+            const triggerData = data.withIssuer(data.issuerProvider);
+            triggerData.targets = [];
             // Add all effects as a single stack element
             const effect = async (effectData: EffectData): Promise<boolean> => {
                 for (const func of effectFunctions) {
@@ -1920,7 +1955,7 @@ export function onYourEventEffect(
                 }
                 return true;
             };
-            addPassiveEffectToStack(game, effect, data, description);
+            addPassiveEffectToStack(game, effect, triggerData, description);
         });
 
         // Store cleanup function on the card for when it's removed/destroyed
@@ -1971,18 +2006,20 @@ export function aPlayerRollSameResTwiceInRow(effectFunctions: EffectFunction[],
     game: Game,
     description: string): SyncEffectFunction {
         return (data: EffectData) => {
-        let prevRoll: Map<Player, number> = new Map(game.players.map(p=>[p, -1]));
+        // Kept on the card for its controller: subscribing the ability again for the same controller keeps the streaks,
+        // a new controller starts new ones.
+        const memory = data.it.abilityMemory(`aPlayerRollSameResTwice:${description}`, data.issuer, () => ({ prevRoll: new Map<Entity, number>() }));
         let offTurnStart: (() => void) | null = null;
         let offRoll: (() => void) | null = null;
         
         offTurnStart = game.emitter.on("on:turn:start", (eventData: OnTurnStartData) => {
-            prevRoll = new Map(game.players.map(p=>[p, -1]));
+            memory.prevRoll.clear();
         });
 
         offRoll = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
             const roll = eventData.dice;
             const issuer = eventData.eventIssuer;
-            if(prevRoll.get(issuer) === roll.value)
+            if(memory.prevRoll.get(issuer) === roll.value)
             {
                 const effect = async (effectData: EffectData): Promise<boolean> => {
                     for (const func of effectFunctions) {
@@ -1992,7 +2029,7 @@ export function aPlayerRollSameResTwiceInRow(effectFunctions: EffectFunction[],
                 };
                 addPassiveEffectToStack(game, effect, data, description);
             }
-            prevRoll.set(issuer, roll.value);
+            memory.prevRoll.set(issuer, roll.value);
         });
 
         // Store cleanup function on the card for when it's removed/destroyed
@@ -2390,11 +2427,36 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
         if(!(data.it instanceof ItemCard)) return false;
         if(!data.issuer || !(data.issuer instanceof Player)) return false;
         const issuer = data.issuer;
+        // This ability gained from an item (an item with a gold counter that has it, copied by a Golden Trinket): "this"
+        // is the card that gained it, and the cards it was gained through. None of them is copied (each copy would
+        // have this ability again, endlessly), and if one of them has this ability already, it has the abilities of
+        // every item with a gold counter: nothing more.
+        const chain: Card[] = [];
+        for (let c: unknown = data.it; c instanceof Card && !chain.includes(c); c = c.tags.grantedTo) {
+            chain.push(c);
+            if (c.tags.copiedFrom instanceof Card) chain.push(c.tags.copiedFrom);
+        }
+        if (chain.some(c => c !== data.it && c.tags.goldenAbilityRunning === true)) return true;
+        const copiable = (item: ItemCard) => !chain.includes(item);
+        data.it.tags.goldenAbilityRunning = true;
         // "Other items with gold counters on them": any item in play, whoever controls it.
-        const goldenItems = game.inPlayItems.map(({ card }) => card).filter(item => item !== data.it && item.counters.value("golden") > 0);
+        const goldenItems = game.inPlayItems.map(({ card }) => card).filter(item => copiable(item) && item.counters.value("golden") > 0);
+        // The copies' counters (levels...) when this changed control: the same gains go on, they don't start again.
+        // A copy cleaner forgets them, as when this leaves play (cleanup() runs it after the cleaner below saved them).
+        const saved = data.it.tags.goldenCopyCounters as Map<ItemCard, Map<CounterType, number>> | undefined;
+        data.it.tags.goldenCopyCounters = undefined;
+        if (data.it.tags.goldenCopyCountersForgotten !== true) {
+            data.it.tags.goldenCopyCountersForgotten = true;
+            const it = data.it;
+            it.pushCopyCleaner(() => {
+                it.tags.goldenCopyCounters = undefined;
+                it.tags.goldenCopyCountersForgotten = undefined;
+            });
+        }
         data.it.swapEffectInterfaces();
+        let goldenCopies: ItemCard[] = [];
         for (const item of goldenItems) {
-            game.cardHandler.gainAbilities(issuer, data.it, item);
+            goldenCopies.push(game.cardHandler.gainAbilities(issuer, data.it, item, false, saved?.get(item)));
         }
         let offCounterChange: (() => void) | null = null;
 
@@ -2402,20 +2464,53 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
             if (counterName !== "golden") return;
             if(!(data.it instanceof ItemCard)) return;
             if(!(receiver instanceof ItemCard)) return;
-            if (receiver === data.it) return;
+            if (!copiable(receiver)) return;
             if (receiver.counters.value("golden") > 0 && previousValue === 0) {
                 if (!game.cardHandler.isInPlay(receiver)) return;
-                game.cardHandler.gainAbilities(issuer, data.it, receiver);
+                goldenCopies.push(game.cardHandler.gainAbilities(issuer, data.it, receiver));
             }
             else if(newValue === 0 && previousValue > 0) {
                 const copiedCards = (data.it.tags.copiedCards as ItemCard[] | undefined) ?? [];
                 const toRemove = copiedCards.find(c => c.tags.copiedFrom === receiver);
-                if (toRemove)
+                if (toRemove) {
                     game.cardHandler.removeGainedAbilities(toRemove);
+                    goldenCopies = goldenCopies.filter(c => c !== toRemove);
+                }
             }
+        });
+        // An item with a gold counter whose abilities change (it becomes a copy or its copy ends: Undefined, Modeling
+        // Clay...): this has its new abilities, not those it had when they were copied.
+        let offCopyChanged: (() => void) | null = game.emitter.on("on:card:copy:changed", ({ card }) => {
+            if (!(card instanceof ItemCard) || !(data.it instanceof ItemCard) || !copiable(card)) return;
+            const old = goldenCopies.find(c => c.tags.copiedFrom === card);
+            if (old === undefined) return;
+            game.cardHandler.removeGainedAbilities(old);
+            goldenCopies = goldenCopies.filter(c => c !== old);
+            if (game.cardHandler.isInPlay(card) && card.counters.value("golden") > 0)
+                goldenCopies.push(game.cardHandler.gainAbilities(issuer, data.it, card));
+        });
+        // An item with a gold counter coming into play, or back under someone's control: when two items are swapped
+        // (Decoy...), both leave before either comes back, so this one may come back first, without the other in play.
+        let offEnterPlay: (() => void) | null = game.emitter.on("on:enter:play:after", ({ card }) => {
+            if (!(card instanceof ItemCard) || !(data.it instanceof ItemCard) || !copiable(card)) return;
+            if (card.counters.value("golden") <= 0 || !game.cardHandler.isInPlay(card)) return;
+            const copiedCards = (data.it.tags.copiedCards as ItemCard[] | undefined) ?? [];
+            if (copiedCards.some(c => c.tags.copiedFrom === card)) return;
+            goldenCopies = goldenCopies.filter(c => c.tags.copiedFrom !== card);
+            goldenCopies.push(game.cardHandler.gainAbilities(issuer, data.it, card, false, saved?.get(card)));
         });
 
         data.it.cleaners.push(() => {
+            data.it.tags.goldenAbilityRunning = undefined;
+            offCopyChanged?.();
+            offCopyChanged = null;
+            offEnterPlay?.();
+            offEnterPlay = null;
+            // Some copies may be torn down already (their cleaners may run before this one): their counters stay readable.
+            const counters = new Map<ItemCard, Map<CounterType, number>>();
+            for (const copied of goldenCopies)
+                counters.set(copied.tags.copiedFrom as ItemCard, new Map(copied.counters.counterOwned.map(t => [t, copied.counters.value(t)] as [CounterType, number])));
+            data.it.tags.goldenCopyCounters = counters;
             data.it.swapEffectInterfaces();
             offCounterChange?.();
             offCounterChange = null;
@@ -2572,7 +2667,8 @@ export function soulDiffDCModifierOnYourTurnEffect(game: Game): SyncEffectFuncti
             game.entityHandler.addDCToEachMonster(data.issuer, -diff, data.it);
         });
 
-        offGainSoul = game.emitter.on("on:soul:gained", ({ eventIssuer }) => {
+        // The difference changes when any player gains or loses a soul during your turn.
+        const updateDiff = (): void => {
             if(!(data.issuer instanceof Player)) return;
             if(game.currentPlayer !== data.issuer) return;
             const newDiff = Math.max(...game.players.map((p) => p.totalSouls)) - data.issuer.totalSouls;
@@ -2580,10 +2676,14 @@ export function soulDiffDCModifierOnYourTurnEffect(game: Game): SyncEffectFuncti
                 game.entityHandler.addDCToEachMonster(data.issuer, - newDiff + diff, data.it);
                 diff = newDiff;
             }
-        });
-        
+        };
+        offGainSoul = game.emitter.on("on:soul:gained", updateDiff);
+        const offLoseSoul = game.emitter.on("on:soul:removed", updateDiff);
 
-        offEndTurn = game.emitter.on("on:turn:end", (eventData: OnTurnEndData) => {
+
+        // Once the end of the turn is over (till:turn:end): a soul gained or lost by an "at the end of your turn"
+        // trigger still updates it, and it doesn't last into the next turn.
+        offEndTurn = game.emitter.on("till:turn:end", (eventData: OnTurnEndData) => {
             const { eventIssuer } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(!(data.issuer instanceof Player)) return;
@@ -2602,6 +2702,7 @@ export function soulDiffDCModifierOnYourTurnEffect(game: Game): SyncEffectFuncti
             offEndTurn = null;
             offGainSoul?.();
             offGainSoul = null;
+            offLoseSoul();
         });
         return true;
     };
@@ -2622,7 +2723,7 @@ export function gainAbilitiesUntilEffect(game: Game, triggerEvent: TriggerEvent,
         if(!target || !(target instanceof ItemCard)) {
             throw new GameError("gainAbilitiesUntilEffect target must be a Card.", toSerializedTranslation("error.behaviorError", {error: "gainAbilitiesUntilEffect target must be a Card."}));
         }
-        const copiedRef = game.cardHandler.gainAbilities(issuer, data.it, target);
+        const copiedRef = game.cardHandler.gainAbilities(issuer, data.it, target, true); // lasts till its end point
         
         if(recharge)
             game.cardHandler.recharge(data.it as ItemCard, data.it);
@@ -2679,7 +2780,7 @@ export function copyNextNonTrinketNonAmbushLootThisTurnEffect(game: Game): SyncE
             offTurn = null;
         });
         
-        offTurn = game.emitter.on("on:turn:end", () => {
+        offTurn = game.emitter.on("till:turn:end", () => {
             data.issuer.removeTemporaryEffect(temp);
             offLoot?.();
             offLoot = null;
@@ -2802,6 +2903,8 @@ export function ConditionalStatModifierEffect(
                     // Create the effect that will execute when the stack resolves
                     const effect = (effectData: EffectData): boolean => {
                         if(currentlyActive === true) return true; // Already applied by another trigger
+                        // A static condition: checked again as it applies (a soul gained then removed before this resolved).
+                        if (!condition(entity, data.it)) return true;
                         currentlyActive = true;
                         for (const adder of adders)
                             adder(entity, amount, data.it);
@@ -2819,6 +2922,7 @@ export function ConditionalStatModifierEffect(
                     const effect = (effectData: EffectData): boolean => {
                         removerStackId = null;
                         if(currentlyActive === false) return true; // Already removed by another trigger
+                        if (condition(entity, data.it)) return true; // met again before this resolved
                         currentlyActive = false;
                         const index = game.stack.elements.findIndex(element => element.stackId === adderStackId);
                         if(index !== -1)
@@ -2909,6 +3013,8 @@ export function ConditionalEffect(
                     // Create the effect that will execute when the stack resolves
                     const effect = (effectData: EffectData): boolean => {
                         if(currentlyActive === true) return true; // Already applied by another trigger
+                        // A static condition: checked again as it applies (it stopped being met before this resolved).
+                        if (!condition(player, data.it)) return true;
                         currentlyActive = true;
                         const firstRemoverIdx = data.it.cleaners.length;
                         for (const effect of effects)
@@ -2930,6 +3036,7 @@ export function ConditionalEffect(
                     const effect = (effectData: EffectData): boolean => {
                         removerStackId = null;
                         if(currentlyActive === false) return true; // Already removed by another trigger
+                        if (condition(player, data.it)) return true; // met again before this resolved
                         currentlyActive = false;
                         const index = game.stack.elements.findIndex(element => element.stackId === adderStackId);
                         if(index !== -1)
@@ -3088,7 +3195,7 @@ export function preventDamageAndDealDmgOnPreventEffect(prevent: number, deal: nu
         });
 
         // Expire at end of turn if unused
-        offTurn = game.emitter.on("on:turn:end", cleanup);
+        offTurn = game.emitter.on("till:turn:end", cleanup);
 
         return true;
     };
@@ -3196,15 +3303,9 @@ export function changeRollToXIfItIsXEffect(game: Game, values: number[], x: numb
                 addPassiveEffectToStack(game, effect, data, `Change the roll to ${x}`);
             }
         });
+        // Rules, continuous effects: it lasts till end of turn, even if the card that created it changes control or
+        // leaves play meanwhile (so it isn't one of the card's cleaners).
         offEndTurn = game.emitter.on("till:turn:end", () => {
-            offRoll?.();
-            offRoll = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
             offRoll?.();
             offRoll = null;
             offEndTurn?.();
@@ -3270,14 +3371,16 @@ export function becomeSoulInsteadOfDestructionEffect(game: Game): SyncEffectFunc
         // Listen for the next damage event on this player
         offDestroy = game.emitter.on("on:item:destroyed", (eventData: OnItemDestroyedData) => {
             const { eventIssuer, cards } = eventData;
-            eventData.cards = eventData.cards.filter(c => c !== data.it);
+            // "This" in an ability another card has (Golden Trinket copying The Chest's) is that card.
+            const self = active.holderOf(data);
+            eventData.cards = eventData.cards.filter(c => c !== self);
             if (!(data.issuer instanceof Player)) return;
-            if (!cards.includes(data.it)) return;
-            data.it.soul = 1;
-            game.cardHandler.addSoul(data.issuer, data.it);
-            if(!(data.it instanceof ItemCard))
+            if (!cards.includes(self)) return;
+            if(!(self instanceof ItemCard))
                 throw new GameError("becomeSoulInsteadOfDestructionEffect can only be applied to ItemCards.", toSerializedTranslation("error.behaviorError", {error: "becomeSoulInsteadOfDestructionEffect can only be applied to ItemCards."}));
-            game.cardHandler.removeInPlay(data.issuer, data.it);
+            self.soul = 1;
+            game.cardHandler.addSoul(data.issuer, self);
+            game.cardHandler.removeInPlay(data.issuer, self);
         });
         // Store cleanup function on the card for when it's removed/destroyed
         data.it.cleaners.push(() => {
@@ -3859,11 +3962,7 @@ export function preventDamageAndDealOnDeathEffect(game: Game, damagePrevented: n
         offEndTurn = game.emitter.on("till:turn:end", () => {
             cleanup();
         });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            cleanup();
-        });
+        // No card cleaner: the effect of the resolved loot lasts till end of turn even if the card leaves the discard (rule 351).
 
         return true;
     };
@@ -3913,7 +4012,7 @@ export function nextRollModifier(game: Game, type: "any" | "attack", amount: num
 
         // "Your next roll" lasts until you roll; the others only last this turn.
         if(issuerType !== "issuer")
-            offTurn = game.emitter.on("on:turn:end", (eventData: OnTurnStartData) => {
+            offTurn = game.emitter.on("till:turn:end", () => { // may start during the end phase (e.g. Polycephalus damaged by an end-of-turn trigger)
                 clean();
             });
         
@@ -4046,19 +4145,20 @@ export function killOnDoubleAttackRollEffect(game: Game): SyncEffectFunction {
         let offEffect: (() => void) | null = null;
         let offTurn: (() => void) | null = null;
 
-        let prevRollThisTurn: number | null = null;
-        // Listen for the next damage event on this player
+        // Kept on the card for its controller: subscribing the ability again for the same controller keeps the streak,
+        // a new controller starts a new one.
+        const memory = data.it.abilityMemory("killOnDoubleAttackRoll", data.issuer, () => ({ prevRollThisTurn: null as number | null }));
         offEffect = game.emitter.on("on:attack:roll", (eventData: OnRollData) => {
             const { eventIssuer, dice } = eventData;
             const target = dice.attackTarget;
             if(data.issuer !== eventIssuer) return;
-            if(prevRollThisTurn === dice.value)
+            if(memory.prevRollThisTurn === dice.value)
                 game.entityHandler.kill(data.issuer, target, data.cardAndBox);
-            prevRollThisTurn = dice.value;
+            memory.prevRollThisTurn = dice.value;
         });
 
         offTurn = game.emitter.on("on:turn:end", () => {
-            prevRollThisTurn = null;
+            memory.prevRollThisTurn = null;
         });
 
 
@@ -4067,6 +4167,8 @@ export function killOnDoubleAttackRollEffect(game: Game): SyncEffectFunction {
         data.it.cleaners.push(() => {
             offEffect?.();
             offEffect = null;
+            offTurn?.();
+            offTurn = null;
         });
         return true;
     };
@@ -4115,8 +4217,8 @@ export function doubleRewardsTillEndOfTurnEffect(game: Game): SyncEffectFunction
         }
         );
         
-        offEndTurn = game.emitter.on("on:turn:end", (eventData: OnTurnEndData) => {
-            const { eventIssuer } = eventData;
+        // Till end of turn: a monster killed during the end phase gives its rewards twice too.
+        offEndTurn = game.emitter.on("till:turn:end", () => {
             offEffect?.();
             offEffect = null;
             offEndTurn?.();
@@ -4208,6 +4310,8 @@ export function preventDamageOnRollEffect(
 // Starts with if: replacement effect.
 export function goFirstInTurnOrderEffect(game: Game): SyncEffectFunction {
     return (data:EffectData) => {
+        // Subscribed again after the game started (its abilities lost and regained, a change of control): spent.
+        if (game.gameStartEventsSent) return true;
         let offEffect: (() => void) | null = game.emitter.on("on:game:start:before", () => {
             if (!(data.issuer instanceof Player)) return;
             game.turnHandler.setFirstPlayer(data.issuer);
@@ -4224,7 +4328,10 @@ export function goFirstInTurnOrderEffect(game: Game): SyncEffectFunction {
 
 export function startingItemEffect(game: Game, x: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEffect: (() => void) | null = game.emitter.on("on:game:start", async () => {
+        // Subscribed again after the game started (its abilities lost and regained, a change of control): spent.
+        if (game.gameStartEventsSent) return true;
+        // Not async: the emitter doesn't await a listener; the choice is a game promise, awaited as the game starts.
+        let offEffect: (() => void) | null = game.emitter.on("on:game:start", () => {
             game.addPromise(active.selectEternalAmongX(game, x)(data));
             offEffect?.();
             offEffect = null;

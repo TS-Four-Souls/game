@@ -235,9 +235,12 @@ export class CardHandler {
 
 ////////////////////////////////////// Generic Card handler //////////////////////////////////////
 
-  /** Draws the first N cards from a typed deck. */
+  /**
+   * Takes the first N cards of a typed deck to look at (see Deck.takeTopToLook): the discard is shuffled in under the
+   * deck when it holds fewer than N; fewer cards are returned when there are still not enough.
+   */
   getFirstCardsOfDeck<T extends DeckType>(deckName: T, number: number): DeckTypeToCardType[T][] {
-    return this.decks[deckName]!.drawSeveral(number) as DeckTypeToCardType[T][];
+    return this.decks[deckName]!.takeTopToLook(number) as DeckTypeToCardType[T][];
   }
   /** Inserts a card on top of a typed deck. */
   addTopPosition<T extends DeckType>(deckName: T, card: Card): void {
@@ -363,11 +366,35 @@ export class CardHandler {
       return; // Eternal: can't be put into discard (it only works in play).
     if (card.standsFor !== undefined)
       return this.discardStandIn(card);
-    if(!card.canBeDiscarded) return;
+    if(!card.canBeDiscarded) {
+      // A copy made at setup (e.g. a starting item) has no discard pile: once out of every zone (e.g. Is You
+      // that became a soul, then the soul was destroyed), it goes outside the game instead of vanishing.
+      // A card kept where it is (e.g. a room till its goals are met) stays. Copies of loot cards (e.g. played with
+      // Strange Marble) are left alone: their effect may still move them (Sticky Nickel: "give this to ...").
+      if (card.type === "eternal" && !this.isInPlay(card) && !this._outsideGameCards.includes(card))
+        this.putOutsideGame(card);
+      return;
+    }
     const eventData = { eventIssuer: null, card };
     this.game.emit("on:card:discarded:before", eventData);
     if(eventData.card === null)
       return;
+    // A new object in the discard (rules, Game Zones): the cards that were under it are no longer under it; they stay
+    // outside the game (e.g. a loot card put under a ? Card that copied Rusty Spoons' ability).
+    delete card.tags.underThis;
+    // The top card of a shop or monster slot goes to discard before the slot is refilled (rules, Refilling
+    // Slots): with an empty deck, the refill reshuffles it back. (obtainCard would refill first.) Rooms are
+    // left out on purpose: the last room's slot stays empty till the next turn starts (see Rooms.draw).
+    for (const slot of [this.game.shop, this.game.encounters]) {
+      let index = (slot?.cardsOnTop as (Card | undefined)[] | undefined)?.indexOf(card) ?? -1;
+      // A monster card can show in two slots (Ballos back in play while its dead copy's death finishes): the live one is meant.
+      if (slot === this.game.encounters && index >= 0 && card instanceof MonsterCard && this.game.encounters.flushableIndexOf(card) >= 0)
+        index = this.game.encounters.flushableIndexOf(card);
+      if (slot && index >= 0) {
+        slot.discardTop(index);
+        return;
+      }
+    }
     this.game.obtainCard(card.slug, card.globalId, card.type); // make sure the card is removed from other places.
     const deck: Deck<Card> = this.decks[card.type];
     deck.addDiscardTop(card);
@@ -393,10 +420,12 @@ export class CardHandler {
 
   /**
    * An effect or roll of an event being resolved is cancelled: the event, still in its slot, is discarded.
-   * Not a curse a player has, whose own ability was cancelled.
+   * Not a curse a player has, whose own ability was cancelled, nor the card revealed again since the ability was made
+   * (a new object): `encounter` is the card's encounter when the cancelled element was made (Card.tags.eventEncounter).
    */
-  discardCancelledEvent(card: Card): void {
+  discardCancelledEvent(card: Card, encounter: unknown): void {
     if(card instanceof MonsterCard && (card.isEvent || card.isCurse) && this.game.encounters.visible.includes(card)
+      && encounter !== undefined && card.tags.eventEncounter === encounter
       && !this.game.players.some(p => p.curses.includes(card)))
       this.discard(card);
   }
@@ -436,6 +465,11 @@ export class CardHandler {
     if (X.standsFor !== undefined)
       return this.discardStandIn(X); // it leaves play: the card it stands for (e.g. an ambush) goes to its own discard
     this.putOutsideGame(X);
+    // A card in a deck or a discard can't have cards under it (e.g. a ? Card that copied Rusty Spoons' ability, already
+    // discarded as the copy resolves): X is outside the game, under nothing; a later object of that card doesn't see it.
+    const deck: Deck<Card> | undefined = isDeckType(Y.type) ? this.decks[Y.type] : undefined;
+    if (deck !== undefined && (deck.discard.includes(Y) || deck.cards.includes(Y)))
+      return;
     if(Y.tags.underThis === undefined)
       Y.tags.underThis = [];
     Y.tags.underThis.push(X);
@@ -499,12 +533,22 @@ export class CardHandler {
     // Ensure the card knows its current owner and its effects are subscribed to that owner.
     if (entersPlay)
       card.onAddInPlay(() => player);
-    else
+    else {
       card.resubscribe(() => player);
+      if (changeOfControl)
+        for (const copied of (card.tags.copiedCards as ItemCard[] | undefined) ?? [])
+          if (copied.tags.lastingGain) copied.resubscribe(() => player);
+    }
+    // Kept through the change of control but not taken back by its abilities (lost meanwhile): it ends now.
+    for (const c of [card, ...((card.tags.copiedCards as ItemCard[] | undefined) ?? [])]) {
+      const notKept = c.tags.controlChangeCleanup as (() => void) | undefined;
+      if (notKept !== undefined) { delete c.tags.controlChangeCleanup; notKept(); }
+    }
     player.addInPlay(card);
     this.game.emit("on:enter:play:after", {
       eventIssuer: player,
       card: card,
+      changeOfControl,
     });
     player.stats.nbItemGained++;
     this.game.dispatch();
@@ -634,13 +678,16 @@ export class CardHandler {
     cards = cards.filter((card) => !attackable.includes(card));
     if(cards.length === 0)
       return attackable;
+    // A shop item on top of its slot goes to discard before the slot refills (rules, Refilling Slots): with an empty
+    // treasure deck, the refill shuffles it back. discard() below does both; taking it out here would refill first.
+    const onTopOfShopSlot = (card: Card) => (this.game.shop?.cardsOnTop as (Card | undefined)[] | undefined)?.includes(card) === true;
     cards.forEach((card) => {
-      if(card instanceof ItemCard)
-        if(this.game.shop.removeCard(card)) {
-        }
+      if(card instanceof ItemCard && !onTopOfShopSlot(card))
+        this.game.shop.removeCard(card);
       });
       cards.forEach((card) => {
-      const rest = this.game.obtainCard(card.slug, card.globalId, card.type);
+      if (!onTopOfShopSlot(card))
+        this.game.obtainCard(card.slug, card.globalId, card.type);
     });
     cards.forEach((card) => {
       this.game.players.forEach((player) => {
@@ -674,11 +721,28 @@ export class CardHandler {
    * unsubscribed, its copy state (e.g. a transformed Modeling Clay) is kept.
    */
   removeInPlay(player: Player, card: ItemCard, removeCounter=true, changeOfControl=false): boolean {
-    if (changeOfControl)
-      card.unsubscribeAbilities();
+    if (changeOfControl) {
+      // A loss of all its abilities (loseAllAbilities, e.g. Cow on a Trash Farm) lasts: only its abilities are unsubscribed.
+      // What stays as the item changes control (an attackable item's entity) is kept till addInPlay (controlChangeCleanup).
+      card.tags.changingControl = true;
+      try { card.unsubscribeOwnAbilities(); }
+      finally { delete card.tags.changingControl; }
+      // Abilities it gained for a while (gainAbilities, lasting: Glitch) stay: addInPlay subscribes them again for the new controller.
+      // What they keep through the change of control is kept the same way (an attackable item's entity, which may be
+      // in a combat: Glitch gaining the abilities of an item that can be attacked).
+      for (const copied of (card.tags.copiedCards as ItemCard[] | undefined) ?? [])
+        if (copied.tags.lastingGain) {
+          copied.tags.changingControl = true;
+          try { copied.unsubscribeAbilities(); }
+          finally { delete copied.tags.changingControl; }
+        }
+    }
     else {
       card.cleanup();
       card.startingCountersGiven = false; // it starts with its counters again if it re-enters play.
+      card.abilityUses.clear(); // a new object: its "first time each turn" abilities are unused
+      card.clearAbilityMemory(); // and remember nothing ("the same result twice in a row")
+      delete card.tags.underThis; // and has no cards under it: those stay outside the game
     }
     if(removeCounter) {
       for(const counterType of card.counters.counterOwned)
@@ -687,7 +751,7 @@ export class CardHandler {
     }
     const removed = player.removeInPlay(card);
     if (removed)
-      this.game.emit("on:item:removed:after", { eventIssuer: player, card }, false);
+      this.game.emit("on:item:removed:after", { eventIssuer: player, card, changeOfControl }, false);
     return removed;
   }
 
@@ -1101,7 +1165,8 @@ export class CardHandler {
 
   /** The loot card becomes a monster on top of the slot of `slot`: returns that monster. */
   ambush(slot: MonsterCard, loot: LootCard): Monster | undefined {
-    const index = this.game.encounters.cardsOnTop.indexOf(slot);
+    // A card can show in two slots (Ballos back in play while its dead copy's death finishes): the coverable one is meant.
+    const index = this.game.encounters.flushableIndexOf(slot);
     if(!slot || !(slot instanceof MonsterCard) || this.game.encounters.coverableSlots.includes(slot) === false || index === -1)
         throw new GameError("No target monster for ambushEffect", toSerializedTranslation("error.behaviorError", { error: "No target monster for ambushEffect"}));
     // parse a copy of the loot card as a monster card and add it to the encounter slot.
@@ -1205,7 +1270,11 @@ export class CardHandler {
   attachFlipEffectsToCard(card: Card): void {
     if(card.flipData === undefined)
       throw new GameError("attachFlipEffectsToCard should only be called on cards with flip data.", toSerializedTranslation("error.behaviorError", {error: "attachFlipEffectsToCard should only be called on cards with flip data."}));
-    
+    // A copy of another card has that card's abilities and stats in place of its own sides (rules, Copying): flipping
+    // it changes neither, and its own sides come back when the copy ends.
+    if(card.isCopyOfAnotherCard)
+      return;
+
     if(card.flipData.rewards !== undefined)
     {
       const originalRewards = card.json.rewards;
@@ -1243,10 +1312,11 @@ export class CardHandler {
       }
       else if(card.flipData.stats !== undefined || card.json.stats !== undefined)// create animated entity.
       {
+        const frontStats = card.json.stats;
         card.addFlipEffect(() => {
           if(!card.flipped)
           {
-            card.json.stats = card.json.stats;
+            card.json.stats = frontStats; // e.g. Anima Sola: no stats once The Revenant flips back
           }
           else
           {
@@ -1257,17 +1327,21 @@ export class CardHandler {
     const originalEffects = card.json.effectOutcome || [];
     const newEffects = card.flipData!.effectOutcome;
     const flipData = card.flipData;
+    // The card may already be flipped (e.g. it becomes a copy of itself while flipped): its current text is then
+    // the back's, and the other side is the front.
+    const currentEffects = card.effectOutcomes;
     card.flipData = undefined; // to avoid confusion, as the json is not updated on flip after initialization.
     card.swapEffectInterfaces();
-    card.effectOutcomes = newEffects;
+    card.effectOutcomes = card.flipped ? originalEffects : newEffects;
     this.attachEffectsToCard(card);
-    card.effectOutcomes = originalEffects;
+    card.effectOutcomes = currentEffects;
     card.flipData = flipData;
     card.swapEffectInterfaces();
     card.addFlipEffect(() => {
       card.effectOutcomes = card.flipped ? newEffects : originalEffects;
-      card.unsubscribeAbilities(); // it stays in play: a copy it is (e.g. Magic Marker's) goes on
-      card.swapEffectInterfaces();
+      // It stays in play: a copy it is (e.g. Magic Marker's) goes on, and so does a loss of all its abilities.
+      card.unsubscribeOwnAbilities();
+      card.swapSidesEffectInterfaces();
       card.resubscribe(() => card.owner!); // flipping isn't entering play
     });
   }
@@ -1404,8 +1478,9 @@ export class CardHandler {
     {
       player.inPlay.splice(player.inPlay.indexOf(oldStartingItem), 1);
       oldStartingItem.cleanup();
-      if(oldStartingItem.canBeDiscarded) // not a copy: it goes outside the game, like starting items not in play (rules, Outside the Game)
-        this.putOutsideGame(oldStartingItem);
+      // It goes outside the game, like starting items not in play (rules, Outside the Game). Starting items are
+      // copies made at setup (canBeDiscarded is false), so that flag must not decide it: the item would vanish.
+      this.putOutsideGame(oldStartingItem);
     }
 
     const newStartingItemSlug = newCharacter.eternalCard;
@@ -1436,7 +1511,14 @@ export class CardHandler {
    * @param toCopy 
    * @returns 
    */
-  gainAbilities(issuer: Player, gainer: ItemCard, toCopy: ItemCard): ItemCard {
+  // lasting: the gain is a continuous effect of a resolved ability (Glitch, till end of turn): it is kept when the
+  // gainer changes control, and its abilities move to the new controller. Otherwise (a static ability such as Golden
+  // Trinket's) the gaining ability itself is subscribed again for the new controller, so the gain is made again.
+  /**
+   * @param counters the copy's counters, when it is the same gain made again (Golden Trinket changing control): it
+   * doesn't start with its counters ("starts at level X") again.
+   */
+  gainAbilities(issuer: Player, gainer: ItemCard, toCopy: ItemCard, lasting: boolean = false, counters?: Map<CounterType, number>): ItemCard {
     // Implementation for gaining abilities
     if(gainer.tags.copiedCards === undefined)
         gainer.tags.copiedCards = [];
@@ -1517,10 +1599,24 @@ export class CardHandler {
         gainer.addEffect(grantedAbility);
     }
     const copied = this.copyCard(toCopy, issuer) as ItemCard;
+    // The abilities the item has now, not its printed ones: e.g. a loot card that became an item (Pills: "This becomes
+    // an item with ..."), or a number changed till end of turn (Magic Marker).
+    if (JSON.stringify(copied.effectOutcomes) !== JSON.stringify(toCopy.effectOutcomes)) {
+      copied.resetEffects();
+      copied.effectOutcomes = [...toCopy.effectOutcomes];
+      if (toCopy instanceof LootCard && copied instanceof LootCard)
+        copied.trinket = toCopy.trinket;
+      this.attachEffectsToCard(copied, true);
+    }
     copied.parentCard = gainer.slug;
     copied.setEternal(gainer.eternal);
     copied.tags.copiedFrom = toCopy;
     copied.tags.grantedTo = gainer; // "this" in its abilities is the gainer (e.g. Friendly Ball's "under this")
+    if (counters !== undefined) {
+      copied.startingCountersGiven = true;
+      for (const [counterType, value] of counters)
+        copied.counters.addToCounter(value - copied.counters.value(counterType), counterType);
+    }
     gainer.tags.copiedCards.push(copied);
     copied.resubscribe(() => issuer); // gaining abilities isn't entering play
     gainer.entity = copied.entity;
@@ -1543,6 +1639,9 @@ export class CardHandler {
       // parentCard is nulled so the copy's own cleaner doesn't destroy the gainer.
       copied.parentCard = null;
       copied.cleanup();
+      // Kept for a change of control under way (an attackable item's entity): it ends with the gain.
+      const pending = copied.tags.controlChangeCleanup as (() => void) | undefined;
+      if (pending !== undefined) { delete copied.tags.controlChangeCleanup; pending(); }
       copied.parentCard = gainer.slug;
       gainer.tags.copiedCards = (gainer.tags.copiedCards as ItemCard[]).filter(c => c !== copied);
       const statsIdx = gainedStats.findIndex(e => e.toCopy === toCopy);
@@ -1553,7 +1652,11 @@ export class CardHandler {
         else gainer.json.stats = stats;
       }
     };
-    gainer.cleaners.push(teardown);
+    // A lasting gain survives a change of control (rules, continuous effects: it lasts till its own end point);
+    // removeInPlay/addInPlay move its abilities to the new controller. Leaving play ends it.
+    copied.tags.lastingGain = lasting;
+    if (lasting) gainer.pushCopyCleaner(teardown);
+    else gainer.cleaners.push(teardown);
     copied.tags.removeGainedAbilities = (): void => {
       teardown();
       const idx = gainer.cleaners.indexOf(teardown);
@@ -1564,10 +1667,13 @@ export class CardHandler {
       else gainer.cleaners[idx] = () => {};
     };
     
-    copied.cleaners.push(() => {
+    // Kept when a lasting copy's abilities move to another controller (unsubscribeAbilities), like the teardown above.
+    const destroyGainer = (): void => {
         if(copied.parentCard === gainer.slug)
           this.game.cardHandler.destroyCardsOrSouls([gainer]);
-    });
+    };
+    if (lasting) copied.pushCopyCleaner(destroyGainer);
+    else copied.cleaners.push(destroyGainer);
     return copied;
   }
 

@@ -46,6 +46,97 @@ describe("Warp Zone Loots ", () => {
         expect(game.actions.canActivate(player2.inPlay[0]!, player2)).not.toBe(true);
     });
 
+    // Rules, continuous effects: the items lose their abilities till the start of that player's next turn, even if
+    // another player gains control of one meanwhile (found with the round-trip fuzz); then they work for their controller.
+    it("rwz-cow_on_a_trash_farm: an item that changes control keeps no abilities till the start of that player's next turn", async () => {
+        const ipecac = game.obtainCard("b2-ipecac") as ItemCard; // +1 [ATK]
+        game.cardHandler.addInPlay(player2, ipecac);
+        const atk1 = player1.attackPoints, atk2 = player2.attackPoints;
+        const cow = game.obtainCard("rwz-cow_on_a_trash_farm") as LootCard;
+        game.cardHandler.addCardToHand(player1, cow);
+        game.actions.playCard(player1, player1.hand.cards.indexOf(cow), [player2]);
+        await game.actions.resolveStack();
+        expect(player2.attackPoints).toBe(atk2 - 1);
+        game.cardHandler.stealItemAnywhere(player1, ipecac);
+        expect(player1.attackPoints).toBe(atk1);
+        expect(player2.attackPoints).toBe(atk2 - 1);
+        await game.endTurn(); // the start of player 2's turn ends the loss
+        for (let i = 0; i < 20 && game.currentPlayer !== player2; i++) await game.actions.resolveStack();
+        expect(game.currentPlayer).toBe(player2);
+        expect(player1.attackPoints).toBe(atk1 + 1);
+        expect(player2.attackPoints).toBe(atk2 - 1);
+    });
+
+    // The items are trash named "Trash" until the start of that player's next turn: then their names come back
+    // (they kept "Trash" till they left play), and an item another player gains control of meanwhile stays trash.
+    it("rwz-cow_on_a_trash_farm: the items are named Trash till the start of that player's next turn", async () => {
+        const ipecac = game.obtainCard("b2-ipecac") as ItemCard;
+        game.cardHandler.addInPlay(player2, ipecac);
+        const item = player2.inPlay[0]!;
+        const name = item.name, ipecacName = ipecac.name;
+        const cow = game.obtainCard("rwz-cow_on_a_trash_farm") as LootCard;
+        game.cardHandler.addCardToHand(player1, cow);
+        game.actions.playCard(player1, player1.hand.cards.indexOf(cow), [player2]);
+        await game.actions.resolveStack();
+        expect(item.name).toBe("Trash");
+        expect(ipecac.name).toBe("Trash");
+        game.cardHandler.stealItemAnywhere(player1, ipecac);
+        expect(ipecac.name).toBe("Trash");
+        await game.endTurn();
+        for (let i = 0; i < 20 && game.currentPlayer !== player2; i++) await game.actions.resolveStack();
+        expect(game.currentPlayer).toBe(player2);
+        expect(item.name).toBe(name);
+        expect(ipecac.name).toBe(ipecacName);
+    });
+
+    // Found with the round-trip fuzz: the first item got its abilities back while the others were still named Trash,
+    // so a Cube Of Meat ("while you control another item named Cube Of Meat, +1 [ATK]") stayed off.
+    it("rwz-cow_on_a_trash_farm: the abilities come back once every item has its name back (Cube Of Meat)", async () => {
+        const cube = game.obtainCard("box-cube_of_meat") as ItemCard; // +1 [ATK]
+        const cube2 = game.obtainCard("box-cube_of_meat_2") as ItemCard; // +1 [HP]
+        const atk = player2.attackPoints;
+        game.cardHandler.addInPlay(player2, cube);
+        game.cardHandler.addInPlay(player2, cube2);
+        expect(player2.attackPoints).toBe(atk + 1);
+        const cow = game.obtainCard("rwz-cow_on_a_trash_farm") as LootCard;
+        game.cardHandler.addCardToHand(player1, cow);
+        game.actions.playCard(player1, player1.hand.cards.indexOf(cow), [player2]);
+        await game.actions.resolveStack();
+        expect(player2.attackPoints).toBe(atk);
+        await game.endTurn();
+        for (let i = 0; i < 20 && game.currentPlayer !== player2; i++) await game.actions.resolveStack();
+        expect(game.currentPlayer).toBe(player2);
+        expect(cube.name).toBe("Cube Of Meat");
+        expect(player2.attackPoints).toBe(atk + 1);
+    });
+
+    // Found with the round-trip fuzz: the room's D6 transform unsubscribed the items' abilities like a change of zone,
+    // which gave back the abilities they had lost: they were named Trash but had their abilities.
+    it("rwz-cow_on_a_trash_farm: the Isaac of Isaac room coming and going doesn't end the loss of abilities", async () => {
+        const item = game.obtainCard("box-cube_of_meat") as ItemCard;
+        game.cardHandler.addInPlay(player2, item);
+        const cow = game.obtainCard("rwz-cow_on_a_trash_farm") as LootCard;
+        game.cardHandler.addCardToHand(player1, cow);
+        game.actions.playCard(player1, player1.hand.cards.indexOf(cow), [player2]);
+        await game.actions.resolveStack();
+        const lost = (): boolean => (item as unknown as { _lostAbilities: unknown })._lostAbilities !== null;
+        expect(lost()).toBe(true);
+        const room = game.obtainCard("rwz-the_isaac_of_isaac_re_isaac") as RoomCard;
+        game.decks.room.addTopPosition(room);
+        game.rooms?.discardTop(0);
+        await game.resolveEntireStack();
+        expect(item.slug).toBe("b2-the_d6");
+        game.rooms?.discardTop(0);
+        await game.resolveEntireStack();
+        expect(item.slug).toBe("box-cube_of_meat");
+        expect(item.name).toBe("Trash");
+        expect(lost()).toBe(true);
+        await game.endTurn();
+        for (let i = 0; i < 20 && game.currentPlayer !== player2; i++) await game.actions.resolveStack();
+        expect(item.name).toBe("Cube Of Meat");
+        expect(lost()).toBe(false);
+    });
+
     it("rwz-fiend_fire", async () => {
         const ff = game.obtainCard("rwz-fiend_fire") as LootCard;
         while (player1.hand.length > 0)
@@ -289,6 +380,35 @@ describe("Warp Zone Loots ", () => {
             await game.endTurn();
             while (!game.stack.isEmpty()) await game.actions.resolveStack();
         }
+    });
+
+    // Found with the invariant fuzz: "return this to your hand" waiting on the stack while the trinket was given to another
+    // player and turned into a copy of The D6 (The Isaac of Isaac room) looked for it in the loot discard, whose check threw
+    // on a card that is now an eternal item: an error midway through the resolution.
+    it("rwz-loot_card given away and made a D6 while its end of turn ability waits: nothing to return, no error", async () => {
+        const bs = game.obtainCard("rwz-loot_card") as LootCard;
+        game.cardHandler.addCardToHand(player1, bs);
+        game.actions.playCard(player1, 0, []);
+        while (!game.stack.isEmpty()) await game.actions.resolveStack();
+        expect(player1.inPlay.includes(bs)).toBe(true);
+        // As its controller is asked "you may return this", the trinket is given away and becomes a D6 (both resolved
+        // while the ability waited on the stack, in the fuzz game).
+        let changed = false;
+        const select = game.select.bind(game);
+        game.select = async (player: Player, min: number, max: number, options: any[], ...rest: any[]) => {
+            if (!changed && rest[0]?.key === "pending.useItemEffect" && rest[0]?.interpolates?.card?.key === "cardNames.rwz-loot_card") {
+                changed = true;
+                expect(game.cardHandler.give(player1, player2, bs)).toBe(true);
+                bs.becomesCopyOf(game.obtainCard("b2-the_d6") as ItemCard, (card) => game.cardHandler.attachEffectsToCard(card, true));
+            }
+            return (select as any)(player, min, max, options, ...rest);
+        };
+        await game.endTurn();
+        while (!game.stack.isEmpty()) await game.actions.resolveStack();
+        expect(changed).toBe(true);
+        expect(player2.inPlay.includes(bs)).toBe(true);
+        expect(player1.hand.cards.includes(bs)).toBe(false);
+        expect(player2.hand.cards.includes(bs)).toBe(false);
     });
 
     it("rwz-witch 4", async () => {

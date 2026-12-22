@@ -1,4 +1,4 @@
-import { EffectData, type ItemCard, type MonsterCard } from "@/models/cards";
+import { EffectData, type ItemCard, type LootCard, type MonsterCard } from "@/models/cards";
 import * as active from "@/models/effects/activeEffect";
 import { DeathOnStack } from "@/models/stackElement";
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -135,6 +135,24 @@ describe("The dying active player (58, 59)", () => {
         expect(game.currentPlayer).toBe(p2);
     });
 
+    it("with a timer, a cancelled death of the active player doesn't cost a round; one that happens does", async () => {
+        inPlay(p1, "rwz-girlfriend");
+        game.gameParameters.timer.value = 10;
+        (game as unknown as { _timerIsUsed: boolean })._timerIsUsed = true;
+        game.entityHandler.kill(p2, p1, { card: p2.character, visualEffectBox: undefined });
+        await resolveDeath();
+        active.cancelStackEffect(game)(new EffectData(p2.character, () => p2, [], undefined as never));
+        await game.resolveCallbacks();
+        await drain();
+        expect(p1.isDead).toBe(false);
+        expect(game.gameParameters.timer.value).toBe(10);
+
+        const active2 = game.currentPlayer;
+        game.entityHandler.kill(p1, active2, { card: p1.character, visualEffectBox: undefined });
+        await game.resolveEntireStack(); // the death ends the turn (everyone heals as it ends)
+        expect(game.gameParameters.timer.value).toBe(9);
+    });
+
     it("the stack reset during the death of a player who must attack (loop vote): the turn still ends", async () => {
         inPlay(p1, "rwz-girlfriend");
         game.entityHandler.kill(p2, p1, { card: p2.character, visualEffectBox: undefined });
@@ -214,6 +232,30 @@ describe("A dying monster, still in its slot till its death finishes", () => {
         await active.putTopMonsterInAnotherSlotEffect(game)(new EffectData(fatty, () => player1, []));
         expect(game.encounters.slots[0]).toEqual([ballos]); // the dying one isn't covered
         expect(game.encounters.slots[1]!.length).toBe(3);
+    });
+
+    it("Ballos back in another slot while its dead copy's death finishes: an ambush on it covers the new one, and the dead copy leaves as its death finishes", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["b2-samson", "b2-isaac"], monsters: ["b2-fly", "b2-fatty"] });
+        await game.resolveEntireStack();
+        const ballos = game.obtainCard("rwz-ballos") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, ballos);
+        const dying = game.monsters[0]!;
+        const fatty = game.monsters[1]!.card;
+        dying.die();
+        game.select = (async (_p: unknown, _min: number, _max: number, opts: unknown[]) => ({ selected: [opts.includes(fatty) ? fatty : ballos], remaining: [] })) as never;
+        await game.encounters.selectValidIndexAndDraw(game, player1, new EffectData(ballos, () => player1, []), false, [ballos], ballos);
+        expect(game.encounters.slots[1]!.at(-1)).toBe(ballos);
+
+        const butt = game.obtainCard("rwz-greed_butt") as LootCard;
+        const monster = game.cardHandler.ambush(ballos, butt);
+        expect(game.encounters.slots[0]).toEqual([ballos]); // the dying one isn't covered
+        expect(game.encounters.slots[1]!.at(-2)).toBe(ballos);
+        expect(monster).toBe(game.monsters[1]);
+
+        // Its death finishes: the dead copy leaves its slot, and the card stays only under the ambush.
+        expect(game.encounters.takeKilled(dying)).toBe(0);
+        const shown = game.encounters.slots.filter(s => s.includes(ballos)).length;
+        expect(shown).toBe(1);
     });
 
     it("stays dead as the turn ends (not healed: damage to each monster doesn't kill it again, e.g. Wrath)", async () => {

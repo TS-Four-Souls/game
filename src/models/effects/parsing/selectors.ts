@@ -57,7 +57,7 @@ export const selectAnotherPlayer = (game: Game, min: number = 1, max: number = m
 export const selectPlayerInCombat = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.player"), (issuer: Player) => game.players.filter(p => p.isEngagedInCombat), min, max)];
 export const selectMonsterBeingAttacked = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
-    [createSelector(toSerializedTranslation("selector.monsterBeingAttacked"), (issuer: Player) => game.monsters.filter(m => m.isEngagedInCombat && m.currentHealthPoints > 0), min, max)];
+    [createSelector(toSerializedTranslation("selector.monsterBeingAttacked"), (issuer: Player) => game.monsters.filter(m => m.isEngagedInCombat && m.currentHealthPoints > 0 && !m.isDead), min, max)];
 export const selectMonsterNotBeingAttacked = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.monsterNotBeingAttacked"), (issuer: Player) => game.encounters.monstersNotBeingAttacked, min, max)];
 export const selectCoverableMonster = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
@@ -65,12 +65,12 @@ export const selectCoverableMonster = (game: Game, min: number = 1, max: number 
 export const selectMonsterNotAttackedOrShopItem = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.monsterNotBeingAttackedOrShopItem"), (issuer: Player) => (game.encounters.monstersNotBeingAttacked.map(e=>e.card) as Card[]).concat(game.shop.cardsOnTop.filter(c=>c!=undefined)), min, max)];
 export const selectMonster = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
-    [createSelector(toSerializedTranslation("selector.monster"), (issuer: Player) => game.monsters.filter(m => m.currentHealthPoints > 0), min, max)];
+    [createSelector(toSerializedTranslation("selector.monster"), (issuer: Player) => game.monsters.filter(m => m.currentHealthPoints > 0 && !m.isDead), min, max)];
 export const selectMomMonster = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.monster"), (issuer: Player) => game.monsters.filter(m => {
-        return ["Mom!", "Mom’s Heart!", "It Lives!"].includes(m.card.name) && m.currentHealthPoints > 0;}), min, max)];
+        return ["Mom!", "Mom’s Heart!", "It Lives!"].includes(m.card.name) && m.currentHealthPoints > 0 && !m.isDead;}), min, max)];
 export const selectAttackableMonster = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
-    [createSelector(toSerializedTranslation("selector.monster"), (issuer: Player) => game.monsters.filter(m => m.attackable && m.currentHealthPoints > 0), min, max)];
+    [createSelector(toSerializedTranslation("selector.monster"), (issuer: Player) => game.monsters.filter(m => m.attackable && m.currentHealthPoints > 0 && !m.isDead), min, max)];
 export const selectPassiveAbilityOrMonsterAbility = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.triggeredAbility"), (issuer: Player) => {
         return game.stack.elements.filter(e =>
@@ -155,7 +155,7 @@ export const selectAnotherNonEternalItemFromAnywhere = (game: Game, min: number 
 export const selectAnotherItemFromAnywhere = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.nonEternalItemFromPlayerOrShop"), visibleItemSelector((card: ItemCard, issuer: Player) => true, true, game), min, max)];
 export const selectPlayerWithMostSouls = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
-    [createSelector(toSerializedTranslation("selector.playerWithMostSouls"), playerSelector((p) => p.targetableSouls.length === Math.max(...game.players.map(p => p.targetableSouls.length)), game), min, max)];
+    [createSelector(toSerializedTranslation("selector.playerWithMostSouls"), playerSelector((p) => game.playersWithMostSouls.includes(p), game) /* by soul value: a card can be worth 2 souls */, min, max)];
 export const selectRollAddOrSubtract = (game: Game, x: number): TargetsSelector[] => [
     createSelector(toSerializedTranslation("selector.diceRoll"), rollSelector(() => true, game)),
     createSelector(toSerializedTranslation("selector.addOrSubtract", { value: x }), (issuer: Player) => [x, -x])

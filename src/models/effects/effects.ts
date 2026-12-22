@@ -392,6 +392,7 @@ export class EffectInterface {
     reset(): void {
         this.activeEffects = new ActiveEffectHandler();
         this.passiveEffects = new PassiveEffectHandler();
+        this._mapSepIdToActiveEffectId = new Map(); // the abilities attached again use the same text boxes
     }
 
     runEnterPlayAbilities(issuerProvider: () => Entity, it: Card): void {

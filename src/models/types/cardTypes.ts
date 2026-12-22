@@ -72,7 +72,7 @@ export class EffectData {
 
     /** Returns a copy of this data with a different issuer, leaving this one untouched. */
     withIssuer(issuerProvider: () => Entity): EffectData {
-        const copy = new EffectData(this.it, issuerProvider, [...this._targets], this._VisualEffectBoxes);
+        const copy = new EffectData(this.it, issuerProvider, [...this._targets], this._VisualEffectBoxes, this._dice);
         copy._nextIndex = this._nextIndex;
         return copy;
     }
@@ -105,6 +105,11 @@ export class EffectData {
 
     addTarget(target: any): void {
         this._targets.push(target);
+    }
+
+    /** Makes `next` read from the target at this index on (e.g. the targets just chosen as an effect resolves). */
+    readFrom(index: number): void {
+        this._nextIndex = Math.min(Math.max(index, 0), this._targets.length);
     }
 
     get selectedOnResolve(): any[] {

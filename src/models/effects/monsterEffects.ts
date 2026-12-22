@@ -253,11 +253,15 @@ export function putInMonsterSlotAtEndOfTurnIfDealtCombatDamageEffect(game: Game)
         if(card instanceof MonsterCard === false)
             return false;
         // It goes to discard as it dies, and comes back from there if it is still there.
-        const offTurn = game.emitter.on("on:turn:end", async () => {
+        // On the stack: the end of the turn waits for it (a listener's promise isn't awaited by the emitter).
+        const offTurn = game.emitter.on("on:turn:end", () => {
             offTurn();
-            if (!game.encounters.obtainCardFromDiscard(card.slug, card.globalId)) return;
-            game.decks.monster.addTopPosition(card);
-            await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer, data);
+            addPassiveEffectToStack(game, async () => {
+                if (!game.encounters.obtainCardFromDiscard(card.slug, card.globalId)) return false;
+                game.decks.monster.addTopPosition(card);
+                await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer, data);
+                return true;
+            }, data, `${card.name} is put in a monster slot at the end of the turn.`);
         });
         return true;
     };
@@ -423,7 +427,7 @@ export function dealDamageOnAttackDeclarationEffect(game: Game, minRoll: number,
                 }), data.it, []);
                 return true;
             };
-            addPassiveEffectToStack(game, effect, data, "Each time a player declares an attack, the active player rolls-\n1-2: This deals 1 damage to that player.");
+            addPassiveEffectToStack(game, effect, data, `Each time a player declares an attack, the active player rolls-\n${minRoll}-${maxRoll}: This deals ${damage} damage to that player.`);
         });
         data.it.cleaners.push(() => {
             offAttackDeclared?.();
@@ -727,6 +731,11 @@ export function statModifierWhileAtHealthEffect(game: Game, s: string): SyncEffe
                     stat[0]! += statAmount;
                 }
             }
+        });
+        // It stops when the monster leaves play or loses its abilities.
+        data.it.cleaners.push(() => {
+            offGetStat?.();
+            offGetStat = null;
         });
         return true;
     };
@@ -1245,11 +1254,16 @@ export function bossRushEffect(game: Game, bossCount: number): AsyncEffectFuncti
             options.push(data.it);
         if(options.length === 0)
             return false;
-        const indices = new Map<string, number>();
-        options.forEach(c => indices.set(c.name, game.encounters.slots.findIndex(s => s.includes(c))));
+        // By card, not by name: two slots may show monsters with the same name. A card showing in two slots (Ballos
+        // back in play while its dead copy's death finishes) means the live one.
+        const indices = new Map<MonsterCard, number>();
+        options.forEach(c => {
+            const live = game.encounters.flushableIndexOf(c);
+            indices.set(c, live >= 0 ? live : game.encounters.slots.findIndex(s => s[s.length - 1] === c));
+        });
         const selection = await data.selectAndRecord(game, game.currentPlayer, 1, bossCount, options, toSerializedTranslation("pending.slotsToPlaceBossesIn"), data.serializedCardAndBox, true, true);
-        const selectedMonsters = selection.selected;
-        const selectedIndices = selectedMonsters.map(c => indices.get(c.name)!);
+        const selectedMonsters = selection.selected as MonsterCard[];
+        const selectedIndices = selectedMonsters.map(c => indices.get(c) ?? -1);
         
         const placedIndices = new Set<number>();
         for(let i=0; i < bosses.length; i++)
@@ -1370,7 +1384,7 @@ export function onEveryOtherDamageEffect(game: Game, effect: EffectFunction): Sy
         let offEndTurn: (() => void) | null = null;
         let damageCount = 0;
 
-        offEndTurn = game.emitter.on("on:turn:end", () => {
+        offEndTurn = game.emitter.on("till:turn:end", () => {
             damageCount = 0; // counted each turn
         });
         offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {

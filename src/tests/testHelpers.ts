@@ -10,7 +10,9 @@ import { Game } from "../models/game";
 export function emptyHands(game: Game): void {
     for (const player of game.players) {
         while (player.hand.length > 0) {
-            const card = player.hand.removeFromHandByPos(0);
+            // With the event: abilities that depend on the hand (Empty Vessel's "while you have 0 loot cards") see it.
+            const card = player.hand.cards[0]!;
+            game.cardHandler.removeCardFromHand(player, card);
             game.decks["loot"]?.addRandomPosition(card);
         }
     }
@@ -30,7 +32,11 @@ export function dischargeEachItemsAndRemoveCoins(game: Game): void {
         for (const item of player.inPlay) {
             item.charged = false;
         }
-        player.loseCoins(player.coins, true);
+        // Removed directly (even if something prevents losing ¢), but with the event: abilities depending on the ¢ check again (Empty Vessel
+        // "while you have 0¢, +1 to your attack rolls" was left off for the whole game otherwise).
+        const coinLost = player.loseCoins(player.coins, true);
+        if (coinLost > 0)
+            game.emit("on:coin:lost:after", { eventIssuer: player, coinLost });
     }
 }
 
@@ -150,6 +156,12 @@ export interface GameSetupConfig {
      * Game Parameters and values
      */
     parameters?: Map<string, any>;
+
+    /**
+     * Team (1-4) of each player, in order. By default each player is alone in their team.
+     * @example [1, 2, 1, 2]
+     */
+    teams?: number[];
 }
 
 /**
@@ -207,6 +219,7 @@ export async function setupTestGame(config: GameSetupConfig = {}): Promise<GameS
         randomSeed = process.env.TEST_SEED ?? "", // TEST_SEED reproduces a failing random setup
         forbiddenCards = [],
         parameters = [],
+        teams,
     } = config;
 
     // Create game instance
@@ -281,7 +294,7 @@ export async function setupTestGame(config: GameSetupConfig = {}): Promise<GameS
     const charactersFull = characters ? characters :
     game.decks.character.cards.splice(0, playerCount).map(c => c.slug);
     // Start the game
-    const charas = charactersFull?.map((slug, index) => ({issuer: `Player ${index + 1}`, character: slug, team: Team[`Team${index + 1}` as keyof typeof Team]}));
+    const charas = charactersFull?.map((slug, index) => ({issuer: `Player ${index + 1}`, character: slug, team: Team[`Team${teams?.[index] ?? index + 1}` as keyof typeof Team]}));
     await game.start(charas, false);
     if (monsters.length > 0) {
         // The forced monsters replace the starting ones: drop the starting monsters' triggers (e.g. Big Horn's damage),

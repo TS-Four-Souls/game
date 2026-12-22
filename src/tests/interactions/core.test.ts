@@ -117,6 +117,57 @@ describe("core rules", () => {
             expect(TargetBuilder.validTargetExists(game, p1, fa, "tap", entry.visualEffectBox.startIndex)).toBe(true);
     });
 
+    it("r-magic_marker changing the bonus of an active conditional ability removes the old bonus once", async () => {
+        const { game, p1 } = await setup();
+        const cube = game.obtainCard("box-cube_of_meat") as ItemCard;
+        game.cardHandler.addInPlay(p1, game.obtainCard("box-cube_of_meat_3") as ItemCard);
+        game.cardHandler.addInPlay(p1, cube);
+        const withBonus = game.entityHandler.getAttack(p1); // includes Cube Of Meat's +1
+        // Twice: the second change undoes what was subscribed after the first one.
+        const mm = game.obtainCard("r-magic_marker") as LootCard;
+        for (const [from, to] of [[1, 2], [2, 3]] as const) {
+            game.decks.loot.getFromDiscard(mm); // played again
+            game.cardHandler.addCardToHand(p1, mm);
+            game.select = async (_player: any, _min: number, _max: number, options: any[]) => {
+                const choice = typeof options[0] === "number" ? to : options.find(o => o.textThroughNumber?.endsWith(`+${from}`));
+                return { selected: [choice], remaining: options.filter(o => o !== choice) };
+            };
+            game.actions.playCard(p1, p1.hand.cards.indexOf(mm), [cube]);
+            await drain(game);
+            expect(cube.effectOutcomes[1]).toContain(`+${to} [ATK]`);
+            expect(game.entityHandler.getAttack(p1)).toBe(withBonus + to - 1);
+        }
+    });
+
+    // Found with the round-trip fuzz (The Real Left Hand twice on Hypercoagulation): the end of the first change
+    // restored the second one with it, and the end of the second one subscribed the abilities a second time.
+    it("r-magic_marker twice on the same card in a turn: its abilities are subscribed once after the turn", async () => {
+        const { game, p1 } = await setup();
+        const hyper = game.obtainCard("r-hypercoagulation") as ItemCard; // +1 [HP] for each counter on this
+        game.cardHandler.addInPlay(p1, hyper);
+        await drain(game);
+        game.cardHandler.addToCounter(p1, hyper, "normal", 2 - hyper.counters.value("normal"));
+        const hp = p1.healthPoints;
+        const mm = game.obtainCard("r-magic_marker") as LootCard;
+        for (const which of [0, 1]) { // the "+1 [HP]", then the "3+ counters"
+            if (game.decks.loot.discard.includes(mm)) game.decks.loot.getFromDiscard(mm);
+            game.cardHandler.addCardToHand(p1, mm);
+            game.select = async (_player: any, _min: number, _max: number, options: any[]) => {
+                const choice = typeof options[0] === "number" ? options[0] : options[which];
+                return { selected: [choice], remaining: options.filter(o => o !== choice) };
+            };
+            (p1 as any)._remainingLootPlay = 1;
+            game.actions.playCard(p1, p1.hand.cards.indexOf(mm), [hyper]);
+            await drain(game);
+        }
+        await game.endTurn();
+        await drain(game);
+        expect(hyper.effectOutcomes[1]).toContain("+1 [HP]");
+        game.cardHandler.addToCounter(p1, hyper, "normal", 1);
+        await drain(game);
+        expect(p1.healthPoints).toBe(hp + hyper.counters.value("normal") - 2);
+    });
+
     it("reading counters does not create them (b2-the_dead_cat still starts with 9)", async () => {
         const { game, p1 } = await setup();
         const cat = game.obtainCard("b2-the_dead_cat") as ItemCard;

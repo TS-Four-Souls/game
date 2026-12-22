@@ -40,6 +40,8 @@ describe("Unboxing Treasure ", () => {
 
         it("box-cain goes first", async () => {
             const cain = game.obtainCard("box-cain") as CharacterCard;
+            // As if the game was still starting: once it started, "as the game starts" abilities are spent.
+            (game as unknown as { _gameStartEventsSent: boolean })._gameStartEventsSent = false;
             await game.cardHandler.replaceCharacter(player2, cain, false);
             game.emit("on:game:start:before", {});
             expect(game.turnHandler.current).toBe(player2);
@@ -120,6 +122,17 @@ describe("Unboxing Treasure ", () => {
         });
     
 
+        // Rules, continuous effects: "till end of turn" lasts even if The Nail changes control meanwhile (found with the round-trip fuzz).
+        it("box-the_nail: players can still be attacked till end of turn once another player gains control of it", async () => {
+            const item = game.obtainCard("box-the_nail") as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            await game.activateItem(player1, item, [], "tap");
+            await game.actions.resolveStack();
+            game.cardHandler.stealItemAnywhere(player2, item);
+            game.actions.declareAttack(player1);
+            expect(game.actions.canDeclareAttackOnEntity(player1, player2, false)).toBe(true);
+        });
+
         it("box-the_nail no loot on a suicide", async () => {
             let item = game.obtainCard("box-the_nail") as ItemCard;
             game.cardHandler.addInPlay(player1, item);
@@ -160,6 +173,34 @@ describe("Unboxing Treasure ", () => {
             expect(game.actions.canDeclareAttackOnEntity(player2, player1)).toBe(true);
         });
     
+        // Found with the round-trip fuzz: an "on your turn" attackable effect applied as it entered play, then again at
+        // the start of the turn, was listed twice and took precedence over a more recent effect (the latest one wins).
+        it("box-the_mark applied again doesn't take precedence over a more recent effect", async () => {
+            const mark = game.obtainCard("box-the_mark") as ItemCard;
+            const other = game.obtainCard("b2-ipecac") as ItemCard;
+            game.entityHandler.makePlayerAttackable(player2, 5, { card: mark, visualEffectBox: undefined });
+            game.entityHandler.makePlayerAttackable(player2, 4, { card: other, visualEffectBox: undefined });
+            game.entityHandler.makePlayerAttackable(player2, 5, { card: mark, visualEffectBox: undefined });
+            expect(player2.evasion).toBe(4);
+            game.entityHandler.makePlayerUnattackable(player2, { card: other, visualEffectBox: undefined });
+            expect(player2.evasion).toBe(5);
+            game.entityHandler.makePlayerUnattackable(player2, { card: mark, visualEffectBox: undefined });
+            expect(player2.attackable).toBe(false);
+        });
+
+        // Found with the round-trip fuzz: its two abilities were one attackable reason (the card): "on your turn, other
+        // players can be attacked" ending removed "you can be attacked" too.
+        it("box-the_mark gained as your turn ends: you can still be attacked on the other players' turns", async () => {
+            const mark = game.obtainCard("box-the_mark") as ItemCard;
+            expect(game.currentPlayer).toBe(player1);
+            game.emit("on:turn:end", { eventIssuer: player1 });
+            game.cardHandler.addInPlay(player1, mark);
+            expect(player2.attackable).toBe(true); // still your turn
+            game.emit("on:turn:start", { eventIssuer: player2 });
+            expect(player1.attackable).toBe(true);
+            expect(player1.evasion).toBe(5);
+        });
+
         it("box-seraphim", async () => {
             let item = game.obtainCard("box-seraphim") as ItemCard;
             expect(item).toBeDefined();
@@ -401,6 +442,118 @@ describe("Unboxing Treasure ", () => {
             game.actions.attackRoll(player1);
             await game.resolveEntireStack();
             expect(player1.currentHealthPoints).toBe(player1.healthPoints - 1);
+        });
+
+        // Found with the round-trip fuzz: the first instance was prevented (so not taken), and the item coming back
+        // under its controller's control gave a second shield the same turn.
+        it("box-moms_heels: no second shield the same turn once it changed control and came back", async () => {
+            let item = game.obtainCard("box-moms_heels") as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            await game.resolveEntireStack();
+            game.actions.declareAttack(player1);
+            await game.actions.declareAttackOnEntity(player1, game.monsters[0]!);
+            game.random = () => 0.01;
+            game.actions.attackRoll(player1);
+            await game.resolveEntireStack();
+            expect(player1.currentHealthPoints).toBe(player1.healthPoints); // the first instance is prevented
+            game.cardHandler.stealItemAnywhere(player2, item);
+            game.cardHandler.stealItemAnywhere(player1, item);
+            await game.resolveEntireStack();
+            game.actions.attackRoll(player1);
+            await game.resolveEntireStack();
+            expect(player1.currentHealthPoints).toBe(player1.healthPoints - 1);
+        });
+
+        // Found with the round-trip fuzz: in play before the first turn started (a starting item), it got a shield then
+        // and a second one as the turn started.
+        it("box-moms_heels: one shield a turn when it is in play as the turn starts, and it stays one after a change of control", async () => {
+            const item = game.obtainCard("box-moms_heels") as ItemCard;
+            const shields = (): number => player1.temporaryEffects.filter(t => (t.card as { slug?: string }).slug === item.slug).length;
+            game.cardHandler.addInPlay(player1, item);
+            await game.resolveEntireStack();
+            expect(shields()).toBe(1);
+            game.emit("on:turn:start", { eventIssuer: player1 }); // the turn this entered play starts
+            await game.resolveEntireStack();
+            expect(shields()).toBe(1);
+            game.cardHandler.stealItemAnywhere(player2, item);
+            game.cardHandler.stealItemAnywhere(player1, item);
+            await game.resolveEntireStack();
+            expect(shields()).toBe(1);
+        });
+
+        // Found with the round-trip fuzz: entering play while the combat damage was on the stack, its shield prevented it
+        // there; with no damage left as it resolved, the instance wasn't counted: subscribed again, a second shield.
+        it("box-moms_heels: the instance prevented on the stack counts as the first one (no second shield this turn)", async () => {
+            const item = game.obtainCard("box-moms_heels") as ItemCard;
+            game.actions.declareAttack(player1);
+            game.actions.declareAttackOnEntity(player1, game.monsters[0]!);
+            game.monsters[0]!.addEvasion(10);
+            game.random = () => 0; // misses: the monster deals combat damage
+            const hp = player1.currentHealthPoints;
+            game.actions.attackRoll(player1);
+            for (let i = 0; i < 20 && !(game.stack.peek() instanceof DamageOnStack) && !game.stack.isEmpty(); i++)
+                await game.actions.resolveStack();
+            expect(game.stack.peek()).toBeInstanceOf(DamageOnStack);
+            game.cardHandler.addInPlay(player1, item); // in response: its shield prevents the damage on the stack
+            await game.resolveEntireStack();
+            expect(player1.currentHealthPoints).toBe(hp);
+            game.cardHandler.removeInPlay(player1, item);
+            game.cardHandler.addInPlay(player1, item);
+            await game.resolveEntireStack();
+            const shields = player1.temporaryEffects.filter(t => (t.card as { slug?: string }).slug === item.slug).length;
+            expect(shields).toBe(0);
+        });
+
+        // Found with the round-trip fuzz: the shield was removed with the item's abilities as it changed control, and a
+        // memory of "a shield this turn for this player" refused a new one when it came back: no shield at all.
+        it("box-moms_heels: given to another player and back, its controller still has a shield (once)", async () => {
+            const item = game.obtainCard("box-moms_heels") as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            await game.resolveEntireStack();
+            const shields = () => player1.temporaryEffects.filter(t => (t.card as { slug?: string }).slug === item.slug).length;
+            expect(shields()).toBe(1);
+            game.cardHandler.removeInPlay(player1, item, false, true);
+            game.cardHandler.addInPlay(player2, item, true);
+            game.cardHandler.removeInPlay(player2, item, false, true);
+            game.cardHandler.addInPlay(player1, item, true);
+            await game.resolveEntireStack();
+            expect(shields()).toBe(1);
+        });
+
+        // Found with the round-trip fuzz: the first instance of combat damage, already prevented by another effect when
+        // the shield saw it (damage 0 left), left the shield waiting: it prevented the second instance instead.
+        it("box-moms_heels: a first instance already prevented by another effect spends the shield", async () => {
+            const item = game.obtainCard("box-moms_heels") as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            await game.resolveEntireStack();
+            const shields = () => player1.temporaryEffects.filter(t => (t.card as { slug?: string }).slug === item.slug).length;
+            expect(shields()).toBe(1);
+            const roll = game.rollDice(player1, item); // combat damage comes from a roll
+            await game.resolveEntireStack();
+            player1.noteDamageInstance(roll);
+            game.emit("on:damage:would-take", { eventIssuer: player1, target: game.monsters[0]!, source: roll, damageArray: [0], replacements: [] } as never);
+            expect(shields()).toBe(0);
+        });
+
+        // Found with the round-trip fuzz: a first instance with 0 damage left (prevented by another effect) spent the
+        // shield without being noted as this turn's first instance: given to another player and back, the item gave its
+        // controller a new shield for the same turn.
+        it("box-moms_heels: a shield spent on an instance already prevented doesn't come back after a change of control and back", async () => {
+            const item = game.obtainCard("box-moms_heels") as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            await game.resolveEntireStack();
+            const shields = () => player1.temporaryEffects.filter(t => (t.card as { slug?: string }).slug === item.slug).length;
+            expect(shields()).toBe(1);
+            const roll = game.rollDice(player1, item); // combat damage comes from a roll
+            await game.resolveEntireStack();
+            game.emit("on:damage:would-take", { eventIssuer: player1, target: game.monsters[0]!, source: roll, damageArray: [0], replacements: [] } as never);
+            expect(shields()).toBe(0);
+            game.cardHandler.removeInPlay(player1, item, false, true);
+            game.cardHandler.addInPlay(player2, item, true);
+            game.cardHandler.removeInPlay(player2, item, false, true);
+            game.cardHandler.addInPlay(player1, item, true);
+            await game.resolveEntireStack();
+            expect(shields()).toBe(0);
         });
 
         it("box-lil_delirium", async () => {

@@ -177,6 +177,8 @@ function soulOfPrideEffect(game: Game, card: Card): OffEffectFunction {
 
     offDeath = game.emitter.on("on:enter:play:after", (eventData: OnEnterPlayAfterData) => {
         if(!(eventData.card instanceof TreasureCard)) return;
+        // "Each time a player gains a treasure": stealing, giving and swapping are giving (rules, Gaining and Giving).
+        if(eventData.changeOfControl) return;
         game.cardHandler.addToCounter(eventData.eventIssuer, card, "normal", 1);
         if(card.counters.value("normal") < 6) return;
         game.cardHandler.addSoul(game.currentPlayer, card);

@@ -1083,6 +1083,18 @@ describe("Requiem Rooms", () => {
         expect(player1.currentHealthPoints).toBe(1);
     });
 
+    // Found with the invariant fuzz: activated with no loot card to discard, Bomb Bum went on the stack with nothing paid,
+    // and its effect ("if the discarded card had "bomb" in its name") threw each time the stack resolved.
+    it("Bomb Bum can't be activated without a loot card to discard", async () => {
+        const room = game.obtainCard("r-bomb_bum") as RoomCard;
+        game.rooms?.forceRoomAtSlot(0, room);
+        game.resetStack();
+        while (player1.hand.length > 0)
+            game.cardHandler.discardFromHandAtIndex(player1, 0, "effect");
+        await expect(game.actions.activateRoom(player1, room, [], 0)).rejects.toThrow();
+        expect(game.stack.isEmpty()).toBe(true);
+    });
+
     it("Challenge Room", async () => {
         const room = game.obtainCard("r-challenge_room") as RoomCard;
         game.rooms?.forceRoomAtSlot(0, room);

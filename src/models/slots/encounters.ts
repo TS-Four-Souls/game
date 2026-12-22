@@ -193,14 +193,12 @@ export class Encounters extends Slots<MonsterCard> {
      * EXCEPT IF THE MONSTER IS ENGAGED IN COMBAT, IN WHICH CASE IT IS LEFT IN PLACE AND NOT DISCARDED.
      */
     override flush(): void {
-        for (let i = 0; i < this._slots.length; i++) {
-            if (this.canFlushIndex(i))
-                this.discardTop(i);
-        }
-        this.fillEmptySpots(false);
+        this.flushWithException([]);
     }
     flushWithException(exceptions: MonsterCard[]): void {
-        for (let i = 0; i < this._slots.length; i++) {
+        // Refills can add slots (an indomitable monster revealed): only the slots there before are flushed.
+        const nbSlots = this._slots.length;
+        for (let i = 0; i < nbSlots; i++) {
             if (this.canFlushIndex(i) && !exceptions.includes(this._slots[i]![this._slots[i]!.length - 1]!))
                 this.discardTop(i);
         }
@@ -216,7 +214,9 @@ export class Encounters extends Slots<MonsterCard> {
         this.flushToBottomWithException([]);
     }
     flushToBottomWithException(exeptions: MonsterCard[]): void {
-        for (let i = 0; i < this._slots.length; i++) {
+        // Only the slots there before: refills can add one for an indomitable monster.
+        const nbSlots = this._slots.length;
+        for (let i = 0; i < nbSlots; i++) {
             if (this.canFlushIndex(i) && !exeptions.includes(this._slots[i]![this._slots[i]!.length - 1]!)) {
                 this.moveToBottom(i);
             }
@@ -245,9 +245,20 @@ export class Encounters extends Slots<MonsterCard> {
     }
 
     createEventEffect(event: MonsterCard): EffectOnStack {
+        // This encounter of the event: the card may come back and be revealed again (The Curse put it back on top of
+        // the deck) before the end of this encounter's resolution is applied; that end must not act on the new one.
+        const encounter = {};
+        event.tags.eventEncounter = encounter;
+        // Where it goes is decided again ("put this into discard" chosen last time set "nothing", which the end of that
+        // encounter resets only if it ran before this reveal).
+        event.resetAfterEffect();
         return new EffectOnStack(
             async (data: EffectData) => {
                 const stackIds = this._game.stack.currentStackIds;
+                // An event that left play (discarded, or revealed again since: a new object) has its abilities removed
+                // from the stack (rules, Events): a curse isn't given from the discard.
+                if (event.tags.eventEncounter !== encounter || !this._slots.some(slot => slot[slot.length - 1] === event))
+                    return false;
                 if (!(data.issuer instanceof Player))
                     throw new GameError("Event encounter effect issuer is not a player",
                         toSerializedTranslation("error.eventEncounterIssuerNotPlayer"));
@@ -260,6 +271,7 @@ export class Encounters extends Slots<MonsterCard> {
                     await event.onPlay(data.issuer, data.targets);
                 }
                 await this._game.executeWhenStackSubset(stackIds, () => {
+                    if (event.tags.eventEncounter !== encounter) return; // revealed again meanwhile: a new encounter
                     // Still in its slot: not already moved (e.g. cancelled meanwhile by Dead Weight, which discards it).
                     if (event.afterEffect !== "handled" && this.removeFromSlot(event) && event.afterEffect === "discard")
                         this._deck.addDiscardTop(event); // remove the card once the effect is resolved.
@@ -445,6 +457,16 @@ export class Encounters extends Slots<MonsterCard> {
         }
         if (monster.card.entity === monster) // else it is back in play as a new monster (e.g. Ragling drawn again): it stays
             this.removeCard(monster.card);
+        else {
+            // The dead copy may have been covered meanwhile (e.g. Ballos put in another slot, then its old slot covered):
+            // that covered copy leaves, the new monster stays on top of its slot.
+            const newSlot = this._monstersInPlay.indexOf(monster.card.entity as Monster);
+            if (newSlot >= 0) this._slots.forEach((slot, i) => {
+                const j = slot.indexOf(monster.card);
+                if (j >= 0 && !(i === newSlot && j === slot.length - 1))
+                    this.removeAtIndices(i, j);
+            });
+        }
         return -1;
     }
 
@@ -497,7 +519,9 @@ export class Encounters extends Slots<MonsterCard> {
 
     /** Monsters not being attacked, nor dying (a dying monster stays in its slot till its death finishes). */
     get monstersNotBeingAttacked(): Monster[] {
-        return this.monsters.filter((m) => !m.isEngagedInCombat && m.currentHealthPoints > 0);
+        // A dying monster stays in its slot till its death finishes; it may have HP again meanwhile (e.g. The Collector,
+        // +1 HP per counter, gets one as a player dies): moved, its card would be both in discard and a soul.
+        return this.monsters.filter((m) => !m.isEngagedInCombat && m.currentHealthPoints > 0 && !m.isDead);
     }
 }
 

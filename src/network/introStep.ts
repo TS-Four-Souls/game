@@ -78,7 +78,7 @@ export const enterIntroStep = (socket: Socket): void => {
             });
           }
 
-          const roomId = generateRoomId();
+          const roomId = generateRoomId((id) => roomManager.findRoom(id) !== undefined);
 
           const instance: Instance = {
             id: generateUserId(),
@@ -150,7 +150,16 @@ export const enterIntroStep = (socket: Socket): void => {
               return callback({ status: 400, error: toSerializedTranslation("error.userNotFound") });
             }
             roomManager.removeSpectator(socket);
+            const previousSocket = joinAsUser.socket;
             joinAsUser.socket = socket;
+            // The user's previous connection (another tab, or one whose disconnect isn't detected yet)
+            // stops acting for them: its handlers hold this room and user, and would keep sending game
+            // requests after the game ends, or make the user leave the room. Nothing is sent to it: the
+            // tabs of a browser share the stored user id, which the new connection still needs.
+            if (previousSocket && previousSocket.id !== socket.id) {
+              leaveCurrentStep(previousSocket);
+              enterIntroStep(previousSocket);
+            }
             leaveCurrentStep(socket);
             if (isRoomWithGame(room)) {
               enterGameStep(socket, room, joinAsUser);

@@ -40,8 +40,31 @@ export const enterGameStep = (
 
   globalEndpoints(socket, room);
 
+  /** A request that changes the game: runs once the requests in progress have settled (Game.runPlayerRequest). */
+  const requestEndpoint = async (
+    callback: Parameters<typeof errorGuardedEndpoint>[0],
+    handler: () => void | Promise<void>,
+  ): Promise<void> =>
+    errorGuardedEndpoint(callback, async () => {
+      const game = room.game;
+      await game.runPlayerRequest(async () => {
+        // The game may have been rolled back or quit while the request waited.
+        if (room.game !== game)
+          throw new GameError("The game changed while the request was waiting.", toSerializedTranslation("error.behaviorError", { error: "The game changed while the request was waiting." }));
+        await handler();
+      });
+    });
+
   socket.on("saveGame", async (callback) =>
-    errorGuardedEndpoint(callback, () => {
+    errorGuardedEndpoint(callback, async () => {
+      // A save holds the random seed and a player's hidden hand: it reveals every hidden card,
+      // so it is a cheat option like rollback.
+      if (!room.game.gameParameters.allowCheatOptions.value)
+        throw new GameError(
+          "Cheat options are not allowed in this game.",
+          toSerializedTranslation("error.cheatOptionsNotAllowed"),
+        );
+      await room.game.waitUntilSettled(); // cut the logs where the game settled
       const logs = JSON.stringify(room.game.saveLog, null, 2);
       return callback({ status: 200, logs });
     }),
@@ -49,6 +72,8 @@ export const enterGameStep = (
 
   socket.on("rollback", async (callback) =>
     errorGuardedEndpoint(callback, async () => {
+      // Cut the logs where the game settled (see Game.waitUntilSettled).
+      await room.game.waitUntilSettled();
       const logs: HistoricEntry[] = room.game.getRollbackLog(player);
 
       if (!logs) {
@@ -111,14 +136,14 @@ export const enterGameStep = (
   );
 
   socket.on("declareAttack", async (callback) =>
-    errorGuardedEndpoint(callback, () => {
+    requestEndpoint(callback, () => {
       helper.executeDeclareAttackRequest(room.game, player);
       return callback({ status: 200 });
     }),
   );
 
   socket.on("attackMonster", async (payload, callback) =>
-    errorGuardedEndpoint(callback, async () =>
+    requestEndpoint(callback, async () =>
       payloadGuardedEndpoint(
         payload,
         schemas.attackMonsterRequest,
@@ -132,19 +157,21 @@ export const enterGameStep = (
   );
 
   socket.on("attackRoll", async (callback) =>
-    errorGuardedEndpoint(callback, () => {
+    requestEndpoint(callback, () => {
       helper.executeAttackRollRequest(room.game, player);
       return callback({ status: 200 });
     }),
   );
 
   socket.on("resolve", async (callback) =>
-    errorGuardedEndpoint(callback, async () => {
+    requestEndpoint(callback, async () => {
       registerRoomActivity(room);
-      room.game.assert.canResolveNow();
-      await helper.executeResolveRequest(room.game, player);
-      if (room.game.stack.elements.length > 0)
-        room.game.assert.updateLastTimedAction();
+      const game = room.game;
+      game.assert.canResolveNow();
+      await helper.executeResolveRequest(game, player);
+      // The resolution can wait for selections: the game may have been quit or rolled back meanwhile.
+      if (room.game === game && game.stack.elements.length > 0)
+        game.assert.updateLastTimedAction();
       return callback({ status: 200 });
     }),
   );
@@ -164,7 +191,7 @@ export const enterGameStep = (
   );
 
   socket.on("insertStackElementBefore", async (payload, callback) =>
-    errorGuardedEndpoint(callback, async () =>
+    requestEndpoint(callback, async () =>
       payloadGuardedEndpoint(
         payload,
         schemas.insertStackElementBeforeRequest,
@@ -182,7 +209,7 @@ export const enterGameStep = (
   );
 
   socket.on("activateWithID", async (payload, callback) =>
-    errorGuardedEndpoint(callback, async () =>
+    requestEndpoint(callback, async () =>
       payloadGuardedEndpoint(
         payload,
         schemas.activateWithIDRequest,
@@ -200,7 +227,7 @@ export const enterGameStep = (
   );
 
   socket.on("activate", async (payload, callback) =>
-    errorGuardedEndpoint(callback, async () =>
+    requestEndpoint(callback, async () =>
       payloadGuardedEndpoint(
         payload,
         schemas.activateRequest,
@@ -218,21 +245,21 @@ export const enterGameStep = (
   );
 
   socket.on("declarePurchase", async (callback) =>
-    errorGuardedEndpoint(callback, () => {
+    requestEndpoint(callback, () => {
       helper.executeDeclarePurchaseRequest(room.game, player);
       return callback({ status: 200 });
     }),
   );
 
   socket.on("cancelPurchase", async (callback) =>
-    errorGuardedEndpoint(callback, () => {
+    requestEndpoint(callback, () => {
       helper.executeCancelPurchaseRequest(room.game, player);
       return callback({ status: 200 });
     }),
   );
 
   socket.on("purchase", async (payload, callback) =>
-    errorGuardedEndpoint(callback, async () =>
+    requestEndpoint(callback, async () =>
       payloadGuardedEndpoint(
         payload,
         schemas.purchaseRequest,
@@ -246,7 +273,7 @@ export const enterGameStep = (
   );
 
   socket.on("endTurn", async (callback) =>
-    errorGuardedEndpoint(callback, async () => {
+    requestEndpoint(callback, async () => {
       await helper.executeEndTurnRequest(room.game, player);
       return callback({ status: 200 });
     }),
@@ -269,7 +296,7 @@ export const enterGameStep = (
   );
 
   socket.on("giveCoins", async (payload, callback) =>
-    errorGuardedEndpoint(callback, async () =>
+    requestEndpoint(callback, async () =>
       payloadGuardedEndpoint(
         payload,
         schemas.giveCoinsRequest,
@@ -345,21 +372,21 @@ export const enterGameStep = (
 
   if (room.game.gameParameters.allowCheatOptions.value) {
     socket.on("debugLootTop", async (callback) =>
-      errorGuardedEndpoint(callback, () => {
+      requestEndpoint(callback, () => {
         helper.executeDebugLootTopRequest(room.game, player);
         return callback({ status: 200 });
       }),
     );
 
     socket.on("debugGainTreasureTop", async (callback) =>
-      errorGuardedEndpoint(callback, () => {
+      requestEndpoint(callback, () => {
         helper.executeDebugGainTreasureTopRequest(room.game, player);
         return callback({ status: 200 });
       }),
     );
 
     socket.on("debugLoot", async (payload, callback) =>
-      errorGuardedEndpoint(callback, async () =>
+      requestEndpoint(callback, async () =>
         payloadGuardedEndpoint(
           payload,
           schemas.debugLootRequest,
@@ -404,7 +431,7 @@ export const enterGameStep = (
     );
 
     socket.on("debugRemoveCards", async (payload, callback) =>
-      errorGuardedEndpoint(callback, async () =>
+      requestEndpoint(callback, async () =>
         payloadGuardedEndpoint(
           payload,
           schemas.debugRemoveCardsRequest,
@@ -442,7 +469,7 @@ export const enterGameStep = (
     );
 
     socket.on("debugGainTreasure", async (payload, callback) =>
-      errorGuardedEndpoint(callback, async () =>
+      requestEndpoint(callback, async () =>
         payloadGuardedEndpoint(
           payload,
           schemas.debugGainTreasureRequest,
@@ -456,7 +483,7 @@ export const enterGameStep = (
     );
 
     socket.on("debugGainCoins", async (payload, callback) =>
-      errorGuardedEndpoint(callback, async () =>
+      requestEndpoint(callback, async () =>
         payloadGuardedEndpoint(
           payload,
           schemas.debugGainCoinsRequest,
@@ -494,7 +521,7 @@ export const enterGameStep = (
     );
 
     socket.on("debugPutMonsterCardInSlot", async (payload, callback) =>
-      errorGuardedEndpoint(callback, async () =>
+      requestEndpoint(callback, async () =>
         payloadGuardedEndpoint(
           payload,
           schemas.debugPutMonsterCardInSlotRequest,
@@ -512,7 +539,7 @@ export const enterGameStep = (
     );
 
     socket.on("debugChangeDiceResult", async (payload, callback) =>
-      errorGuardedEndpoint(callback, async () =>
+      requestEndpoint(callback, async () =>
         payloadGuardedEndpoint(
           payload,
           schemas.debugChangeDiceResultRequest,
@@ -541,7 +568,7 @@ export const enterGameStep = (
     );
 
     socket.on("debugPutRoom", async (payload, callback) =>
-      errorGuardedEndpoint(callback, async () =>
+      requestEndpoint(callback, async () =>
         payloadGuardedEndpoint(
           payload,
           schemas.debugPutRoomRequest,

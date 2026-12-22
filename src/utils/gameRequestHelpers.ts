@@ -12,6 +12,7 @@ export async function executeAttackMonsterRequest(
   payload: Requests.AttackMonster,
   player: Player,
 ): Promise<void> {
+  game.assert.startOfGameResolved();
   const monster =
     payload.card === "top" ? "topDeck" : game.attackableEntities.find(e => e.card.globalId === payload.card.globalId);
 
@@ -46,6 +47,7 @@ export async function executeActivateRequest(
   payload: Requests.Activate,
   player: Player,
 ): Promise<TargetSelectorResponse> {
+  game.assert.startOfGameResolved();
   const owner = activationOwner(game, payload, player);
   const card = TargetBuilder.getCard(game, owner, payload.index, payload.type);
   // const { effectId, choice } = card.getEffectIdAndChooseOneChoiceFromSeparatorId(payload.effectIndex);
@@ -91,6 +93,7 @@ export async function executeActivateWithIdRequest(
   payload: Requests.ActivateWithID,
   player: Player,
 ): Promise<TargetSelectorResponse> {
+  game.assert.startOfGameResolved();
   const card = TargetBuilder.getCard(game, activationOwner(game, payload, player), payload.index, payload.type);
   const { effectId, choice } = card.getEffectIdAndChooseOneChoiceFromSeparatorId(payload.effectIndex);
 
@@ -109,6 +112,7 @@ export function executeDeclareAttackRequest(
   game: Game,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   game.actions.declareAttack(player);
   game.addToHistory({
     type: "DeclareAttack",
@@ -120,6 +124,7 @@ export function executeAttackRollRequest(
   game: Game,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   game.actions.attackRoll(player);
   game.addToHistory({
     type: "AttackRoll",
@@ -131,6 +136,7 @@ export async function executeResolveRequest(
   game: Game,
   player: Player,
 ): Promise<void> {
+  game.assert.startOfGameResolved();
   if(player.user !== game.currentPlayer.user)  {
     throw new GameError("Only the current player can resolve the stack",
       toSerializedTranslation("error.onlyCurrentPlayerCanResolveStack")
@@ -171,6 +177,7 @@ export function executeInsertStackElementBeforeRequest(
   payload: Requests.InsertStackElementBefore,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   game.insertStackElementBefore(
     player,
     payload.elementToMoveStackId,
@@ -186,6 +193,7 @@ export function executeDeclarePurchaseRequest(
   game: Game,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   game.actions.declarePurchase(player);
   game.addToHistory({
     type: "DeclarePurchase",
@@ -196,6 +204,7 @@ export function executeCancelPurchaseRequest(
   game: Game,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   game.actions.cancelPurchase(player);
   game.addToHistory({
     type: "CancelPurchase",
@@ -207,6 +216,7 @@ export function executePurchaseRequest(
   payload: Requests.Purchase,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   game.actions.purchase(player, payload.index);
   game.addToHistory({
     type: "Purchase",
@@ -218,6 +228,7 @@ export async function executeEndTurnRequest(
   game: Game,
   player: Player,
 ): Promise<void> {
+  game.assert.startOfGameResolved();
   game.actions.canEndTurn(player, true);
   game.addToHistory({ type: "EndTurn", issuer: player.id });
   await game.actions.nextTurn(player);
@@ -227,6 +238,7 @@ export async function executeGiveCoinsRequest(
   payload: Requests.GiveCoins,
   player: Player,
 ): Promise<void> {
+  game.assert.startOfGameResolved();
   game.assert.noPendingSelection();
   const target = game.entityHandler.getPlayerById(payload.target);
   if (target === player) {
@@ -248,6 +260,7 @@ export function executeDebugLootTopRequest(
   game: Game,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   const topCard = game.decks.loot.cards[0]?.jsonAPI;
   if (!topCard) {
     throw new GameError("Loot deck is empty",
@@ -265,6 +278,7 @@ export function executeDebugGainTreasureTopRequest(
   game: Game,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   const topCard = game.decks.treasure.cards[0]?.jsonAPI;
   if (!topCard) {
     throw new GameError("Treasure deck is empty",
@@ -282,6 +296,7 @@ export function executeDebugLootRequest(
   payload: Requests.DebugLoot,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   const cards = payload.cards;
   if (cards && cards.length > 0) {
     const lootDeck = game.decks["loot"];
@@ -304,6 +319,7 @@ export function executeDebugRemoveCardsRequest(
   payload: Requests.DebugRemoveCards,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
 if (payload.cards !== undefined) {
   const cardsToRemove = game
     .playerCardsAndGameOwnedCards(player)
@@ -325,6 +341,7 @@ export function executeDebugGainTreasureRequest(
   payload: Requests.DebugGainTreasure,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   const cards = payload.cards;
   if (cards && cards.length > 0) {
     const treasureDeck = game.decks["treasure"];
@@ -346,6 +363,7 @@ export function executeDebugGainCoinsRequest(
   payload: Requests.DebugGainCoins,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   game.actions.debugGainCoins(player, payload.coins);
   game.addToHistory({
     type: "DebugGainCoins",
@@ -359,6 +377,7 @@ export function executeDebugPutMonsterCardInSlotRequest(
   payload: Requests.DebugPutMonsterCardInSlot,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   // Resolve the slot before obtainCard, which removes the card from its zone.
   const index = 
   payload.toCover === "top" 
@@ -406,6 +425,7 @@ export function executeDebugChangeDiceResultRequest(
   payload: Requests.DebugChangeDiceResult,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   const dice = game.stack.elements.find(e => e.stackId === payload.dice.id);
   if( dice === undefined || dice instanceof DiceRoll === false)
     return;
@@ -423,6 +443,7 @@ export function executeDebugPutRoomRequest(
   payload: Requests.DebugPutRoom,
   player: Player,
 ): void {
+  game.assert.startOfGameResolved();
   if(game.rooms === undefined)
     return;
   // Validate the slot before obtainCard, which removes the card from its zone.
@@ -431,6 +452,11 @@ export function executeDebugPutRoomRequest(
     .indexOf(payload.toCover.globalId);
   if(idx < 0 || idx >= game.rooms.activeRooms.length)
     throw new GameError("", toSerializedTranslation("error.invalidCardPosition"));
+  if (payload.card.globalId === payload.toCover.globalId)
+    throw new GameError("A room can't cover itself.", toSerializedTranslation("error.invalidCardPosition"));
+  // Checked before obtainCard, which removes the card from its zone: another card would be lost.
+  const found = game.getCardByGlobalId(payload.card.globalId);
+  if (found) game.assert.cardMatchesDeck("room", found);
   const room = game.obtainCard(payload.card.slug, payload.card.globalId);
   if(room === undefined || room instanceof RoomCard === false)
     return;

@@ -1046,10 +1046,24 @@ type AttackableReason =
   source: CardAndBox,
   evasion: number
 }
+
+/** Each ability of a card is its own reason (The Mark: "you can be attacked" and "on your turn, other players can be attacked"). */
+function sameAbility(a: CardAndBox, b: CardAndBox): boolean {
+  return a.card === b.card && a.visualEffectBox?.startIndex === b.visualEffectBox?.startIndex
+    && a.visualEffectBox?.endIndex === b.visualEffectBox?.endIndex;
+}
+
 class attackableHandler{
   _reasons: AttackableReason[] = [];
 
   addReason(source: CardAndBox, evasion: number): void {
+    // Already attackable because of that card (e.g. "on your turn" applied as it entered play, then at the turn start):
+    // the effect keeps its place in the precedence order.
+    const existing = this._reasons.find(reason => sameAbility(reason.source, source));
+    if (existing !== undefined) {
+      existing.evasion = evasion;
+      return;
+    }
     this._reasons.push({ source, evasion });
   }
 
@@ -1058,7 +1072,7 @@ class attackableHandler{
   }
 
   removeReason(source: CardAndBox): void {
-    this._reasons = this._reasons.filter(reason => reason.source.card !== source.card);
+    this._reasons = this._reasons.filter(reason => !sameAbility(reason.source, source));
   }
 
   get attackable(): boolean {

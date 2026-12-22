@@ -177,6 +177,7 @@ export class DiceRoll extends StackElement {
     } else {
       this._attackRoll = false;
       this._card = data as Card;
+      this._eventEncounter = this._card.tags.eventEncounter;
       this._visualEffectBox = data.visualEffectBoxFromDescription("roll-");
     }
     this._value = this.roll();
@@ -194,9 +195,12 @@ export class DiceRoll extends StackElement {
     return this._visualEffectBox;
   }
 
+  /** The encounter of the event card this roll was made for (see EffectOnStack._eventEncounter). */
+  private _eventEncounter: unknown = undefined;
+
   override onCancel(game: Game): void {
     if(this.card)
-      game.cardHandler.discardCancelledEvent(this.card);
+      game.cardHandler.discardCancelledEvent(this.card, this._eventEncounter);
   }
 
   get additionalDamageDealt(): number {
@@ -359,6 +363,7 @@ export class DiceRoll extends StackElement {
       throw new GameError("Effect must have 6 outcomes, one for each dice face.", toSerializedTranslation("error.behaviorError", { error: "Effect must have 6 outcomes, one for each dice face." }));
     this._effect = effect;
     this._card = card;
+    this._eventEncounter = card.tags.eventEncounter;
     this._targets = targets;
     this._effectIssuer = effectIssuer;
   }
@@ -674,7 +679,15 @@ export class EffectOnStack extends StackElement {
         this._visualEffectBox = visualEffectBox;
         this._onCancel = onCancel;
         this._effect = effect;
+        this._eventEncounter = data?.it?.tags?.eventEncounter;
     }
+    /**
+     * The encounter of its card, if an event revealed in a slot, when this was made: cancelling this discards that event
+     * only if it is still that encounter. Cancelling an ability of an earlier time the card was in play (a curse's "when
+     * you die" trigger still on the stack as the card, back in the monster deck, is revealed again: a new object) must
+     * not discard it.
+     */
+    protected _eventEncounter: unknown;
     targetsStillValid(): boolean {
         if (this._effect === undefined || !this._effect.checksTargetsOnResolve || !(this._data.issuer instanceof Player))
             return true;
@@ -710,7 +723,7 @@ export class EffectOnStack extends StackElement {
     }
 
     override onCancel(game: Game): void {
-      game.cardHandler.discardCancelledEvent(this._data.it);
+      game.cardHandler.discardCancelledEvent(this._data.it, this._eventEncounter);
       this._onCancel?.();
     }
 

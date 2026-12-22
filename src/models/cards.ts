@@ -13,6 +13,9 @@ import type { Game } from './game';
 
 export type EffectRange = DescriptiveVisualEffectBox[];
 export type CardEffectsRanges = EffectRange[];
+/** Its own abilities a card keeps while it is a copy (see Card._keptAbilities), with the cleaners their subscription added. */
+type KeptAbilities = { effectInterface: EffectInterface, subscribed: boolean, cleaners: Set<() => void> };
+
 class Card {
     protected _json: GenericCardType;
     protected _id: number;
@@ -39,6 +42,8 @@ class Card {
     protected _associatedEntity!: Entity;
     protected _eternal: boolean = false;
     protected _flipped: boolean = false;
+    /** The other card this card is currently a copy of (see becomesCopyOf), or null. */
+    protected _copyOf: Card | null = null;
     protected _canBeDiscarded: boolean = true;
     standsFor: Card | undefined = undefined;
     protected _canBeActivated: boolean = true;
@@ -47,6 +52,11 @@ class Card {
     protected _copyCleaners = new Set<() => void>();
     /** Incremented by unsubscribeAbilities: tells a copy's restore() that the abilities it restores were unsubscribed. */
     protected _unsubscribeCount = 0;
+    /**
+     * Its own abilities a copy keeps (becomesCopyOf without losesOwnAbilities, e.g. Is You "gains" the abilities of an item):
+     * still subscribed when the copy begins; once unsubscribed meanwhile (change of control), onAddInPlay subscribes them again.
+     */
+    protected _keptAbilities: KeptAbilities[] = [];
     /** Set while the card has lost all its abilities (loseAllAbilities): the abilities it regains. */
     protected _lostAbilities: { effectInterface: EffectInterface } | null = null;
     protected _onFlip: (() => void)[] = [];
@@ -54,8 +64,33 @@ class Card {
     protected _entity: Entity | undefined = undefined;
     protected _identityHash: string | null = null;
     protected _flipData: FlipData | undefined = undefined;
+    /** The front's rewards and stats as printed: the flip effects write the shown side's into the json. */
+    protected _frontSide: { rewards: GenericCardType["rewards"]; stats: GenericCardType["stats"] };
     protected _counterHandler = new CounterHandler();
     startingCountersGiven = false;
+    /**
+     * When its "the first time each turn / each round" abilities were last used (by ability, the turn or round and the
+     * controller): kept on the card, as subscribing its abilities again (a change of control and back, a flip, abilities
+     * regained) makes new listeners, which must not give a second use. Cleared as it leaves play (a new object).
+     */
+    readonly abilityUses = new Map<string, string>();
+    /**
+     * What abilities remembering past events keep (e.g. "the same result twice in a row"), by ability, with the controller
+     * it is kept for: kept as the abilities are subscribed again for the same controller (a flip, abilities lost and
+     * regained, a number changed by Magic Marker); a new controller starts afresh. Cleared as the card leaves play.
+     */
+    private readonly _abilityMemory = new Map<string, { controller: unknown, value: unknown }>();
+    /** The memory of one ability for this controller (see _abilityMemory): init() for another controller, or a first use. */
+    abilityMemory<T>(key: string, controller: unknown, init: () => T): T {
+        const entry = this._abilityMemory.get(key);
+        if (entry !== undefined && entry.controller === controller) return entry.value as T;
+        const value = init();
+        this._abilityMemory.set(key, { controller, value });
+        return value;
+    }
+    clearAbilityMemory(): void {
+        this._abilityMemory.clear();
+    }
     /**
      * Set while the card's abilities are subscribed again though it doesn't enter play (change of control, abilities
      * regained, becoming or stopping being a copy, flip): its "enters play" abilities don't apply then.
@@ -87,6 +122,7 @@ class Card {
         this._effectInterface = new EffectInterface(this);
         this._flippedEffectInterface = new EffectInterface(this);
         this._flipData = this._json.flip;
+        this._frontSide = { rewards: structuredClone(this._json.rewards), stats: structuredClone(this._json.stats) };
         this._minimumPlayers = this._json.minimumPlayers || 1;
         this._outsideGame = this._json.outsideGame || false;
         this._effectOutcomes = this._json.effectOutcome || [];
@@ -145,8 +181,22 @@ class Card {
     get flipped(): boolean {
         return this._flipped;
     }
+    /** True while this card is a copy of another card: flipping it then keeps the copied abilities (rules, Copying). */
+    get isCopyOfAnotherCard(): boolean {
+        return this._copyOf !== null;
+    }
     swapEffectInterfaces(): void {
         [this._effectInterface, this._flippedEffectInterface] = [this._flippedEffectInterface, this._effectInterface];
+    }
+    /**
+     * Swaps the abilities of the two sides when the card flips. A card that lost all its abilities keeps none:
+     * the abilities it will regain become those of the side it now shows.
+     */
+    swapSidesEffectInterfaces(): void {
+        if (this._lostAbilities !== null)
+            [this._lostAbilities.effectInterface, this._flippedEffectInterface] = [this._flippedEffectInterface, this._lostAbilities.effectInterface];
+        else
+            this.swapEffectInterfaces();
     }
     get flipData(): FlipData | undefined {
         return this._flipData;
@@ -217,6 +267,8 @@ class Card {
     }
     set effectOutcomes(outcomes: string[]) {
         this._effectOutcomes = outcomes;
+        // The effect boxes follow the text (e.g. a flipped card): stale ones make its "choose one-" options unmatchable.
+        this._separatorIds = this.getSeparatorIds();
     }
     get keywords(): string[] {
         return this._keywords;
@@ -333,7 +385,7 @@ class Card {
                         id++;
                     }
                     effectRange.push(arr);
-                }else if( effect.includes("-\n") &&  effect.includes("whiff-\n") === false && effect.includes("rolls 3 times-\n") === false) 
+                }else if( effect.includes("-\n") &&  effect.includes("whiff-\n") === false && /rolls \d+ times-\n/.test(effect) === false) // any number: Magic Marker can change it
                     {
                         const err = `Effect outcome "${effect}" has a newline but is not a roll or choose one effect.`;
                         throw new GameError(err, toSerializedTranslation("error.parsingError", {error: err}));
@@ -408,9 +460,10 @@ class Card {
         this.regainAbilities();
     }
 
-    /** unsubscribeAbilities, without regaining lost abilities (loseAllAbilities). */
-    private unsubscribeOwnAbilities(): void {
+    /** unsubscribeAbilities, without regaining lost abilities (loseAllAbilities): e.g. a flip, which doesn't end the loss. */
+    unsubscribeOwnAbilities(): void {
         this._unsubscribeCount++;
+        for (const kept of this._keptAbilities) kept.subscribed = false; // their cleaners run below
         const list = [...this._cleanup];
         let lastKept = -1;
         for (let i = list.length - 1; i >= 0; i--) {
@@ -467,10 +520,27 @@ class Card {
     onAddInPlay(issuerProvider: () => Entity, differentSource: Card | undefined = undefined): void {
         this._owner = issuerProvider();
         this._effectInterface.subscribeAll(issuerProvider, differentSource);
+        for (const kept of this._keptAbilities)
+            if (!this.keptStillSubscribed(kept)) {
+                const before = new Set(this._cleanup);
+                kept.effectInterface.subscribeAll(issuerProvider, differentSource);
+                kept.cleaners = new Set(this._cleanup.filter(c => !before.has(c)));
+                kept.subscribed = true;
+            }
+    }
+
+    /**
+     * Whether kept abilities are subscribed. Their cleaners may have run without unsubscribeOwnAbilities (a copy's restore(),
+     * or a number changed by Magic Marker, unsubscribe what was subscribed after a point): then none of them is left.
+     */
+    private keptStillSubscribed(kept: KeptAbilities): boolean {
+        if (kept.subscribed && kept.cleaners.size > 0 && !this._cleanup.some(c => kept.cleaners.has(c)))
+            kept.subscribed = false;
+        return kept.subscribed;
     }
     /**
-     * Makes this in-play card lose all its abilities, until the returned function is called
-     * or the card leaves play or changes control (whichever comes first).
+     * Makes this in-play card lose all its abilities, until the returned function is called or the card leaves play
+     * (whichever comes first). A change of control keeps the loss (rules, continuous effects: it lasts till its end point).
      * Non-ability state set by onAddInPlay (e.g. character stats) is kept, and so is its copy state (becomesCopyOf):
      * a copy ending meanwhile changes the abilities it regains.
      */
@@ -482,10 +552,12 @@ class Card {
         this._effectInterface = new EffectInterface(this);
         this.resubscribe(() => owner);
         return () => {
-            // Already regained when the card left play or changed control.
+            // Already regained when the card left play.
             if (this._lostAbilities !== lost) return;
             this.unsubscribeAbilities();
-            this.resubscribe(() => owner);
+            // Its controller may have changed meanwhile.
+            const current = this._owner !== undefined && this._owner !== "shop" ? this._owner : owner;
+            this.resubscribe(() => current);
         };
     }
     addEffect(effect: Effect | PassiveEffect): void {
@@ -516,7 +588,7 @@ class Card {
      * @returns restore() undoes the copy (no-op once undone) and returns true when it subscribed the restored abilities
      * itself, because they were unsubscribed (losesOwnAbilities, or meanwhile by unsubscribeAbilities).
      */
-    becomesCopyOf(otherCard: Card, attachEffects?: (card: Card) => void, onCopyChange?: () => void, losesOwnAbilities: boolean = false): { originalState: any, restore: () => boolean } {
+    becomesCopyOf(otherCard: Card, attachEffects?: (card: Card) => void, onCopyChange?: () => void, losesOwnAbilities: boolean = false, keepsOwnAbilities: boolean = false): { originalState: any, restore: () => boolean, isCopy: () => boolean } {
         if (losesOwnAbilities)
             this.unsubscribeOwnAbilities();
         // verify that the card is still in play.
@@ -533,14 +605,19 @@ class Card {
             subtype: this._subtype,
             effectOutcomes: this._effectOutcomes,
             effectInterface: this._lostAbilities?.effectInterface ?? this._effectInterface,
+            otherSideEffectInterface: this._flippedEffectInterface,
+            copyOf: this._copyOf,
             cleanup: [...this._cleanup], // Store a COPY of the cleanup array
             owner: this._owner,
             flipData: this._flipData,
             onFlip: this._onFlip,
             startingCountersGiven: this.startingCountersGiven,
+            flipped: this._flipped,
         };
-        // A copy of an item that starts with counters starts with them (rules, Counters).
-        if (otherCard !== this)
+        // A copy of an item that starts with counters starts with them (rules, Counters). Not a card that only gains the
+        // other's abilities and keeps its own (Is You): it doesn't enter play, and its own "starts with" counters, kept,
+        // would be given again as they are subscribed again (a change of control).
+        if (otherCard !== this && !keepsOwnAbilities)
             this.startingCountersGiven = false;
 
         // Don't cleanup here - we need to preserve the original effectInterface state
@@ -560,6 +637,8 @@ class Card {
         this._subtype = otherCard._subtype;
         this._effectOutcomes = otherCard._effectOutcomes;
         this._flipData = originalFlipData;
+        if (otherCard !== this)
+            this._copyOf = otherCard;
         if(this instanceof ItemCard)
             this.parentCard = originalState.slug;
         // Create a new effect interface
@@ -578,6 +657,16 @@ class Card {
         }
         let copied = true;
         const unsubscribeCount = this._unsubscribeCount;
+        // keepsOwnAbilities: the card "gains" the copied abilities and keeps its own, still subscribed (Is You). Other
+        // callers may have unsubscribed them already (e.g. Isaac's soul turning each item into a D6).
+        const kept = keepsOwnAbilities && !losesOwnAbilities && this._lostAbilities === null && otherCard !== this
+            ? { effectInterface: originalState.effectInterface as EffectInterface, subscribed: true,
+                cleaners: new Set(originalState.cleanup.filter((c: () => void) => !this._copyCleaners.has(c))) } : null;
+        // A card that becomes a copy of another card doesn't have the abilities it kept as it gained others (Is You turned
+        // into a D6 by Isaac's soul): they are set aside, unsubscribed, till that copy ends.
+        const setAside = !keepsOwnAbilities && otherCard !== this ? this._keptAbilities.filter(k => !this.keptStillSubscribed(k)) : [];
+        if (setAside.length > 0) this._keptAbilities = this._keptAbilities.filter(k => !setAside.includes(k));
+        if (kept !== null) this._keptAbilities.push(kept);
         const prevIdx = this._tags.lastCopiedRestoreOriginalStateIndex;
         // Restore function
         const restoreOriginalState = (): void => {
@@ -591,10 +680,28 @@ class Card {
             this._canBeActivated = originalState.canBeActivated;
             this._subtype = originalState.subtype;
             this._effectOutcomes = originalState.effectOutcomes;
+            // The card may have flipped while it was a copy: it then shows the side that was not current when the copy began.
+            const sideChanged = this._flipped !== originalState.flipped;
+            const shownSide = sideChanged ? originalState.otherSideEffectInterface : originalState.effectInterface;
+            this._flippedEffectInterface = sideChanged ? originalState.effectInterface : originalState.otherSideEffectInterface;
             if (this._lostAbilities !== null)
-                this._lostAbilities.effectInterface = originalState.effectInterface;
+                this._lostAbilities.effectInterface = shownSide; // regained when the card gets its abilities back
             else
-                this._effectInterface = originalState.effectInterface;
+                this._effectInterface = shownSide;
+            if (sideChanged) {
+                this.effectOutcomes = (this._flipped ? originalState.flipData?.effectOutcome : originalState.json.effectOutcome) ?? [];
+                // The flip effects wrote the side's rewards and stats into the copy's json (e.g. Anima Sola flipped to
+                // The Revenant, which can be attacked): the restored json gets those of the side it shows.
+                const flip = originalState.flipData;
+                if (flip?.rewards !== undefined)
+                    this._json.rewards = this._flipped ? flip.rewards : this._frontSide.rewards;
+                if (flip?.stats !== undefined && this._frontSide.stats === undefined && this._flipped)
+                    this._json.stats = flip.stats;
+            }
+            if (kept !== null) this._keptAbilities = this._keptAbilities.filter(k => k !== kept);
+            // Unsubscribed: restore(), or the caller, subscribes them with the restored abilities.
+            if (setAside.length > 0) this._keptAbilities = [...setAside, ...this._keptAbilities];
+            this._copyOf = originalState.copyOf;
             this._flipData = originalState.flipData;
             this._onFlip = originalState.onFlip;
             this.startingCountersGiven = originalState.startingCountersGiven;
@@ -613,10 +720,15 @@ class Card {
         const restore = (): boolean => {
             if (!copied) return false; // Already restored, or the card left play.
             // Call all cleanup functions to restore original state
+            const ran = this._cleanup.slice(originalState.cleanup.length);
             for (let i = this._cleanup.length - 1; i >= originalState.cleanup.length; i--) {
-                this._cleanup[i]!();
+                const cleaner = this._cleanup[i]!;
+                // Emptied before it runs: a cleaner that removes another one (removeCleaner) and runs it
+                // must not run one that already ran (e.g. a conditional stat modifier would be removed twice).
+                this._cleanup[i] = () => {};
+                cleaner();
             }
-            for (const cleaner of this._cleanup.slice(originalState.cleanup.length))
+            for (const cleaner of ran)
                 this._copyCleaners.delete(cleaner);
             this._cleanup = this._cleanup.slice(0, originalState.cleanup.length); // Restore original cleanup array
             // The restored abilities were unsubscribed (when the card became the copy, or meanwhile, e.g. change of control):
@@ -632,7 +744,8 @@ class Card {
         this._tags.restore = restore;
         onCopyChange?.();
         
-        return { originalState, restore };
+        // isCopy: false once restored, by restore() or by an enclosing copy's restore (nested copies), or as the card left play.
+        return { originalState, restore, isCopy: (): boolean => copied };
     }
 
     /**
@@ -1238,22 +1351,36 @@ class Deck<T extends Card> {
     get cards(): T[] {
         return this._order.map((id) => this._set.get(id)).reverse();
     }
+    /** Draws n cards. Drawing from a deck with no card left, even after shuffling its discard in, ends the game. */
     drawSeveral(n: number): T[] {
-        const cards = Array(n)
+        const cards: T[] = [];
         for (let i = 0; i < n; i++) {
-            if (this._order.length == 0) {
-                this.resetDiscard();
-            }
-            cards[i] = this.draw();
+            cards.push(this.draw());
+        }
+        return cards;
+    }
+    /**
+     * Takes the top n cards to look at or reveal ("look at the top x cards"). With fewer than n cards in the deck, the
+     * discard is shuffled in under them first; with still fewer, only those are taken (the game doesn't end).
+     */
+    takeTopToLook(n: number): T[] {
+        if (this._order.length < n) this.resetDiscard();
+        const cards: T[] = [];
+        for (let i = 0; i < n && this._order.length > 0; i++) {
+            cards.push(this.draw());
         }
         return cards;
     }
 
     drawCardAt(positionFromTop: number): T {
-        if (this._order.length - 1 < positionFromTop + 1) {
+        // The card asked for is past the end of the deck (fewer cards left than its position): shuffle the discard and
+        // put it under the deck. (Not before: taking a card from deep in the deck, e.g. its bottom card, must not
+        // shuffle the discard in.)
+        if (this._order.length <= positionFromTop) {
             this.resetDiscard();
         }
         const posFromEnd: number = this._order.length - 1 - positionFromTop;
+        // No such card even with the discard shuffled in: the game ends.
         if (posFromEnd >= this._order.length) {
             this._game.isGameOver = true;
             throw new GameError(`Cannot draw card at position ${positionFromTop} from top, deck of type ${this._type} has only ${this._order.length} cards.`,
@@ -1281,6 +1408,9 @@ class Deck<T extends Card> {
         // console.log(`Drawing card id ${id} from deck of type ${this._type} at position from top ${positionFromTop}.`);
         const result = this._set.get(id);
         this._order.splice(posFromEnd, 1);
+        // "If a deck ever runs out of cards, you immediately shuffle the appropriate discard pile and make
+        // that the new deck" (rules, Decks).
+        if (this._order.length === 0) this.resetDiscard();
         this._game.cardHandler.ensureEffectsAttached(result);
         return result;
     }
@@ -1307,7 +1437,8 @@ class Deck<T extends Card> {
     }
     addRandomPosition(card: T): void {
         assertCardMatchesDeck(this._type, card);
-        const randomIdx = Math.floor(this._game.random() * this._order.length);
+        // length + 1 positions: from the top (0) to under the bottom card (length).
+        const randomIdx = Math.floor(this._game.random() * (this._order.length + 1));
         this.addCardAtPosFromTop(card, randomIdx);
     }
 
@@ -1317,6 +1448,8 @@ class Deck<T extends Card> {
         assertCardMatchesDeck(this._type, card);
         card.counters.clear(); // a card in a discard pile isn't in play: no counters.
         if (card.inShop) card.owner = undefined;
+        // A card is in one place only: discarding a card already in the discard doesn't copy it.
+        if (this._discard.includes(card.id)) return;
         this._discard.push(card.id);
     }
 

@@ -63,6 +63,26 @@ describe("Gold Box 2 Treasures", () => {
         expect(game.stack.size).toBe(0);
     });
  
+    // Rules, continuous effects: "till end of turn" lasts even if Lemon Mishap changes control meanwhile (found with the round-trip fuzz).
+    it("g2-lemon_mishap's effect lasts till end of turn once another player gains control of it", async () => {
+        const card1 = game.obtainCard("g2-lemon_mishap") as TreasureCard;
+        game.cardHandler.addInPlay(player1, card1);
+        game.random = () => 0.01; // rolls of 1
+        await game.activateItem(player1, card1, [], "tap");
+        await game.actions.resolveStack();
+        game.cardHandler.stealItemAnywhere(player2, card1 as ItemCard);
+        game.actions.declareAttack(player1);
+        game.actions.declareAttackOnEntity(player1, game.monsters[0]!);
+        game.entityHandler.addHealth(player1, 10);
+        for (const mob of game.monsters)
+            game.entityHandler.addHealth(mob, 10, "other");
+        const other = game.monsters[1]!; // not attacked: only Lemon Mishap's damage
+        const hp = other.currentHealthPoints;
+        game.actions.attackRoll(player1);
+        for (let i = 0; i < 8 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(other.currentHealthPoints).toBe(hp - 1);
+    });
+
     it("g2-i_cant_believe_its_not_butter_bean cannot target loot that aim a dice from someone else dice", async () => {
         const card1 = game.obtainCard("g2-i_cant_believe_its_not_butter_bean") as TreasureCard;
         game.cardHandler.addInPlay(player1, card1);
@@ -175,9 +195,14 @@ describe("Gold Box 2 Treasures", () => {
         await game.actions.resolveStack();
         await game.actions.resolveStack();
         expect(game.currentPlayer === player2).toBe(true);
-        await game.endTurn();
-        await game.actions.resolveStack();
-        expect(game.stack.size).toBe(4);
+        // Only the end of the turn it was used: the next turns don't kill all players again (it did each turn).
+        let deaths = 0;
+        game.emitter.on("on:death:before-penalty", () => { deaths++; });
+        for (let turn = 0; turn < 3; turn++) {
+            await game.endTurn();
+            await game.resolveEntireStack();
+        }
+        expect(deaths).toBe(0);
 
     });
  

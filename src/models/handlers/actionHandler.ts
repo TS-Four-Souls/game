@@ -728,6 +728,13 @@ export class ActionHandler {
           toSerializedTranslation("error.cardNotOwnedByPlayer", { card: card.nameKey, player: player.id })
         );
       }
+      // Checked for every card before removing any: a refused request must not change the game (it is not recorded).
+      if (!["loot", "treasure", "monster", "room"].includes(card.type))
+        throw new GameError(`Card ${card.name} is of type ${card.type} which cannot be removed with debugRemoveCards.`,
+          toSerializedTranslation("error.cardTypeCannotBeRemovedWithDebug", { card: card.nameKey, cardType: card.type })
+        );
+      if (card.type === "room" && (this.game.rooms === undefined || !(card instanceof RoomCard) || !this.game.rooms.activeRooms.includes(card)))
+        throw new GameError(`Card ${card.name} is not an active RoomCard.`, toSerializedTranslation("error.invalidCardPosition"));
     }
     for (const card of cards) {
       switch(card.type)
@@ -762,7 +769,11 @@ export class ActionHandler {
               toSerializedTranslation("error.cardNotMonsterCard", { card: card.nameKey })
             );
           if(monster.isCurse)
+          {
+            // removeCurse only takes it from the player (its abilities cleaned up): it still goes to discard.
             this.game.cardHandler.removeCurse(player, monster);
+            this.game.cardHandler.discard(monster);
+          }
           else
           {
             const toDiscard = this.game.encounters.obtainCard(monster.slug, monster.globalId);
@@ -807,6 +818,12 @@ export class ActionHandler {
   debugGainTreasures(player: Player, treasures: IdentifierType[], fromTop: boolean = false): void {
     if(!this.game.gameParameters.allowCheatOptions.value)
       throw new GameError("Cheat options are not allowed in this game.", toSerializedTranslation("error.cheatOptionsNotAllowed"));
+    // Checked before obtainCard, which takes the card from its zone: a refused request must not lose it (nor be recorded).
+    for (const card of treasures) {
+      const found = this.cardObtainedFromPlay(card) ?? this.game.getCardByGlobalId(card.globalId);
+      if (found !== undefined && found.slug === card.slug && !(found instanceof ItemCard))
+        throw new GameError(`Card ${found.name} is not an ItemCard`, toSerializedTranslation("error.targetCardNotItemCard", { card: found.nameKey }));
+    }
     for (const card of treasures) {
       const targetCard = this.game.obtainCard(card.slug, card.globalId, "treasure");
       if (!targetCard)
@@ -839,9 +856,26 @@ export class ActionHandler {
     });
   }
 
+  /**
+   * The card of the players' play areas obtainCard takes for this identifier, if any. It can differ from the card
+   * registered under that global id: a copy (e.g. Diplopia's) has the global id of the card it is made from.
+   */
+  private cardObtainedFromPlay(card: IdentifierType): Card | undefined {
+    return this.game.players.flatMap((p) => p.inPlay).find((c) => c.slug === card.slug && c.globalId === card.globalId);
+  }
+
   debugLoot(player: Player, lootCards: IdentifierType[], broadcastName: boolean = true): void {
     if(!this.game.gameParameters.allowCheatOptions.value)
       throw new GameError("Cheat options are not allowed in this game.", toSerializedTranslation("error.cheatOptionsNotAllowed"));
+    // Checked before obtainCard, which takes the card from its zone (e.g. an item in play): a refused request must not lose it.
+    for (const card of lootCards) {
+      const found = this.cardObtainedFromPlay(card) ?? this.game.getCardByGlobalId(card.globalId);
+      if (found !== undefined && found.slug === card.slug) {
+        this.game.assert.cardMatchesDeck("loot", found);
+        if (!(found instanceof LootCard)) // e.g. an item become a copy of a trinket: it shares the trinket's type
+          throw new GameError(`Card ${found.name} is not a LootCard.`, toSerializedTranslation("error.cardNotLootCard", { card: found.nameKey }));
+      }
+    }
     for (const card of lootCards) {
       const targetCard = this.game.obtainCard(card.slug, card.globalId, "loot") as LootCard | undefined;
       if (!targetCard)

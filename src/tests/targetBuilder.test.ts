@@ -237,6 +237,17 @@ describe("Target Builder Interface", () => {
     expect(resolvedString).toBe("test");
   });
 
+  it("resolves identifiers against options of other kinds without a TypeError", () => {
+    const card = game.obtainCard("b2-blank_card") as ItemCard;
+    const cardId = { type: "card", payload: { nameKey: card.nameKey, slug: card.slug, globalId: card.globalId, orientation: "portrait" } } as const;
+    // A player (or null, a number...) before the card used to throw "undefined is not an object (t.jsonAPI.slug)".
+    expect(TargetBuilder["resolveIdentifier"](cardId, [player1, null, 3, card])).toBe(card);
+    expect(TargetBuilder["resolveIdentifier"](cardId, [player1, 3])).toBeUndefined();
+    expect(TargetBuilder["resolveIdentifier"]({ type: "serializedTranslation", payload: { key: "x" } } as any, [null, 1])).toBeUndefined();
+    expect(TargetBuilder["resolveIdentifier"]({ type: "couplePlayerHand", payload: { player: player1.json, hand: [] } } as any, [null, card])).toBeUndefined();
+    expect(TargetBuilder["resolveIdentifier"]({ type: "cardEffect", payload: { index: 0, visualEffectBox: { startIndex: 0, endIndex: 1 } } } as any, [{ index: 0 }])).toBeUndefined();
+  });
+
   it("should not leak information - only show next selector options", async () => {
     // This test demonstrates the security aspect using a multi-selector effect
     const item = game.obtainCard("b2-blank_card") as ItemCard;

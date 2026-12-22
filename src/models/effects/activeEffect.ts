@@ -171,7 +171,8 @@ export function lookXtreasuresGainY(game: Game, lookAt: number, gain: number): A
     return async (data: EffectData) => {
         if(data.issuer instanceof Player === false) return false;
         const cards = game.cardHandler.getFirstCardsOfDeck("treasure", lookAt);
-        const toGain = await data.selectAndRecord(game, data.issuer, gain, gain, cards, qq("pending.treasuresToGain"), data.serializedCardAndBox, true, false);
+        const nbGain = Math.min(gain, cards.length); // the deck and its discard may hold fewer cards
+        const toGain = await data.selectAndRecord(game, data.issuer, nbGain, nbGain, cards, qq("pending.treasuresToGain"), data.serializedCardAndBox, true, false);
         for (const card of toGain.selected) {
             if(!(card instanceof TreasureCard))
                 throw new GameError(`Card to gain is not a TreasureCard`, toSerializedTranslation("error.behaviorError", { error: `Card to gain is not a TreasureCard`}));
@@ -333,7 +334,8 @@ export function lookXPutYTopRestBottomEffect(deckName: string, game: Game, nbCar
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
         const cards = game.cardHandler.getFirstCardsOfDeck(deckName, nbCards);
-        const selectionResult = await data.selectAndRecord(game, data.issuer, nbCardsToOrderTop, nbCardsToOrderTop, cards, qq("pending.cardToPutOnTop"), data.serializedCardAndBox, true, false);
+        const toTop = Math.min(nbCardsToOrderTop, cards.length); // the deck and its discard may hold fewer cards
+        const selectionResult = await data.selectAndRecord(game, data.issuer, toTop, toTop, cards, qq("pending.cardToPutOnTop"), data.serializedCardAndBox, true, false);
         for(const card of selectionResult.selected) {
             game.cardHandler.addTopPosition(deckName, card);
         }
@@ -381,12 +383,18 @@ export function removeCountersEffect(game: Game, amount: number): SyncEffectFunc
 export function BecomesSoulEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        if(!(data.it instanceof ItemCard))
-            throw new GameError(`Card should be an ItemCard to become a soul: ${data.it.name}`, toSerializedTranslation("error.behaviorError", { error: `Card should be an ItemCard to become a soul: ${data.it.name}`}));
-        data.it.setEternal(false);
-        game.cardHandler.removeInPlay(data.issuer, data.it);
-        data.it.soul = 1;
-        game.cardHandler.addSoul(data.issuer, data.it);
+        // "This" in an ability another card has (Golden Trinket copying Ultra Flesh Kid's) is that card.
+        const item = holderOf(data);
+        if(!(item instanceof ItemCard))
+            throw new GameError(`Card should be an ItemCard to become a soul: ${item.name}`, toSerializedTranslation("error.behaviorError", { error: `Card should be an ItemCard to become a soul: ${item.name}`}));
+        // Only an item in play can become a soul: e.g. a second activation (paid while it had 10 counters) resolving
+        // after the first one made it a soul would add it to the souls again.
+        const controller = game.players.find(p => p.inPlay.includes(item));
+        if (controller === undefined) return false;
+        item.setEternal(false);
+        game.cardHandler.removeInPlay(controller, item);
+        item.soul = 1;
+        game.cardHandler.addSoul(controller, item);
         return true;
     };
 }
@@ -490,7 +498,7 @@ export function revealMonsterCardsAndMayPlayEventCards(game: Game, nbCards: numb
     return async (data: EffectData) => {
         if(!(data.issuer instanceof Player))
             throw new GameError("revealTopCardsOfMonsterDeckEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", { error: "revealTopCardsOfMonsterDeckEffect can only be applied to Players."}));
-        const monsterCards = game.decks.monster.drawSeveral(nbCards);
+        const monsterCards = game.decks.monster.takeTopToLook(nbCards);
         data.recordSelection(monsterCards);
         const events = monsterCards.filter(c => c.isEvent);
         const revealPromises = game.cardHandler.reveal(monsterCards, data.serializedCardAndBox, game.players, qq("pending.topMonsterDeckRevealed", {value: nbCards}));
@@ -582,6 +590,11 @@ export function destroyXItemsEffect(game: Game, x: number): SyncEffectFunction {
         for (let i = 0; i < x; i++) {
             toDestroy.push(data.next as Card);
         }
+        // x different items the issuer controls (a cost, Contract From Below): the target check accepts the same item
+        // twice, which paid "destroy 2 items" with one.
+        const issuer = data.issuer;
+        if (!(issuer instanceof Player) || new Set(toDestroy).size < x || toDestroy.some(c => !(c instanceof ItemCard) || !issuer.inPlay.includes(c)))
+            return false;
         return game.cardHandler.destroyCardsOrSouls(toDestroy);
     };
 }
@@ -633,13 +646,16 @@ export function copyTapAbilityEffect(game: Game): AsyncEffectFunction {
             return false;
         };
         // The copied ability is put on the stack, its targets chosen as it is (rules, Copying an Ability).
+        // A loot card played for this ability: known before the ability runs, as it may make the card a copy of another
+        // card (Placebo, a copy of Undefined, copying Diplopia's: then a copy of Curved Horn, a loot trinket).
+        const playedLoot = data.it.type === "loot";
         const copy: EffectFunction = async (copyData: EffectData) => {
             try{
                 return await activeEffect.effectFunction(copyData);
             }catch(e) {
                 return false;
             } finally {
-                if(data.it.type === "loot") {
+                if(playedLoot) {
                     data.it.cleanup();
                 }else {
                     (data.it as LootCard).afterEffect = "addInPlay";
@@ -657,31 +673,75 @@ function emitCopyChanged(game: Game, card: Card): () => void {
     return () => game.emit("on:card:copy:changed", { eventIssuer: game.getOwner(card), card }, false);
 }
 
+/**
+ * A copy effect lasting for a time ("till end of turn", "till the start of your next turn", "indefinite"), kept in the
+ * card's copy layers (tags.copyLayers), oldest first. Copy effects apply in the order they began (rules, continuous
+ * effects): the card is a copy of the latest; when that one ends it is a copy of the one before again. A copy effect
+ * that ends while a later one goes on unwinds every copy made after it (becomesCopyOf's restore), then the later ones
+ * are made again, with their end points.
+ */
+interface CopyLayer {
+    /** "indefinite" layers: only one at a time (a new indefinite copy ends the earlier one). */
+    kind: "temporary" | "indefinite" | "gainsAbilities";
+    /** The card whose ability made the copy, for "gainsAbilities" (one at a time per ability). */
+    source: Card;
+    /** Makes the copy (becomesCopyOf, subscribing, its end point): again when a layer below it ended. */
+    apply: (again: boolean) => void;
+    restore: () => boolean;
+    isCopy: () => boolean;
+}
+
+function copyLayersOf(card: Card): CopyLayer[] {
+    const layers = ((card.tags.copyLayers as CopyLayer[] | undefined) ?? []).filter(l => l.isCopy()); // others ended meanwhile (the card left play, ...)
+    card.tags.copyLayers = layers;
+    return layers;
+}
+
+/** Ends one copy layer; the later layers are made again on top of the one before it. */
+function endCopyLayer(card: Card, layer: CopyLayer): void {
+    const layers = copyLayersOf(card);
+    const idx = layers.indexOf(layer);
+    if (idx < 0) return; // ended already
+    const later = layers.splice(idx);
+    later.shift();
+    layer.restore(); // also unwinds the later layers, made after it
+    for (const l of later) l.apply(true);
+}
+
+/**
+ * Makes the card a copy of another card, as a new copy layer.
+ * @param setEndPoint subscribes the end of the copy, calling end(); returns the unsubscriber (a copy cleaner).
+ */
+function addCopyLayer(game: Game, card: Card, target: Card, kind: CopyLayer["kind"], source: Card,
+    setEndPoint: (end: () => void) => (() => void)): void {
+    const layer: CopyLayer = { kind, source, apply: () => {}, restore: () => false, isCopy: () => false };
+    layer.apply = (again: boolean): void => {
+        const owner = game.getOwner(card);
+        const gains = kind === "gainsAbilities";
+        const { restore, isCopy } = card.becomesCopyOf(target, (c) => {
+            game.cardHandler.attachEffectsToCard(c, true);
+        }, emitCopyChanged(game, card), !gains, gains);
+        // Made again: it doesn't enter play, the counters it started with were given when it was first made.
+        if (again) card.startingCountersGiven = true;
+        layer.restore = restore;
+        layer.isCopy = isCopy;
+        if (owner) card.resubscribe(() => owner);
+        // Part of the copy: kept when the item changes control; restore() removes it with the copy.
+        card.pushCopyCleaner(setEndPoint(() => endCopyLayer(card, layer)));
+        copyLayersOf(card).push(layer);
+    };
+    layer.apply(false);
+}
+
 export function becomesCopyOfItemIndefinitelyEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         const itemToCopy = data.next as ItemCard;
         const thisItem = data.it as ItemCard;
-        // Prevent copying multiple cards at the same time.
-        // We use a a different restore tag for indefinite copies, so if it copies another card making temporary copies, it reverse correctly to the indefinite copy.
-        if(data.it.tags.restoreIndefinite !== undefined)
-            data.it.tags.restoreIndefinite();
-        
-        // Get the owner
-        const owner = game.getOwner(thisItem);
-        if (!owner) return false;
-        
-        // Create a temporary copy to get the JSON from
-        // const templateCopy = game.cardHandler.copyCard(itemToCopy) as ItemCard;
-        
-        // Transform this card to become the copy, with effect attachment
-        thisItem.becomesCopyOf(itemToCopy, (card) => {
-            game.cardHandler.attachEffectsToCard(card, true);
-        }, emitCopyChanged(game, thisItem), true);
-        data.it.tags.restoreIndefinite = data.it.tags.restore;
-        data.it.tags.restore = undefined;
-        // Re-subscribe the new effects with the current owner
-        thisItem.resubscribe(() => owner);
-        
+        if (!game.getOwner(thisItem)) return false;
+        // A new indefinite copy ends the earlier one; temporary copies made since then go on, on top of it.
+        for (const layer of copyLayersOf(thisItem).filter(l => l.kind === "indefinite"))
+            endCopyLayer(thisItem, layer);
+        addCopyLayer(game, thisItem, itemToCopy, "indefinite", data.it, () => () => {});
         return true;
     };
 }
@@ -690,37 +750,11 @@ export function becomesCopyOfItemUntilEndOfTurnEffect(game: Game): SyncEffectFun
     return (data: EffectData) => {
         const itemToCopy = data.next as ItemCard;
         const thisItem = data.it as ItemCard;
-        // Prevent copying multiple cards at the same time.
-        if(data.it.tags.restore !== undefined)
-            data.it.tags.restore();
-
-        // Get the owner
-        const owner = game.getOwner(thisItem);
-        if (!owner) return false;
-        
-        // Transform this card to become the copy and get the restore function
-        const { restore } = thisItem.becomesCopyOf(itemToCopy, (card) => {
-            game.cardHandler.attachEffectsToCard(card, true);
-        }, emitCopyChanged(game, thisItem), true);
-        let restored = false;
-        let unsubscribe = (): void => {};
-        const restoreOnce = (): void => {
-            if (restored) return;
-            restored = true;
-            restore();
-        };
-        
-        // Re-subscribe the new effects
-        thisItem.resubscribe(() => owner);
-        
-        // Subscribe to end of turn event to restore the original card. As the cleaner is registered after the copy, restore() will remove it.
-        unsubscribe = game.emitter.on("till:turn:end", (eventData: OnTurnEndData) => {
-                restoreOnce();
-        });
-        // Part of the copy: kept when the item changes control.
-        data.it.pushCopyCleaner(() => {
-            unsubscribe();
-        });
+        if (!game.getOwner(thisItem)) return false;
+        // Made on top of the copies it already is (e.g. Undefined as a copy of Placebo copying Diplopia's ability):
+        // it is a copy of them again when this one ends.
+        addCopyLayer(game, thisItem, itemToCopy, "temporary", data.it,
+            (end) => game.emitter.on("till:turn:end", () => end()));
         return true;
     };
 }
@@ -729,42 +763,15 @@ export function becomesCopyOfItemUntilStartOfYourNextTurnAndRechargeEffect(game:
     return (data: EffectData) => {
         const itemToCopy = data.next as ItemCard;
         const thisItem = data.it as ItemCard;
-        // Prevent copying multiple cards at the same time.
-        if(data.it.tags.restore !== undefined)
-            data.it.tags.restore();
-
-        // Get the owner
+        // "Your next turn": the turn of the player controlling it now.
         const owner = game.getOwner(thisItem);
         if (!owner) return false;
-        
-        // Create a temporary copy to get the JSON from
-        // const templateCopy = game.cardHandler.copyCard(itemToCopy) as ItemCard;
-        
         game.cardHandler.recharge(thisItem, data.it);
-        // Transform this card to become the copy and get the restore function
-        const { restore } = thisItem.becomesCopyOf(itemToCopy, (card) => {
-            game.cardHandler.attachEffectsToCard(card, true);
-        }, emitCopyChanged(game, thisItem), true);
-        let restored = false;
-        let unsubscribe = (): void => {};
-        const restoreOnce = (): void => {
-            if (restored) return;
-            restored = true;
-            restore();
-        };
-        
-        // Re-subscribe the new effects
-        thisItem.resubscribe(() => owner);
         // The copy ends as the next turn starts, before its "at the start of your turn" abilities trigger (e.g. Undefined's own).
-        unsubscribe = game.emitter.on("on:turn:start:before:recharge:step", (eventData: OnTurnEndData) => {
-            if (eventData.eventIssuer === owner) {
-                restoreOnce();
-            }
-        });
-        // Part of the copy: kept when the item changes control.
-        data.it.pushCopyCleaner(() => {
-            unsubscribe();
-        });
+        addCopyLayer(game, thisItem, itemToCopy, "temporary", data.it,
+            (end) => game.emitter.on("on:turn:start:before:recharge:step", (eventData: OnTurnEndData) => {
+                if (eventData.eventIssuer === owner) end();
+            }));
         return true;
     };
 }
@@ -881,7 +888,8 @@ export function lookAtTopXPut1InSlotEffect(game: Game, x: number): AsyncEffectFu
         const topCards = game.decks[deck._type as keyof DecksCollection].cards.slice(0, x);
         
         if (topCards.length === 0) return false;
-        const selectedCard: Card = (await data.selectAndRecord<Card>(game, data.issuer, 1, 1, topCards, qq("pending.cardToPutInSlot"), data.serializedCardAndBox, true, true)).selected[0]!;
+        // "You may put one of those in a slot": choosing none puts them all back.
+        const selectedCard: Card | undefined = (await data.selectAndRecord<Card>(game, data.issuer, 0, 1, topCards, qq("pending.cardToPutInSlot"), data.serializedCardAndBox, true, true)).selected[0];
         if(!selectedCard)
             return false;
         const slot = deck._type === "monster" ?
@@ -1077,7 +1085,8 @@ export function shopItemAuctionEffect(game: Game, minPrice: number): AsyncEffect
         if(!(shopItem instanceof ItemCard) || game.shop.cardsOnTop.includes(shopItem) === false)
             return false;
         if(data.issuer instanceof Player === false) return false;
-        let highestBid = minPrice;
+        // "starting at 1 or more ¢": the first bid can be the minimum itself (bids top the high bid by 1, 3 or 5).
+        let highestBid = minPrice - 1;
         let highestBidder: Player | null = null;
         let countSinceLastBid = 0;
         while(countSinceLastBid !== game.players.length - 1) {
@@ -1380,11 +1389,13 @@ export function addCountersAndGainTreasureEffect(countersThreshold: number, toRe
 
 export function becomeSoulIfAboveXCountersEffect(countersThreshold: number, game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        if (data.it.counters.value("normal") >= countersThreshold) {
-            const owner = game.getOwner(data.it);
+        // "This" in an ability another card has (Golden Trinket copying Ultra Flesh Kid's) is that card.
+        const item = holderOf(data);
+        if (item.counters.value("normal") >= countersThreshold) {
+            const owner = game.getOwner(item);
             if(owner instanceof Player === false)
                 return false;
-            enterPlayBecomeSoulEffect(game)(new EffectData(data.it, () => owner, [], data.visualEffectBox));
+            enterPlayBecomeSoulEffect(game)(new EffectData(item, () => owner, [], data.visualEffectBox));
         }
         return true;
     };
@@ -1501,6 +1512,8 @@ export function LookAndPutBottomEffect(
         if (!deck) {
             throw new GameError(`Deck ${deckName} does not exist.`, toSerializedTranslation("error.behaviorError", { error: `Deck ${deckName} does not exist.`}));
         }
+        // No card to look at: the deck and its discard are empty.
+        if (deck.length + deck.discard.length === 0) return false;
         const topCard = deck.draw();
         const res = await data.selectAndRecord(game, data.issuer, 0, 1, [topCard], qq("pending.lookAtTopCardOfNamedDeck", {deck: game.decks[deckName].translatedType}), data.serializedCardAndBox, false, false);
         if (res.selected.length > 0) {
@@ -1579,11 +1592,20 @@ export function discardAnyNumberOfShopItemsEffect(game: Game, min: number, max: 
 export function selectEternalAmongX(game: Game, x: number): AsyncEffectFunction {
     return async (data: EffectData) => {
         if (!(data.issuer instanceof Player)) return false;
-        const options: TreasureCard[] = game.decks["treasure"]!.drawSeveral(x);
+        // Look at the top x treasures: fewer when the deck and its discard hold fewer (rulings, "look at the top x").
+        const options: TreasureCard[] = game.decks["treasure"]!.takeTopToLook(x);
+        // No treasure left in the deck or its discard (e.g. a character replaced late in the game): nothing to choose.
+        if (options.length === 0) return false;
         const selection = await data.selectAndRecord(game, data.issuer, 1, 1, options, qq("pending.startingEternalTreasure"), data.serializedCardAndBox, true, true);
-        selection.selected[0]?.setEternal(true);
-        game.cardHandler.addInPlay(data.issuer, selection.selected[0]!);
-        data.issuer.startingItem = selection.selected[0] as ItemCard;
+        const chosen = selection.selected[0];
+        if (chosen === undefined) {
+            for (const card of options)
+                game.decks.treasure.addBottomPosition(card);
+            return false;
+        }
+        chosen.setEternal(true);
+        game.cardHandler.addInPlay(data.issuer, chosen);
+        data.issuer.startingItem = chosen as ItemCard;
         for (const card of options) {
             if (card !== selection.selected[0]) {
                 game.decks.treasure.addBottomPosition(card);
@@ -1664,10 +1686,12 @@ export function lookAndOrderEffect(deckName: string, numberOfCards: number, game
         throw new GameError(`Invalid deck type: ${deckName}`, toSerializedTranslation("error.invalidDeckType", { deckType: deckName }));
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
+        // Fewer cards than asked when the deck and its discard don't hold that many.
         const cards = game.cardHandler.getFirstCardsOfDeck(deckName, numberOfCards);
-        const selectionResult = await data.selectAndRecord(game, data.issuer, numberOfCards, numberOfCards, cards, qq("pending.orderCards", { numberOfCards, deckName }), data.serializedCardAndBox, false, false);
-        for (let i = 0; i < selectionResult.selected.length; i++) {
-            game.cardHandler.addTopPosition(deckName, selectionResult.selected[numberOfCards - 1 - i]!);
+        const selectionResult = await data.selectAndRecord(game, data.issuer, cards.length, cards.length, cards, qq("pending.orderCards", { numberOfCards, deckName }), data.serializedCardAndBox, false, false);
+        const selected = selectionResult.selected;
+        for (let i = 0; i < selected.length; i++) {
+            game.cardHandler.addTopPosition(deckName, selected[selected.length - 1 - i]!);
         }
         return true;
     };
@@ -1747,7 +1771,7 @@ export function rerollDiceRollXEffect(game: Game, numberOfDice: number): AsyncEf
 export function bombInLootDeckEffect(game: Game, numberOfCards: number): AsyncEffectFunction {
     return async (data: EffectData) => {
         if(data.issuer instanceof Player === false) return false;
-        const cards = game.decks.loot.drawSeveral(numberOfCards);
+        const cards = game.decks.loot.takeTopToLook(numberOfCards);
         const revealPromises = game.cardHandler.reveal(cards, data.serializedCardAndBox);
         const bombCards = cards.filter((card) => card.name.includes("Bomb"));
         const otherCards = cards.filter((card) => !card.name.includes("Bomb"));
@@ -1761,7 +1785,7 @@ export function bombInLootDeckEffect(game: Game, numberOfCards: number): AsyncEf
 export function pillsInLootDeckEffect(game: Game, numberOfCards: number): AsyncEffectFunction {
     return async (data: EffectData) => {
         if(data.issuer instanceof Player === false) return false;
-        const cards = game.decks.loot.drawSeveral(numberOfCards);
+        const cards = game.decks.loot.takeTopToLook(numberOfCards);
         const revealPromises = game.cardHandler.reveal(cards, data.serializedCardAndBox);
         const pillsCards = cards.filter((card) => card.name === "Pills!");
         const otherCards = cards.filter((card) => card.name !== "Pills!");
@@ -1863,10 +1887,11 @@ export function healMonsterThenDamageAnotherEffect(game: Game): AsyncEffectFunct
 
         const healAmount = monsterToHeal.healthPoints - monsterToHeal.currentHealthPoints;
         game.entityHandler.heal(monsterToHeal, healAmount);
-        const target = (await data.selectAndRecord(game, data.issuer, 1, 1, game.monsters.filter((m) => m !== monsterToHeal && m !== null), qq("pending.anotherMobToDealDamageTo", { value: healAmount }), data.serializedCardAndBox, true, true)).selected[0] as Monster;
-        if(target === undefined) 
-            return false;
-        game.entityHandler.dealDamage(data.issuer, target, data.cardAndBox, healAmount);
+        // With no other monster, the damage can't be dealt, but the rest of the ability (canceling the attack) still happens.
+        const others = game.monsters.filter((m) => m !== monsterToHeal && m !== null);
+        const target = others.length === 0 ? undefined : (await data.selectAndRecord(game, data.issuer, 1, 1, others, qq("pending.anotherMobToDealDamageTo", { value: healAmount }), data.serializedCardAndBox, true, true)).selected[0] as Monster | undefined;
+        if(target !== undefined)
+            game.entityHandler.dealDamage(data.issuer, target, data.cardAndBox, healAmount);
         if(game.currentPlayer !== data.issuer) {
             game.entityHandler.endCombat();
             game.entityHandler.addAttackThisTurn(game.currentPlayer, 1, data.it);
@@ -2035,6 +2060,7 @@ export function lookAtTopCardOfDeckEffect(game: Game, canPutWhere: cardDestinati
             throw new GameError(`Invalid deck type: ${deck._type}`, toSerializedTranslation("error.invalidDeckType", { deckType: deck._type }));
         if (!deck)
             throw new GameError(`Deck not found`, toSerializedTranslation("error.deckNotFound"));
+        if (deck.length + deck.discard.length === 0) return false; // no top card (emptied meanwhile)
         const topCard = deck.draw();
         game.cardHandler.addTopPosition(deck._type, topCard);
         // getFirstCardsOfDeck(deckName, 1)[0];
@@ -2194,17 +2220,26 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
         const newEffectNumber = {description: selection.textThroughNumber, value: newNumber, occurrenceIndex: selection.occurrenceIndex};
         targetCard.addEffectTextNumber(newEffectNumber);
         if(targetCard.tags.lastCopiedRestoreOriginalStateIndex !== undefined) {
-            for(let i=targetCard.tags.lastCopiedRestoreOriginalStateIndex + 1; i<targetCard.cleaners.length; i++) {
-                targetCard.cleaners[i]!();
+            // Latest first, as cleanup() does, each emptied before it runs: a cleaner that removes another one
+            // (removeCleaner) and runs it must not run one that already ran (e.g. a conditional stat modifier).
+            for(let i = targetCard.cleaners.length - 1; i > targetCard.tags.lastCopiedRestoreOriginalStateIndex; i--) {
+                const cleaner = targetCard.cleaners[i]!;
+                targetCard.cleaners[i] = () => {};
+                cleaner();
             }
              targetCard.cleaners.splice(targetCard.tags.lastCopiedRestoreOriginalStateIndex + 1);
         }else
             targetCard.cleanup();
         try {
-            const {originalState, restore} = targetCard.becomesCopyOf(targetCard, (card)=>game.cardHandler.attachEffectsToCard(card, true));
+            // Its abilities change, as when it becomes a copy: an item having its abilities (Golden Trinket) has the new ones,
+            // and the old ones again when the change ends.
+            const {originalState, restore, isCopy} = targetCard.becomesCopyOf(targetCard, (card)=>game.cardHandler.attachEffectsToCard(card, true), emitCopyChanged(game, targetCard));
             cleanTarget = (): void => {
                 originalState.effectOutcomes = oldOutcomes;
                 targetCard.removeEffectTextNumber(newEffectNumber);
+                // Already restored: by the end of an earlier change of a number of this card (this change was made on
+                // top of it, and was restored with it), or as the card left play. Its abilities are subscribed already.
+                if(!isCopy()) return;
                 if(restore()) return; // subscribed the restored abilities itself
                 const owner = game.getOwner(targetCard);
                 if(owner !== null)
@@ -2224,8 +2259,12 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
             cleanTarget();
             return true;
         }
-        const issuer = target instanceof LootCardEffect ? target.issuer : targetCard.owner; // a loot being played may have no owner
-        targetCard.resubscribe(() => issuer);
+        // A loot being played isn't in play: its abilities are subscribed as it enters play (a trinket), with the new
+        // number. Subscribed here too, a trinket's abilities were there twice (Cancer: +1 to two first rolls).
+        if (target instanceof ItemCard && game.cardHandler.isInPlay(targetCard)) {
+            const issuer = targetCard.owner;
+            targetCard.resubscribe(() => issuer);
+        }
         if(target instanceof LootCardEffect)
         {   
             const lastSelectionLine = selectionText.split("\n").at(-1)!.toLowerCase();
@@ -2247,7 +2286,7 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
             game.stack._stack[oldIndex] = game.stack._stack.at(-1)!;
             game.stack._stack.pop();
         }
-        offEndTurn = game.emitter.on("on:turn:end", () => {
+        offEndTurn = game.emitter.on("till:turn:end", () => {
             offEndTurn?.();
             offEndTurn = null;
             cleanTarget()
@@ -2337,7 +2376,7 @@ export function deactivateItemEffect(game: Game, selectionOnResolve: boolean = f
 export function destroyThisEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        return game.cardHandler.destroyCardsOrSouls([data.it]);
+        return game.cardHandler.destroyCardsOrSouls([holderOf(data)]);
     };
 }
 
@@ -2358,6 +2397,9 @@ export function discardNLootCardsEffect(n: number, game: Game, selectionOnResolv
     return async (data: EffectData) => {
         const subject = issuerType === "next" ? data.next as Player : issuerType === "current" ? game.currentPlayer : data.issuer as Player;
         if (subject instanceof Player === false) return false;
+        // A cost ("Discard a loot card: ...", Bomb Bum) can't be paid without enough loot cards (rules, Costs): the
+        // ability isn't activated. It was, with nothing discarded, and Bomb Bum's effect then threw each time it resolved.
+        if (data.isPayment && subject.hand.length < n) return false;
         let toDiscard: LootCard[] = [];
         if(issuerType === "next" && !selectionOnResolve)
             throw new GameError("Invalid parameters for discardNLootCardsEffect.", toSerializedTranslation("error.behaviorError", { error: "Invalid parameters for discardNLootCardsEffect."}));
@@ -2370,6 +2412,7 @@ export function discardNLootCardsEffect(n: number, game: Game, selectionOnResolv
             for (let i = 0; i < n; i++) {
                 toDiscard.push(data.next as LootCard);
             }
+        if (data.isPayment && toDiscard.length < n) return false;
         // Get indices and sort them in descending order to avoid index shifting
         if (data.isPayment)
             data.discardedAsPayment.push(...toDiscard);
@@ -2502,23 +2545,14 @@ export function chooseAndCopyEternalItemAbilitiesEffect(game: Game): AsyncEffect
         const selection = await data.selectAndRecord(game, issuer, 1, 1, eternals, qq("selector.eternalItemAnotherPlayerControls"), data.serializedCardAndBox, true, true);
         const target = selection.selected[0] as ItemCard;
         if(!target) return false;
-        // Only one copy at a time.
-        if(data.it.tags.restore !== undefined)
-            data.it.tags.restore();
-        const reverse = data.it.becomesCopyOf(target, (card) => {
-            game.cardHandler.attachEffectsToCard(card, true);
-        }, emitCopyChanged(game, data.it));
-        // Subscribe the copied abilities with the current owner.
-        data.it.resubscribe(() => issuer);
-        let offNextTurnStart : null | (() => void) = null;
-        offNextTurnStart = game.emitter.on("as:turn:start", (eventData: OnTurnStartData) => {
-            if(eventData.eventIssuer === issuer)
-                reverse.restore(); // runs the cleaner below
-        });
-        data.it.pushCopyCleaner(() => {
-            offNextTurnStart?.();
-            offNextTurnStart = null;
-        });
+        // Only one copy at a time from this ability: a new one ends the earlier one. Others go on.
+        for (const layer of copyLayersOf(data.it).filter(l => l.kind === "gainsAbilities" && l.source === data.it))
+            endCopyLayer(data.it, layer);
+        // "Gains all of that item's abilities": it keeps its own ("As your turn starts, ...").
+        addCopyLayer(game, data.it, target, "gainsAbilities", data.it,
+            (end) => game.emitter.on("as:turn:start", (eventData: OnTurnStartData) => {
+                if (eventData.eventIssuer === issuer) end();
+            }));
         return true;
     };
 }
@@ -2582,7 +2616,17 @@ export function passHandsLeftEffect(game: Game): SyncEffectFunction {
         game.players.forEach((p, i) => {
             const previous = game.players[(i - 1 + game.players.length) % game.players.length]!;
             p.hand._hand = cards[game.players.indexOf(previous)]!;
+            for (const card of p.hand._hand) card.owner = p;
         });
+        // The hands are all given at once; then the hand events, as giving a card sends them (giveCard): abilities
+        // depending on the hand ("while you have 0 loot cards", 10+ loot cards for a bonus soul) check the new hands.
+        game.players.forEach((p, i) => {
+            for (const card of cards[i]!)
+                game.emit("on:loot:removed:after", { eventIssuer: p, card });
+        });
+        for (const p of game.players)
+            for (const card of p.hand._hand)
+                game.emit("on:loot:added:after", { eventIssuer: p, card });
         return true;
     };
 }
@@ -2599,9 +2643,11 @@ export function rerollDiceEffect(): SyncEffectFunction {
 export function youMayRechargeThisEffect(game: Game): AsyncEffectFunction {
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        const selectionResult = await data.selectAndRecord(game, data.issuer, 0, 1, [data.it], qq("pending.rechargeThisOrNot"), data.serializedCardAndBox, true, true, false);
+        // "This" in an ability another card has (Golden Trinket copying Sack of Pennies') is that card.
+        const self = holderOf(data);
+        const selectionResult = await data.selectAndRecord(game, data.issuer, 0, 1, [self], qq("pending.rechargeThisOrNot"), data.serializedCardAndBox, true, true, false);
         if (selectionResult.selected.length > 0) {
-            game.cardHandler.recharge(data.it as ItemCard, data.it);
+            game.cardHandler.recharge(self as ItemCard, data.it);
         }
         return true;
     };
@@ -2907,7 +2953,7 @@ export function revealTopCardsOfMonsterDeckEffect(
     return async (data: EffectData) => {
         if(!(data.issuer instanceof Player))
             throw new GameError("revealTopCardsOfMonsterDeckEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", { error: "revealTopCardsOfMonsterDeckEffect can only be applied to Players."}));
-        const monsterCards = game.decks.monster.drawSeveral(n);
+        const monsterCards = game.decks.monster.takeTopToLook(n);
         data.recordSelection(monsterCards);
         const curses = monsterCards.filter(c => c.isCurse);
         const revealPromises = game.cardHandler.reveal(monsterCards, data.serializedCardAndBox, game.players, qq("pending.topMonsterDeckRevealed", {value: n}));
@@ -2967,7 +3013,8 @@ export function putTopCardFromDiscardOnTopEffect(game: Game): SyncEffectFunction
 
 export function rechargeThisEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        game.cardHandler.recharge(data.it as ItemCard, data.it);
+        // For an ability another card gained (Glitch with Forever Alone's "recharge this"), "this" is that card.
+        game.cardHandler.recharge(holderOf(data) as ItemCard, data.it);
         return true;
     };
 }
@@ -3167,7 +3214,8 @@ export function activePlayerChoosePlayerIfThisWouldDieEffect(game: Game, lootCar
             return true;
         });
 
-        onTurnEnd = game.emitter.on("on:turn:end", (eventData) => {
+        // "This turn" lasts through the end phase (a monster can die from an end of turn effect).
+        onTurnEnd = game.emitter.on("till:turn:end", (eventData) => {
             onWouldDeath?.();
             onWouldDeath = null;
             onTurnEnd?.();
@@ -3292,28 +3340,23 @@ export function obtainRollResults(s: string): string[] {
     s = s.split("roll-")[1]!.trim();
     const lines: string[] = s.split("\n");
     const results: string[] = new Array<string>(6).fill("");
+    // "Do all of the above" is the effects of the lines above it, read per line: Magic Marker can make two lines share a
+    // result (I Am Error's "5" made "6", or its "6" made "5"), and that result is then both effects.
+    const effectsAbove: string[] = [];
     for (let line of lines) {
         line = line.trim();
         if (line.length > 0) {
-            switch (line[1]) {
-                case '-':
-                    const minVal = Math.min(Number(line[0]), Number(line[2]));
-                    const maxVal = Math.max(Number(line[0]), Number(line[2]));
-
-                    for (let i = minVal; i <= maxVal; i++) {
-                        results[i - 1] = results[i - 1] === "" ? line.substring(4).trim() : results[i - 1] + ", then " + line.substring(4).trim();
-                    }
-                    break;
-                default:
-                    results[Number(line[0]) - 1] = results[Number(line[0]) - 1] === "" ? line.substring(3).trim() : results[Number(line[0]) - 1] + ", then " + line.substring(3).trim();
-                    break;
+            const range = line[1] === '-';
+            let effect = line.substring(range ? 4 : 3).trim();
+            if (effect === "do all of the above.")
+                effect = effectsAbove.join(", then ");
+            else
+                effectsAbove.push(effect);
+            const minVal = range ? Math.min(Number(line[0]), Number(line[2])) : Number(line[0]);
+            const maxVal = range ? Math.max(Number(line[0]), Number(line[2])) : Number(line[0]);
+            for (let i = minVal; i <= maxVal; i++) {
+                results[i - 1] = results[i - 1] === "" ? effect : results[i - 1] + ", then " + effect;
             }
-        }
-    }
-    for(let i = 0; i < results.length; i++){
-        if(results[i] === "do all of the above.")
-        {
-            results[i] = results.slice(0, i).filter((r, idx) => idx === results.indexOf(r)).join(", then ");
         }
     }
     return results;
@@ -3548,15 +3591,19 @@ export function makePlayerLoseAllAbilitiesExceptEternalEffect(game: Game): SyncE
             throw new GameError("makePlayerLoseAllAbilitiesExceptEternalEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "makePlayerLoseAllAbilitiesExceptEternalEffect can only be applied to Players."}));
 
         const regains: (() => void)[] = [];
+        const unnames: (() => void)[] = [];
         target.changeName(qq("name.cow"), data.it);
         regains.push(target.character.loseAllAbilities());
 
         // "except eternal": eternal items are trash too, but keep being eternal.
         const trash = (item: ItemCard): void => {
-            regains.push(item.loseAllAbilities());
+            const regain = item.loseAllAbilities();
             item.changeName("Trash", data.it);
-            // Also called when the item leaves play: it is no longer controlled by the target.
-            item.cleaners.push(() => item.removeName(data.it));
+            const unname = () => item.removeName(data.it);
+            regains.push(regain);
+            unnames.push(unname);
+            // Also when the item leaves play; a change of control keeps it, like the loss of its abilities.
+            item.pushCopyCleaner(unname);
         };
         for(const item of target.inPlay)
             trash(item);
@@ -3571,6 +3618,10 @@ export function makePlayerLoseAllAbilitiesExceptEternalEffect(game: Game): SyncE
             offEnterPlay();
             offStartTurn();
             target.removeName(data.it);
+            // Every name first: an ability regained checks the names of the others (Cube Of Meat: "while you control
+            // another item named Cube Of Meat").
+            for(const unname of unnames)
+                unname();
             for(const regain of regains)
                 regain();
         });
@@ -3945,9 +3996,23 @@ export function selectTargetsOnResolveEffect(game: Game, parsed: ParsedEffect): 
     return async (data: EffectData) => {
         const issuer = data.issuer instanceof Player ? data.issuer : game.currentPlayer;
         const selectors = [...parsed.targetSelectors];
+        // The effect reads the targets of this part, put after the others: not what the earlier part left unread (e.g. the
+        // damage amount a "each time you take damage" trigger carries: Curse of the Tower's "1-4" and "4-6" both apply on a 4).
+        // A valid target given as the ability was put on the stack is used (rules, targets are chosen then); otherwise
+        // the player chooses now.
+        const given = [...data.remaining];
+        const chosenFrom = data.targets.length;
         while (selectors.length > 0) {
             const selector = selectors.shift()!;
             const options = selector.selector(issuer, data.it);
+            const preset = given.filter(t => options.includes(t)).slice(0, selector.max);
+            if (preset.length > 0 && preset.length >= selector.min) {
+                for (const target of preset) {
+                    given.splice(given.indexOf(target), 1);
+                    data.addTarget(target);
+                }
+                continue;
+            }
             if (options.length < selector.min)
                 return false;
             const { selected } = await data.selectAndRecord(game, issuer, selector.min, selector.max, options, selector.description, data.serializedCardAndBox, selector.min === 0);
@@ -3959,6 +4024,7 @@ export function selectTargetsOnResolveEffect(game: Game, parsed: ParsedEffect): 
                     data.addTarget(target);
             }
         }
+        if (parsed.targetSelectors.length > 0) data.readFrom(chosenFrom);
         return parsed.effectFunction(data);
     };
 }
@@ -4065,7 +4131,8 @@ export function activePlayerChoosePlayerMustAttackThisAfterEachAttackRollEffect(
             cleanup();
         });
 
-        offEndTurn = game.emitter.on("on:turn:end", () => {
+        // "If this dies this turn": the end phase included.
+        offEndTurn = game.emitter.on("till:turn:end", () => {
             cleanup();
         });
 
@@ -4081,13 +4148,19 @@ export function giveItemToAnotherPlayerEffect(game: Game): SyncEffectFunction {
         if(itemToGive === undefined || itemToGive === data.it)
             return false;
         const targetPlayer = data.next as Player;
+        // "Another non-eternal item you control to another player" (a cost, Donation Machine): without a player to give
+        // it to, the item left play and the give threw midway (the item was lost).
+        if (!(targetPlayer instanceof Player) || targetPlayer === data.issuer || !(itemToGive instanceof ItemCard) || itemToGive.eternal || !data.issuer.inPlay.includes(itemToGive))
+            return false;
         return game.cardHandler.give(data.issuer, targetPlayer, itemToGive);
     };
 }
 
-/** The card an ability puts cards under: for an ability granted by another card (Glitch), the card that has it. */
-function holderOf(data: EffectData): Card {
-    return (data.it.tags.grantedTo as Card | undefined) ?? data.it;
+/** "This" in an ability: for an ability granted by another card (Glitch, Golden Trinket), the card that has it. */
+export function holderOf(data: EffectData): Card {
+    let card = data.it;
+    for (let i = 0; i < 10 && card.tags.grantedTo !== undefined; i++) card = card.tags.grantedTo as Card;
+    return card;
 }
 
 export function putMonsterUnderThisEffect(game: Game): SyncEffectFunction {
@@ -4112,8 +4185,12 @@ export function putMonsterUnderThisEffect(game: Game): SyncEffectFunction {
 export function putMonsterFromUnderThisIntoSlotEffect(game: Game): AsyncEffectFunction {
     return async (data: EffectData) => {
         const holder = holderOf(data);
-        const monsterCard = (await data.selectAndRecord(game, data.issuer as Player, 1, 1, holder.tags.underThis || [], qq("pending.monsterToPutIntoSlot"), data.serializedCardAndBox, true, true)).selected[0] as MonsterCard;
-        if(!monsterCard)
+        // Only a monster: other cards may be under it too (a loot card, Rusty Spoons' ability copied by the same card).
+        const monsters = ((holder.tags.underThis ?? []) as Card[]).filter((c) => c instanceof MonsterCard);
+        if(monsters.length === 0)
+            return false;
+        const monsterCard = (await data.selectAndRecord(game, data.issuer as Player, 1, 1, monsters, qq("pending.monsterToPutIntoSlot"), data.serializedCardAndBox, true, true)).selected[0] as MonsterCard;
+        if(!monsterCard || !monsters.includes(monsterCard))
             return false;
         if(data.issuer instanceof Player === false)
             throw new GameError("Issuer should be a player for putMonsterFromUnderThisIntoSlotEffect", toSerializedTranslation("error.behaviorError", { error: "Issuer should be a player for putMonsterFromUnderThisIntoSlotEffect"}));
@@ -4207,7 +4284,9 @@ export function returnThisLootToHand(game: Game): SyncEffectFunction {
             game.cardHandler.addCardToHand(data.issuer, data.it);
             return true;
         }
-        if(game.decks.loot.getFromDiscard(data.it))
+        // Anywhere else (given to another player, or a copy of another card meanwhile, while this waited on the stack):
+        // nothing to return. Not taken from the loot discard then: a card that is now a copy of an eternal item isn't a loot card there.
+        if(game.decks.loot.discard.includes(data.it) && game.decks.loot.getFromDiscard(data.it))
         {
             game.cardHandler.addCardToHand(data.issuer, data.it);
             return true;
@@ -4335,6 +4414,10 @@ export function giveThisToPlayerOnLeftEffect(game: Game): SyncEffectFunction {
             throw new GameError("Card is not a loot card for giveThisToPlayerOnLeftEffect", toSerializedTranslation("error.behaviorError", { error: "Card is not a loot card for giveThisToPlayerOnLeftEffect"}));
         if(!targetPlayer || !(targetPlayer instanceof Player))
             throw new GameError("Target player is not valid for giveThisToPlayerOnLeftEffect", toSerializedTranslation("error.behaviorError", { error: "Target player is not valid for giveThisToPlayerOnLeftEffect"}));
+        // A copy of a loot card (e.g. played with Strange Marble; copies can't be discarded) ceases to exist as it
+        // leaves the stack (Rulebook, Copying a Loot): there is no card to give.
+        if (!data.it.canBeDiscarded)
+            return false;
         if (!game.decks.loot.getFromDiscard(data.it)) {
             if (game.cardHandler.movedSincePlayed(data.it)) return false; // e.g. put back into a hand by Hallowed Ground
             data.it.afterEffect = "discardNextTime"; // still resolving: it goes to the hand instead of the discard
@@ -4355,6 +4438,13 @@ export function rerollDiceByControllerEffect(game: Game): SyncEffectFunction {
 export function thisBecomeSoulGainItEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
+        // A card that changed zones since is another card (e.g. Experimental Treatment, destroyed as the cost, shuffled
+        // back into the treasure deck and gained again): "this" is gone. It was taken from wherever it was, even a soul.
+        const it = data.it;
+        if (game.players.some(p => p.souls.includes(it) || (p.inPlay as Card[]).includes(it))
+            || game.deckNames.some(name => (game.decks[name].cards as Card[]).includes(it))
+            || (game.shop.cardsOnTop as (Card | undefined)[]).includes(it))
+            return false;
         if(data.it instanceof ItemCard === true || data.it instanceof MonsterCard === true)
             game.obtainCard(data.it.slug, data.it.globalId);
         data.it.soul = 1;

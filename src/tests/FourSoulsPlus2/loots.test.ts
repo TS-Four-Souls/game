@@ -88,6 +88,25 @@ it("fsp2-tape_worm - Each time you miss an attack roll, deal 1 damage to another
         expect(player2.hand.length).toBe(initialP2Hand - 1);
     });
 
+    // The copy chooses its targets as it resolves; its "till end of turn" effect lasts till end of turn.
+    it("fsp2-questionmark_card: a copied \"till end of turn\" effect lasts till end of turn", async () => {
+        const card1 = game.obtainCard("fsp2-questionmark_card") as LootCard;
+        game.cardHandler.addCardToHand(player1, card1);
+        const bloodLust = game.obtainCard("b2-blood_lust") as ItemCard;
+        game.cardHandler.addInPlay(player2, bloodLust);
+        const atk = player1.attackPoints;
+        game.select = async (player: Player, min: number, max: number, options: any[]) => {
+            // the copy chooses its targets as it resolves, among the targets themselves
+            return { selected: [options.find(o => o === player1)], remaining: [] } as any;
+        };
+        await game.actions.playCard(player1, player1.hand.length - 1, [bloodLust]);
+        await game.resolveEntireStack();
+        expect(player1.attackPoints).toBe(atk + 1);
+        await game.endTurn();
+        await game.resolveEntireStack();
+        expect(player1.attackPoints).toBe(atk);
+    });
+
     it("fsp2-the_left_hand - Each time another player dies, you may recharge an item.", async () => {
         const card1 = game.obtainCard("fsp2-the_left_hand") as LootCard;
         game.cardHandler.addCardToHand(player1, card1);
@@ -133,6 +152,32 @@ it("fsp2-tape_worm - Each time you miss an attack roll, deal 1 damage to another
         await game.resolveEntireStack();
         expect(player2.canIActivateThisTurn).toBe(true);
         expect(player2.canIUseLootThisTurn).toBe(true);
+    });
+
+    // Rule 351: the effect of the resolved loot lasts till end of turn even if the card leaves the discard,
+    // and leaving the discard on a later turn doesn't lift another restriction.
+    it("fsp2-get_out_of_jail_card: the restriction stays when the card leaves the discard, and a later one isn't lifted", async () => {
+        const card1 = game.obtainCard("fsp2-get_out_of_jail_card") as LootCard;
+        game.cardHandler.addCardToHand(player1, card1);
+        await game.actions.playCard(player1, player1.hand.length - 1, []);
+        await game.actions.resolveStack();
+        await game.endTurn();
+        await game.resolveEntireStack();
+        // Player 2's turn: player 1 is restricted by another effect, then the card leaves the discard.
+        player1.addToCanIActivateThisTurn(1);
+        player1.addToCanIUseLootThisTurn(1);
+        card1.cleanup(); // as when it leaves the discard
+        expect(player1.canIActivateThisTurn).toBe(false);
+        expect(player1.canIUseLootThisTurn).toBe(false);
+        await game.endTurn();
+        await game.resolveEntireStack();
+        // Player 1's turn again: played again, it leaves the discard during the turn.
+        game.cardHandler.addCardToHand(player1, card1);
+        await game.actions.playCard(player1, player1.hand.length - 1, []);
+        await game.actions.resolveStack();
+        card1.cleanup();
+        expect(player2.canIActivateThisTurn).toBe(false);
+        expect(player2.canIUseLootThisTurn).toBe(false);
     });
 
     it("fsp2-perthro - Reroll an item.", async () => {

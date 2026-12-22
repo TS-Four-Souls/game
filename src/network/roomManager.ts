@@ -179,12 +179,18 @@ class RoomManager {
     if (!bugReport && room.game.turnHandler.round < 4) return;
 
     try {
-      let logs = JSON.stringify(game.log, null, 2);
-
-      // Anonymize player names
-      for (const [index, player] of game.players.entries()) {
-        logs = logs.replaceAll(`"${player.id}`, `"p${index}`);
-      }
+      // Anonymize player names: replace the values that are a player's name. (Replacing text in
+      // the JSON would also hit keys and other values starting with a name, e.g. a player "t"
+      // turned every "type" key into "p0ype".)
+      const anonymous = new Map(
+        game.players.map((player, index) => [player.id, `p${index}`]),
+      );
+      const logs = JSON.stringify(
+        game.log,
+        (_key, value) =>
+          typeof value === "string" ? (anonymous.get(value) ?? value) : value,
+        2,
+      );
 
       // Save logs to file
       const fileName = `${roomId}_${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
