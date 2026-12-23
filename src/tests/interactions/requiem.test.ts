@@ -189,6 +189,6 @@ describe("Requiem interactions", () => {
         for (let i = 0; i < 8 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
         expect(game.stack.elements).not.toContain(redirect!);
         expect(player1.souls).toContain(mob);
-        expect(player2.totalSouls).toBe(0);
+        expect(player2!.totalSouls).toBe(0);
     });
 });

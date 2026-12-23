@@ -5,6 +5,8 @@ export const extensionsAvailable = {
   "fsp2-": "Four Souls 2+",
   "r-": "Requiem",
   "g2-": "Gold Box",
+  "box-": "The Unboxing of Isaac",
+  "rwz-": "Requiem Warp Zone",
 };
 
 export enum EmoteType {
