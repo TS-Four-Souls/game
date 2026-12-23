@@ -690,6 +690,14 @@ describe("Requiem Loots ", () => {
             expect(player2.hand.length).toBe(1); // drew at the begining of their turn.
         });
     
+        it("keepers_sack is an eternal treasure (printed -ETERNAL-)", () => {
+            const item = game.obtainCard("r-keepers_sack") as TreasureCard;
+            expect(item).toBeDefined();
+            expect(item.type).toBe("treasure");
+            expect(item.eternal).toBe(true);
+            expect(item.isEternal()).toBe(true);
+        });
+
         it("keepers_box", async () => {
             let item = game.obtainCard("r-keepers_box") as ItemCard;
             expect(item).toBeDefined();

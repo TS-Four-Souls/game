@@ -160,4 +160,35 @@ describe("Requiem interactions", () => {
         expect(player1.souls).toContain(mob);
         expect(player2.totalSouls + player3.totalSouls).toBe(0);
     });
+
+    // Prod report: The Fettered killed Charmed Monstro and cancelled its redirect with Dead Weight; nobody got the soul.
+    it("charmed_monstro: The Fettered cancels the redirect with Dead Weight and gains the soul", async () => {
+        const { game, player1, player2 } = await setupTestGame({
+            characters: ["r-the_fettered", "b2-samson"],
+            monsters: ["b2-fly", "b2-fatty"],
+            monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"],
+            treasureDeck: ["b2-blank_card", "b2-boomerang", "b2-lucky_foot"],
+            bonusSouls: [],
+            playerCount: 2,
+        });
+        game.resetStack();
+        game.resetCallbacks();
+        const deadWeight = player1.inPlay.find(c => c.slug === "r-dead_weight")!;
+        expect(deadWeight).toBeDefined();
+        deadWeight.charged = true; // recharged at the end of a previous turn
+        const mob = game.obtainCard("r-charmed_monstro") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, mob);
+        game.entityHandler.kill(player1, game.monsters[0]!, { card: mob, visualEffectBox: undefined });
+        let redirect: EffectOnStack | undefined;
+        for (let i = 0; i < 6 && !redirect && !game.stack.isEmpty(); i++) {
+            redirect = game.stack.elements.find(e => e instanceof EffectOnStack && e.data.it === mob) as EffectOnStack | undefined;
+            if (!redirect) await game.actions.resolveStack();
+        }
+        expect(redirect).toBeDefined();
+        await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(deadWeight), [redirect]);
+        for (let i = 0; i < 8 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(game.stack.elements).not.toContain(redirect!);
+        expect(player1.souls).toContain(mob);
+        expect(player2.totalSouls).toBe(0);
+    });
 });

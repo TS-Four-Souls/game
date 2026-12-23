@@ -655,6 +655,40 @@ describe("Requiem Rooms", () => {
     });
 
 
+    // Prod report: "Gus (Room) gives no soul". Killed in combat, it gives its soul to the active player, who always
+    // receives the rewards "regardless of who actually killed it" (extended rules, monster rewards).
+    for (const killer of ["active player", "non-active player (forced attack roll)"] as const)
+        it(`gus killed in combat by the ${killer} gives its soul to the active player`, async () => {
+            game.resetStack();
+            const room = game.obtainCard("r-gus") as RoomCard;
+            game.rooms?.forceRoomAtSlot(0, room);
+            await game.actions.resolveStack();
+            const gus = game.animatedList.all.find((e) => e.card === room)!;
+            expect(gus).toBeDefined();
+            game.entityHandler.takeDamage(gus, { card: room, visualEffectBox: undefined }, gus.currentHealthPoints - 1);
+            for (let i = 0; i < 5 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+            expect(gus.currentHealthPoints).toBe(1);
+
+            // The declaration roll: 1-3, player2 doesn't attack (active player kills it); 4-6, player2 must make attack rolls.
+            game.random = () => (killer === "active player" ? 0.01 : 0.99);
+            game.actions.declareAttack(player1);
+            game.actions.declareAttackOnEntity(player1, gus);
+            for (let i = 0; i < 5 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+            // The active player's roll hits (6) or misses (1) so that player2's forced roll (6) kills it.
+            game.random = () => (killer === "active player" ? 0.99 : 0.01);
+            game.actions.attackRoll(player1);
+            for (let i = 0; i < 20 && !game.stack.isEmpty() && game.rooms!.activeRooms.includes(room); i++) {
+                await game.actions.resolveStack();
+                game.random = () => 0.99;
+            }
+            expect(game.rooms!.activeRooms).not.toContain(room);
+            const death = game.history.filter((h: any) => h.type === "death").at(-1) as any;
+            expect(death?.from?.nameKey?.interpolates?.content).toBe(killer === "active player" ? player1.id : player2.id);
+            expect(player1.souls).toContain(room);
+            expect(player1.totalSouls).toBe(1);
+            expect(player2.totalSouls).toBe(0);
+        });
+
     it("haunted", async () => {
         game.resetStack();
         const room = game.obtainCard("r-haunted") as RoomCard;

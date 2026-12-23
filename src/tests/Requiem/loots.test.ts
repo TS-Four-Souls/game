@@ -40,6 +40,29 @@ describe("Requiem Loots ", () => {
         expect(player1.coins).toBe(1);
     });
 
+    // Prod report: Magic Marker on The Empress being played, to make "+1 to dice rolls" +2, still gave +1 to dice rolls.
+    for (const [changed, occurrence, atkGain, diceGain] of [["dice rolls", 1, 1, 2], ["[ATK]", 0, 2, 1]] as const) {
+        it(`magic_marker on b2-iii_the_empress being played: its ${changed} number made 2 gives +${atkGain} [ATK] and +${diceGain} to dice rolls`, async () => {
+            const empress = game.obtainCard("b2-iii_the_empress") as LootCard; // "They gain +1 [ATK] and +1 to dice rolls till end of turn."
+            const marker = game.obtainCard("r-magic_marker") as LootCard;
+            game.cardHandler.addCardToHand(player1, empress);
+            game.cardHandler.addCardToHand(player1, marker);
+            player1.remainingLootPlay = 2;
+            game.select = async (_p: Player, _min: number, _max: number, options: any[]) => {
+                const choice = typeof options[0] === "number" ? 2 : options.find((o: any) => o.occurrenceIndex === occurrence);
+                return { selected: [choice], remaining: options.filter(o => o !== choice) };
+            };
+            const [atk, dice] = [game.entityHandler.getAttack(player1), player1.diceModifier];
+            game.actions.playCard(player1, player1.hand.cards.indexOf(empress), [player1]);
+            game.actions.playCard(player1, player1.hand.cards.indexOf(marker), [game.stack.peek()!]);
+            await game.resolveEntireStack();
+            expect(empress.effectOutcomes[0]).toBe(occurrence === 1
+                ? "Choose a player.\nThey gain +1 [ATK] and +2 to dice rolls till end of turn."
+                : "Choose a player.\nThey gain +2 [ATK] and +1 to dice rolls till end of turn.");
+            expect([game.entityHandler.getAttack(player1) - atk, player1.diceModifier - dice]).toEqual([atkGain, diceGain]);
+        });
+    }
+
     it("magic_marker (item card)", async () => {
         let loot = game.obtainCard("r-magic_marker") as LootCard;
         game.cardHandler.addCardToHand(player1, loot);

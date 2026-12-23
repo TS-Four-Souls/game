@@ -258,3 +258,36 @@ describe("copy interactions", () => {
         expect(listenerCount("on:soul:removed")).toBe(removedListeners - 1);
     });
 });
+
+// Prod report: monsters kept +2 [DC] on every player's turn. The Capricious' Glitch had gained The Wiz's abilities
+// ("Monsters have +1 [DC] on your turn.") as its turn started: the +1 was given on gaining them and again on
+// on:turn:start, but taken off once at the end of the turn.
+it("r-glitch gaining fsp2-the_wiz's abilities as its turn starts: monsters have +1 [DC] on that turn only", async () => {
+    const s = await setupTestGame({ characters: ["r-the_capricious", "b2-lilith"], monsters: ["b2-fly", "b2-fatty"],
+        treasureDeck: ["b2-no", "fsp2-the_wiz"] });
+    game = s.game;
+    player1 = s.player1;
+    player2 = s.player2!;
+    game.shop.flush();
+    const wiz = game.shop.itemsInShop.find(c => c?.slug === "fsp2-the_wiz");
+    expect(wiz).toBeDefined();
+    game.select = (async (_player: Player, _min: number, _max: number, options: any[]) => {
+        const choice = options.includes(wiz) ? wiz : options[0];
+        return { selected: [choice], remaining: options.filter(o => o !== choice) };
+    }) as any;
+    const fatty = game.encounters.monsters.find(m => m.card.slug === "b2-fatty")!;
+    const dc = fatty.evasion - game.encounters.dcModifier;
+    await drain();
+    // From a turn of player1 that starts with Glitch choosing The Wiz.
+    if (game.currentPlayer === player1)
+        await nextTurn();
+    await nextTurn();
+    for (let round = 0; round < 3; round++) {
+        expect(game.currentPlayer).toBe(player1);
+        expect(fatty.evasion).toBe(dc + 1);
+        await nextTurn();
+        expect(game.currentPlayer).toBe(player2);
+        expect(fatty.evasion).toBe(dc);
+        await nextTurn();
+    }
+});
