@@ -3,7 +3,7 @@ import { MonsterCard, TreasureCard } from "@/models/cards";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Game } from "../models/game";
 import { Player } from "../models/entities/player";
-import { DiceRoll } from "../models/stackElement";
+import { DiceRoll, LootCardEffect } from "../models/stackElement";
 import { setupStandardTestGame, setupTestGame } from "./testHelpers";
 
 describe("Loot Card", () => {
@@ -1912,6 +1912,29 @@ describe("Loot Cards - 3 players tests", () => {
         expect(player1.totalSouls).toBe(1);
         expect(player2.totalSouls).toBe(1);
         expect(player3.totalSouls).toBe(0);
+    });
+
+    // Bug: a loot played without targets whose only selector has a single option stored that option alone
+    // instead of [option]; serializing the stack element (e.g. for The Real Left Hand's targets) then threw.
+    it("b2-xx_judgement: played without targets, the only valid target is stored as a list", async () => {
+
+        const judgement = game.decks["loot"]!.getCardFromSlug("b2-xx_judgement");
+        player1.hand.addToHand(judgement!);
+
+        // player1 alone has the most souls: the only valid target
+        const s1 = game.decks["loot"]!.draw()!; s1.soul = 2; game.cardHandler.addSoul(player1, s1);
+        const s2 = game.decks["loot"]!.draw()!; s2.soul = 1; game.cardHandler.addSoul(player1, s2);
+        const s3 = game.decks["loot"]!.draw()!; s3.soul = 1; game.cardHandler.addSoul(player2, s3);
+
+        game.actions.playCard(player1, 0);
+        const played = game.stack.peek() as LootCardEffect;
+        expect(played).toBeInstanceOf(LootCardEffect);
+        expect(played.targets).toEqual([player1]);
+        expect(() => played.json).not.toThrow();
+        await game.actions.resolveStack();
+        expect(game.stack.isEmpty()).toBe(true);
+        expect(player1.totalSouls).toBe(1);
+        expect(player2.totalSouls).toBe(1);
     });
 
     it("b2-xx_judgement: issuer with most souls destroys one of their souls invalid target", async () => {

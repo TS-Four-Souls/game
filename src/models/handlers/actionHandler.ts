@@ -462,7 +462,7 @@ export class ActionHandler {
       if (targets.length === 0 && card.trinket === false) {
         if (playedCard.getTargetSelectors().length === 1)
           if (playedCard.getTargetSelectors()[0]?.selector(player, playedCard).length === 1)
-            targets = playedCard.getTargetSelectors()[0]!.selector(player, playedCard)[0];
+            targets = [playedCard.getTargetSelectors()[0]!.selector(player, playedCard)[0]];
       }
       // The cost to play the card is paid before it goes on the stack, and stays paid if it is cancelled.
       const paidTargets = playedCard.payPlayCost(player, targets);
