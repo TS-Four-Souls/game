@@ -180,17 +180,17 @@ describe("Starting counters", () => {
         const cat = inPlay(player1, "b2-the_dead_cat");
         game.cardHandler.addToCounter(player1, cat, "normal", -9);
         const clay = inPlay(player2, "b2-modeling_clay");
-        // Counters already on the Clay stay on it (same object): it has those plus the starting ones.
+        // Counters already on the Clay are replaced: "starts with X" sets the count to X.
         game.cardHandler.addToCounter(player2, clay, "normal", 1);
         game.cardHandler.recharge(clay);
         await game.activateItem(player2, clay, [cat], "tap");
         await drain();
         expect(clay.slug).toBe("b2-the_dead_cat");
-        expect(clay.counters.value("normal")).toBe(10);
+        expect(clay.counters.value("normal")).toBe(9);
         expect(cat.counters.value("normal")).toBe(0);
 
         // The copy changes control: no new counters.
-        game.cardHandler.addToCounter(player2, clay, "normal", -10);
+        game.cardHandler.addToCounter(player2, clay, "normal", -9);
         game.cardHandler.give(player2, player1, clay);
         expect(clay.slug).toBe("b2-the_dead_cat");
         expect(clay.counters.value("normal")).toBe(0);
