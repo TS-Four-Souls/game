@@ -212,9 +212,24 @@ These are only bounds to reject bad data, not balance rules.
 | Upload rate | 10 uploads of a **whole set file** per connection per minute | It counts whole set files, not cards: 300 cards are 2–3 uploads, done in seconds. The limit only stops loops and abuse, and leaves room to re-upload after fixing validation errors. Re-encoding images is the expensive step |
 | Parallel uploads processed | 2 | Process uploads in a small queue so they never block game rooms |
 
-**Prerequisite: parsing without a game.** `effectParser(s, game, …)` needs a live `Game` today.
-Add a dry-run mode, either a minimal stub `Game` or a split between "parse to structure" and
-"bind to game", so that validation needs no running game.
+### 3.2 How it is done (M3)
+`validateCustomSet(manifest)` in `src/models/customSets.ts` returns the engine JSON of the cards,
+or the issues:
+- **Conversion**: `customCardToEngineJson`. The card's `count` becomes `defaultCount`, which the
+  parameters screen uses as the default number of copies.
+- **Dry run**: no special parser is needed. A bare `new Game()` (no players) is enough: all 905
+  official cards build and parse that way in ~100 ms. Each custom card is built and parsed with
+  `attachEffectsToCard(card, true, strict)`. The `strict` option makes a passive ability that
+  can't be parsed throw, where a game only logs it and skips it. When a card fails, each ability
+  is parsed on its own, to point at the failing ones.
+- **Boxes**: exactly `Card.textRegionCount` boxes per declared language (one per region, a
+  "roll-" or "choose one-" ability has one per line). Official cards don't follow this exactly
+  (276 have one extra box for printed text that isn't an ability, and 13 have fewer boxes than
+  regions, which looks like a data bug), but custom boxes are all placed by the author.
+- **Names**: an English name equal to an official card's name (ignoring case) is refused. The
+  engine recognizes a few cards by name ("Pills!", "The Bloat", "Cube Of Meat", the default
+  counts of the cent cards).
+- Reserved slugs need no check: the `custom-` prefix already makes collisions impossible.
 
 ---
 
@@ -389,7 +404,7 @@ Option A in detail:
 |---|---|---|---|
 | M1 ✅ | Groundwork | `CardOrigin.Custom`, shared schema, custom set format, slug rules. Done: `src/shared/customCards.ts` (copied to `front-astro/src/shared/`), `src/tests/customCards.test.ts` | — |
 | M2 ✅ | Card list per room | `GameParameters.cards` / `setCards`, remove global `CARDS`, tests still pass | M1 |
-| M3 | Dry-run parser | Parse without a live `Game`, validation pipeline (§3) | M2 |
+| M3 ✅ | Validation | Conversion to engine JSON, dry-run parse in a throwaway game, box count, official names (§3.2) | M2 |
 | M4 | Upload flow | Network messages, custom set step, parameters screen, server image relay, catalogue viewer | M2, M3 |
 | M5 | Reload | Hash in logs, ask for the set on reload | M4 |
 | M6 | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI | M3 |

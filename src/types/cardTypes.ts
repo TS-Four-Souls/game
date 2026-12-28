@@ -129,6 +129,8 @@ export type Card = CardMeta & OutsideCard & EternalCard & {
   quote?: string;
   flip?: FlipData;
   minimumPlayers: number;
+  /** Default number of copies on the parameters screen (custom cards). Official cards count their identical copies instead. */
+  defaultCount?: number;
 };
 
 /* Card types */

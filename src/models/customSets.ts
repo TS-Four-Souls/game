@@ -1,0 +1,145 @@
+/**
+ * Custom set validation (CUSTOM_CARDS_PLAN.md §3, milestone M3).
+ *
+ * Takes a manifest that passed the shared schema (src/shared/customCards.ts) and checks it against the
+ * engine itself, so that a custom card the engine can't run is refused before any game starts:
+ * cards are built and their abilities parsed exactly as in a real game, in a throwaway game.
+ */
+import { createCardFromJson, type Card } from "@/models/cards";
+import { Game } from "@/models/game";
+import { BASE_CARDS } from "@/models/handlers/cardHandler";
+import {
+  customCardSlug,
+  type CustomCard,
+  type CustomSetIssue,
+  type CustomSetManifest,
+} from "@/shared/customCards";
+import { CardOrigin, CardType, type GenericCardType } from "@/types/cardTypes";
+
+/** Engine JSON of a custom card. Image URLs are filled in when the set is attached to a room (M4). */
+export function customCardToEngineJson(setId: string, card: CustomCard): GenericCardType {
+  const en = card.i18n.en!;
+  const common = {
+    slug: customCardSlug(setId, card.id),
+    origin: CardOrigin.Custom,
+    name: en.name,
+    ...(en.quote !== undefined ? { quote: en.quote } : {}),
+    effectOutcome: [...card.effectOutcome],
+    front: "",
+    back: "",
+    minimumPlayers: card.minimumPlayers,
+    defaultCount: card.count,
+  };
+  switch (card.type) {
+    case "character":
+      return {
+        ...common,
+        type: CardType.Character,
+        stats: { ...card.stats },
+        ...(card.guppy ? { guppy: true as const } : {}),
+        ...(card.eternalCard !== undefined
+          ? { eternalCard: { type: CardType.Eternal, origin: CardOrigin.Custom, slug: customCardSlug(setId, card.eternalCard) } }
+          : {}),
+      };
+    case "eternal":
+      return { ...common, type: CardType.Eternal, ...(card.guppy ? { guppy: true as const } : {}) };
+    case "treasure":
+      return {
+        ...common,
+        type: CardType.Treasure,
+        subtype: card.subtype,
+        ...(card.guppy ? { guppy: true as const } : {}),
+        ...(card.rewards !== undefined ? { rewards: { ...card.rewards } } : {}),
+      } as GenericCardType;
+    case "loot":
+      return {
+        ...common,
+        type: CardType.Loot,
+        ...(card.guppy ? { guppy: true as const } : {}),
+        ...(card.trinket ? { trinket: true as const } : {}),
+      };
+    case "monster":
+      return {
+        ...common,
+        type: CardType.Monster,
+        subtype: card.subtype,
+        ...(card.stats !== undefined ? { stats: { ...card.stats } } : {}),
+        ...(card.rewards !== undefined ? { rewards: { ...card.rewards } } : {}),
+        ...(card.indomitable ? { indomitable: true as const } : {}),
+      } as GenericCardType;
+    case "room":
+      return { ...common, type: CardType.Room, guppy: false };
+  }
+}
+
+const normalizeName = (name: string): string => name.trim().toLowerCase();
+
+const officialNamesCache = new WeakMap<readonly GenericCardType[], Set<string>>();
+/** Names the engine may recognize a card by (e.g. "Pills!", "The Bloat"): custom cards can't take them. */
+function officialNames(baseCards: readonly GenericCardType[]): Set<string> {
+  let names = officialNamesCache.get(baseCards);
+  if (names === undefined) {
+    names = new Set(baseCards.flatMap((c) => [c.name, c.flip?.name]).filter((n): n is string => !!n).map(normalizeName));
+    officialNamesCache.set(baseCards, names);
+  }
+  return names;
+}
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** Builds the card and parses all its abilities, as in a game. Returns the card, or the error. */
+function buildAndParse(game: Game, json: GenericCardType): { card: Card } | { error: string } {
+  try {
+    const card = createCardFromJson(-1, -1, json);
+    game.cardHandler.attachEffectsToCard(card, true, true);
+    return { card };
+  } catch (error) {
+    return { error: errorMessage(error) };
+  }
+}
+
+/**
+ * Checks a custom set against the engine and converts it to engine JSON.
+ * One issue per problem, grouped by card, so an author can fix everything at once.
+ */
+export function validateCustomSet(
+  manifest: CustomSetManifest,
+  baseCards: readonly GenericCardType[] = BASE_CARDS,
+): { success: true; cards: GenericCardType[] } | { success: false; issues: CustomSetIssue[] } {
+  const issues: CustomSetIssue[] = [];
+  const cards: GenericCardType[] = [];
+  const names = officialNames(baseCards);
+  // Parsing only needs a game to build effects with: nothing of it is kept.
+  const game = new Game(`custom-set-validation-${manifest.id}`);
+
+  for (const custom of manifest.cards) {
+    const issue = (path: string, message: string) => issues.push({ cardId: custom.id, path, message });
+    const json = customCardToEngineJson(manifest.id, custom);
+    cards.push(json);
+
+    if (names.has(normalizeName(json.name)))
+      issue("i18n.en.name", `"${json.name}" is the name of an official card. Choose another name.`);
+
+    const built = buildAndParse(game, json);
+    if ("error" in built) {
+      // Find which abilities fail on their own, to point at them. If none does, the problem is in how they combine.
+      const failing = json.effectOutcome!.flatMap((line, index) => {
+        const alone = buildAndParse(game, { ...json, effectOutcome: [line] });
+        return "error" in alone ? [{ index, error: alone.error }] : [];
+      });
+      if (failing.length === 0) issue("effectOutcome", built.error);
+      for (const { index, error } of failing) issue(`effectOutcome.${index}`, error);
+      continue; // Without the card, its text regions are unknown.
+    }
+
+    // The client highlights box i for text region i: the author places exactly one box per region.
+    const regions = built.card.textRegionCount;
+    for (const lang of manifest.languages) {
+      const boxes = custom.boxes[lang]?.length ?? 0;
+      if (boxes !== regions)
+        issue(`boxes.${lang}`, `Expected ${regions} box${regions === 1 ? "" : "es"}, one per text region ("roll-" and "choose one-" abilities have one per line), but got ${boxes}.`);
+    }
+  }
+
+  return issues.length === 0 ? { success: true, cards } : { success: false, issues };
+}

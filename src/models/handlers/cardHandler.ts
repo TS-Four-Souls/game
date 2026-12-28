@@ -1353,8 +1353,9 @@ export class CardHandler {
    * Parses and attaches all effects from a card's effect outcomes.
    * @param card - The card to attach effects to
    * @param attachFlip - Whether to attach flip effects. Set to false only by parsing flipped cards.
+   * @param strict - Throw when a passive ability can't be parsed, instead of skipping it (custom set validation).
    */
-  attachEffectsToCard(card: Card, force: boolean = false): void {
+  attachEffectsToCard(card: Card, force: boolean = false, strict: boolean = false): void {
     if (!force && this._effectsAttached.has(card))
       return;
     const flipped = card.flipped;
@@ -1418,6 +1419,8 @@ export class CardHandler {
         const parsed = syncEffectParser(outcome, this.game);
         if(parsed === null)
         {
+          if (strict)
+            throw new GameError(`Could not parse effect: "${outcome}"`, toSerializedTranslation("error.parsingError", {error: `Could not parse effect: "${outcome}"`}));
           console.log(`Effect parsing failed for card ${card.name} (slug: ${card.slug}) with outcome: ${outcome}`);
           return;
         }

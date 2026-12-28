@@ -266,6 +266,11 @@ class Card {
     get effectOutcomes(): string[] {
         return this._effectOutcomes;
     }
+    /** Number of text regions the client highlights (one box each): a "roll-" or "choose one-" ability has one per line. */
+    get textRegionCount(): number {
+        const ends = this._separatorIds.flat().map((range) => range.endIndex);
+        return ends.length === 0 ? 0 : Math.max(...ends) + 1;
+    }
     set effectOutcomes(outcomes: string[]) {
         this._effectOutcomes = outcomes;
         // The effect boxes follow the text (e.g. a flipped card): stale ones make its "choose one-" options unmatchable.

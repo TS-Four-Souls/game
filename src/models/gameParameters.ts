@@ -189,6 +189,7 @@ class DeckParameter {
         default:
           break;
       }
+      if (c.card.json.defaultCount !== undefined) count = c.card.json.defaultCount;
       this._cards.push({
         card: c.card,
         param: new NumericGameParameter(0, count, 100, () => {}),
