@@ -19,6 +19,8 @@ export enum CardOrigin {
   BaseGameV2 = "b2",
   PlusV2 = "fsp2",
   Requiem = "r",
+  /** Player-made cards, from a custom set uploaded to a room (see src/shared/customCards.ts). */
+  Custom = "custom",
 }
 
 export enum TreasureCardSubtype {
