@@ -925,12 +925,36 @@ export function parseTheActivePlayerEffect(s: string, game: Game, nr: NumberRobu
 function parseStandardEffect(s: string, game: Game, nr: NumberRobustString, selectionOnResolve: boolean, youMayEffectHanging: boolean[]): ParsedEffect | null {
     const syncStandardEffect = parseStandardSyncEffect(s, game, nr, selectionOnResolve, youMayEffectHanging);
     if(syncStandardEffect !== null)
-        return syncStandardEffect;
+        return inSelectionMode(syncStandardEffect, game, selectionOnResolve);
     const asyncStandardEffect = parseStandardASyncEffect(s, game, nr, selectionOnResolve, youMayEffectHanging);
     if(asyncStandardEffect !== null)
-        return asyncStandardEffect;
+        return inSelectionMode(asyncStandardEffect, game, selectionOnResolve);
     return null;
     }
+
+/**
+ * Effects whose function reads the targets chosen as the ability is put on the stack (`data.next`), see
+ * `targetsOnActivation`.
+ */
+const TARGETS_ON_ACTIVATION = new WeakSet<ParsedEffect>();
+
+/**
+ * Marks an effect whose function reads the targets chosen as the ability is put on the stack (`data.next`), and doesn't
+ * choose them itself as it resolves. Parsed with selection on resolve (a triggered ability, an event, a roll's result,
+ * "you may"), nothing chooses them: `inSelectionMode` then has them chosen as it resolves, so that each effect works in
+ * both selection modes (the selection-mode audit, CUSTOM_CARDS_PLAN.md §4.2, scripts/effectAudit.ts).
+ */
+function targetsOnActivation<T extends ParsedEffect>(parsed: T): T {
+    TARGETS_ON_ACTIVATION.add(parsed);
+    return parsed;
+}
+
+/** With selection on resolve, an effect marked by `targetsOnActivation` has its targets chosen as it resolves. */
+function inSelectionMode(parsed: ParsedEffect, game: Game, selectionOnResolve: boolean): ParsedEffect {
+    if (!selectionOnResolve || !TARGETS_ON_ACTIVATION.has(parsed))
+        return parsed;
+    return { effectFunction: active.selectTargetsOnResolveEffect(game, parsed), targetSelectors: noTargets };
+}
 
 function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString, selectionOnResolve: boolean, youMayEffectHanging: boolean[]): ParsedEffect | null {
     // Number-robust parsing for standard effects.
@@ -943,10 +967,10 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "ambush":
             return logic.noTargetEffect(active.ambushEffect(game));
         case "copy a non-trinket, non-ambush loot being played":
-            return {effectFunction: active.copyNonTrinketNonAmbushLootOnStackEffect(game), targetSelectors: selectLootOnStack(game, 1, 1, false, false)};
+            return targetsOnActivation({effectFunction: active.copyNonTrinketNonAmbushLootOnStackEffect(game), targetSelectors: selectLootOnStack(game, 1, 1, false, false)});
         case "force a player to discard x loot card":
         case "force a player to discard x loot cards":
-            return { effectFunction: active.discardNLootCardsEffect(nr.nextNumber(), game, true, "next"), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.discardNLootCardsEffect(nr.nextNumber(), game, true, "next"), targetSelectors: selectPlayer(game) });
         case "discard a loot card":
             return logic.noTargetEffect(active.discardNLootCardsEffect(1, game, true));
         case "deal x damage divided as you choose to any number of monsters or players, where x is the number of loot cards discarded to play this":
@@ -969,13 +993,13 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "then if this has x+ counters, remove all counters from this and deal x damage to a player or monster":
             return logic.noTargetEffect(active.removeCounterAndDamageIfAboveX(game, nr.nextNumber(), nr.nextNumber()));
         case "change a number in the effect text of a card in play or loot being played by x till end of turn. the number can't go below x or above x":
-            return { effectFunction: active.changeNumberInEffectTextEffect(game, nr.nextNumber(), nr.nextNumber(), nr.nextNumber()), targetSelectors: selectCardInPlayOrLootBeingPlayed(game) };
+            return targetsOnActivation({ effectFunction: active.changeNumberInEffectTextEffect(game, nr.nextNumber(), nr.nextNumber(), nr.nextNumber()), targetSelectors: selectCardInPlayOrLootBeingPlayed(game) });
         case "choose a shop item. other players may bid ¢ for it, starting at x or more ¢. in turn order, other players may top the high bid. bidding ends when the high bid stands. the high bidder pays you the number of ¢ they bid and steals the chosen item":
-            return { effectFunction: active.shopItemAuctionEffect(game, nr.nextNumber()), targetSelectors: selectShopItem(game) };
+            return targetsOnActivation({ effectFunction: active.shopItemAuctionEffect(game, nr.nextNumber()), targetSelectors: selectShopItem(game) });
         case "choose a player. you must make an additional attack against them. they have x+ [dc] for the attack.\nwhen that player dies this turn, they give the active player the item they would destroy for the death penalty":
             return logic.noTargetEffect(passive.extraAttackAndDeathTriggerEffect(game, nr.nextNumber()));
         case "choose a dice roll. its controller rerolls it, but rolls x dice instead. they choose another player. that player chooses one of the rolls as the result":
-            return { effectFunction: active.rerollDiceRollXEffect(game, nr.nextNumber()), targetSelectors: selectRoll(game) };
+            return targetsOnActivation({ effectFunction: active.rerollDiceRollXEffect(game, nr.nextNumber()), targetSelectors: selectRoll(game) });
         case "deal x damage to another monster or player": 
             // It is used in "Each time you deal combat damage, deal x damage to another monster or player."
             // "another monster or player." is handled as "not engaged in combat monster or player, or yourself."
@@ -1002,7 +1026,7 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "you may put a room or monster not being attacked into discard":
             return logic.noTargetEffect(active.putRoomOrMonsterIntoDiscardEffect(game, true));
         case "choose a monster being attacked. heal that monster to full [hp] , then deal damage equal to the number of [hp] healed in this way to another monster. if it's not your turn, cancel the attack and the active player may make an additional attack this turn":
-            return {effectFunction: active.healMonsterThenDamageAnotherEffect(game), targetSelectors: selectMonsterBeingAttacked(game) };
+            return targetsOnActivation({effectFunction: active.healMonsterThenDamageAnotherEffect(game), targetSelectors: selectMonsterBeingAttacked(game) });
         case "then put x cards from your hand on top of the loot deck in any order":
             return logic.noTargetEffect(active.putXCardFromYourHandOnTopOfLootDeck(game, nr.nextNumber()));
         case "reveal cards from the top of the monster deck till you reveal x boss cards. put them in one or more monster slots not being attacked and the rest into discard. the active player must make an additional attack on one of them this turn":
@@ -1029,7 +1053,7 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
             return logic.noTargetEffect(active.eachOtherPlayerMayGainCoinEffect(game, nr.nextNumber(), nr.nextNumber(), nr.nextNumber()));
         case "choose up to x non-event monster cards in discard. put them in one or more monster slots not being attacked":
             const numberToPut = nr.nextNumber();
-            return { effectFunction: active.putMonstersFromDiscardIntoSlotsEffect(game, numberToPut), targetSelectors: selectXCardsFromDiscard(game, "monster", 0, numberToPut, (card) => card instanceof MonsterCard && !card.isEvent) };
+            return targetsOnActivation({ effectFunction: active.putMonstersFromDiscardIntoSlotsEffect(game, numberToPut), targetSelectors: selectXCardsFromDiscard(game, "monster", 0, numberToPut, (card) => card instanceof MonsterCard && !card.isEvent) });
         case "give this to another player":
         case "give this card to another player":
             return logic.noTargetEffect(active.giveThisToAnotherPlayerEffect(game, selectionOnResolve));
@@ -1045,9 +1069,9 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
             return logic.noTargetEffect(active.eachOtherPlayerLootsGivesYouOneEffect(game, nr.nextNumber()));
         case "look at the top x cards of the room or monster deck. you may put one of those in a slot and the rest back. this can't be activated during an attack":
             // No target during an attack: it can't be activated then.
-            return { effectFunction: active.lookAtTopXPut1InSlotEffect(game, nr.nextNumber()), targetSelectors: selectDeck(game, 1, 1, (name) => ["room", "monster"].includes(name) && game.entitiesInCombat.length === 0) };
+            return targetsOnActivation({ effectFunction: active.lookAtTopXPut1InSlotEffect(game, nr.nextNumber()), targetSelectors: selectDeck(game, 1, 1, (name) => ["room", "monster"].includes(name) && game.entitiesInCombat.length === 0) });
         case "put a non-event monster card in discard in a monster slot not being attacked":
-            return { effectFunction: active.putMonstersFromDiscardIntoSlotsEffect(game, 1), targetSelectors: selectXCardsFromDiscard(game, "monster", 1, 1, (card) => card instanceof MonsterCard && !card.isEvent) };
+            return targetsOnActivation({ effectFunction: active.putMonstersFromDiscardIntoSlotsEffect(game, 1), targetSelectors: selectXCardsFromDiscard(game, "monster", 1, 1, (card) => card instanceof MonsterCard && !card.isEvent) });
         case "choose a shop item. this gains the abilities of that item till end of turn":
             return { effectFunction: passive.gainAbilitiesUntilEffect(game, "till:turn:end", selectShopItem(game)[0]!, false), targetSelectors: selectShopItem(game) };
         case "choose a shop item. this gains the abilities of that item till the start of your next turn. recharge this":
@@ -1055,7 +1079,7 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "they give you a loot card. reveal it":
             return logic.noTargetEffect(active.playerGivesLootCardEffect(game, true, true));
         case "choose a player. they give you a loot card":
-            return {effectFunction: active.playerGivesLootCardEffect(game, false, false), targetSelectors: selectPlayer(game)};
+            return targetsOnActivation({effectFunction: active.playerGivesLootCardEffect(game, false, false), targetSelectors: selectPlayer(game)});
         case "you must play that loot card if able. this doesn't use a loot play":
             return logic.noTargetEffect(active.playForFreeTargetEffect(game));
         case "choose a player or monster":
@@ -1104,7 +1128,7 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
             return logic.noTargetEffect(active.possessAnotherPlayerItemsEffect(game, nr.nextNumber(), allowZero));
         }
         case "choose the player with the most souls or tied for the most. that player destroys a soul they control":
-            return { effectFunction: active.makeAPlayerWithMostSoulsDestroyASoulEffect(game), targetSelectors: selectPlayerWithMostSouls(game) };
+            return targetsOnActivation({ effectFunction: active.makeAPlayerWithMostSoulsDestroyASoulEffect(game), targetSelectors: selectPlayerWithMostSouls(game) });
         case "look at the top card of each deck. you may put any of those cards on the bottom of their deck":
             return logic.noTargetEffect(active.look1EachDeckEffect(game));
         case "each player destroys a soul they control":
@@ -1122,11 +1146,11 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "deactivate an item":
             return { effectFunction: active.deactivateItemEffect(game, selectionOnResolve, youMayEffectHanging), targetSelectors: selectTapItem(game) };
         case "choose a player. that player gives you a loot card":
-            return { effectFunction: active.makePlayerGiveLootCardEffect(game, "player"), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.makePlayerGiveLootCardEffect(game, "player"), targetSelectors: selectPlayer(game) });
         case "put a monster into discard and replace it with the top card of the monster deck":
             return logic.noTargetEffect(active.flushOneMonsterSlotEffect(game, 1));
         case "put a monster not being attacked or a shop item into discard":
-            return {effectFunction: active.discardMonsterOrShopItem(game), targetSelectors: selectMonsterNotAttackedOrShopItem(game)};
+            return targetsOnActivation({effectFunction: active.discardMonsterOrShopItem(game), targetSelectors: selectMonsterNotAttackedOrShopItem(game)});
         case "you may put a monster not being attacked into discard and replace it with the top card of the monster deck":
             return logic.noTargetEffect(active.flushOneMonsterSlotEffect(game, 0));
         case "you may put the top card of the monster deck in a monster slot not being attacked":
@@ -1159,7 +1183,7 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "reroll any number of items you control":
             return logic.noTargetEffect(active.rerollItemEffect(game, selectNonEternalItemYouControl(game), true, true));
         case "choose a character card from outside the game. replace your character with it and your starting item with the chosen card's starting item":
-            return { effectFunction: active.replaceCharacterWithOutsideCardEffect(game), targetSelectors: selectCharacterCardFromOutside(game) };
+            return targetsOnActivation({ effectFunction: active.replaceCharacterWithOutsideCardEffect(game), targetSelectors: selectCharacterCardFromOutside(game) });
         case "you may put a shop item into discard":
             return logic.noTargetEffect(active.discardAnyNumberOfShopItemsEffect(game, 0, 1, "onResolve"));
         case "put a shop item into discard":
@@ -1177,17 +1201,17 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "swap a non-eternal item you control with a non-eternal item they control":
             return { effectFunction: active.swapNonEternalItemsEffect(game, youMayEffectHanging), targetSelectors: [selectNonEternalItemYouControl(game)[0]!, selectAnotherPlayerNonEternalItem(game)[0]!] };
         case "destroy an item. if that item was controlled by a player, they steal an item from the shop":
-            return { effectFunction: active.destroyItemStealFromShopEffect(game, false), targetSelectors: selectNonEternalItemFromAnywhere(game) };
+            return targetsOnActivation({ effectFunction: active.destroyItemStealFromShopEffect(game, false), targetSelectors: selectNonEternalItemFromAnywhere(game) });
         case "destroy an item. if it was controlled by a player, they may steal an item from the shop":
-            return { effectFunction: active.destroyItemStealFromShopEffect(game, true), targetSelectors: selectNonEternalItemFromAnywhere(game) };
+            return targetsOnActivation({ effectFunction: active.destroyItemStealFromShopEffect(game, true), targetSelectors: selectNonEternalItemFromAnywhere(game) });
         case "destroy a soul you control":
             return logic.noTargetEffect(active.destroyOneEffect(game, selectSoulYouControl(game)[0]!, "selectionOnResolve"));
         case "each player votes on an item in play. destroy the item with the most votes. if there is a tie, nothing happens":
             return logic.noTargetEffect(active.eachPlayersVoteToDestroyItemEffect(game));
         case "as you play this, choose an item. this copies one of that item's ↷ abilities":
-            return { effectFunction: active.copyTapAbilityEffect(game), targetSelectors: selectAnyTapItem(game) };
+            return targetsOnActivation({ effectFunction: active.copyTapAbilityEffect(game), targetSelectors: selectAnyTapItem(game) });
         case "this copies a ↷ ability of a non-eternal item":
-            return { effectFunction: active.copyTapAbilityEffect(game), targetSelectors: selectNonEternalTapItem(game) };
+            return targetsOnActivation({ effectFunction: active.copyTapAbilityEffect(game), targetSelectors: selectNonEternalTapItem(game) });
         case "recharge an item":
             return { effectFunction: active.rechargeItemsEffect(game, selectionOnResolve, youMayEffectHanging, selectItem(game)[0]), targetSelectors: selectItem(game) };
         case "recharge an eternal item":
@@ -1202,13 +1226,13 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "put the top card of a deck into discard":
             return { effectFunction: active.discardTopOfDeckEffect(game, youMayEffectHanging), targetSelectors: selectDeck(game) };
         case "look at a player's hand and the top card of a deck":
-            return { effectFunction: active.lookAtPlayerHandAndTopOfDeckEffect(game), targetSelectors: [...selectPlayer(game), ...selectDeck(game)] };
+            return targetsOnActivation({ effectFunction: active.lookAtPlayerHandAndTopOfDeckEffect(game), targetSelectors: [...selectPlayer(game), ...selectDeck(game)] });
         case "recharge another item":
             return { effectFunction: active.rechargeItemsEffect(game, selectionOnResolve, youMayEffectHanging, selectAnotherItemFromAnywhere(game)[0]), targetSelectors: selectAnotherItemFromAnywhere(game) };
         case "look at a player's hand. you may swap a card from your hand with one of theirs":
-            return { effectFunction: active.lookAtPlayerHandAndSwapEffect(game), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.lookAtPlayerHandAndSwapEffect(game), targetSelectors: selectPlayer(game) });
         case "look at a player's hand. you may steal a loot card from them":
-            return { effectFunction: active.lookAtHandAndStealLootEffect(game), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.lookAtHandAndStealLootEffect(game), targetSelectors: selectPlayer(game) });
         case "look at their hand and steal a loot card from them":
             return logic.noTargetEffect(active.lookAtHandAndStealLootEffect(game));
         case "look at the top x cards of the treasure deck":
@@ -1222,19 +1246,19 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "choose a player at random. that player gives you a non-eternal item they control":
             return logic.noTargetEffect(active.destroyOrGiveItemOfRandomPlayerEffect(game, "give"));
         case "destroy an item or soul":
-            return { effectFunction: active.destroyOneEffect(game, selectNonEternalItemOrASoul(game)[0]!, "next"), targetSelectors: selectNonEternalItemOrASoul(game) };
+            return targetsOnActivation({ effectFunction: active.destroyOneEffect(game, selectNonEternalItemOrASoul(game)[0]!, "next"), targetSelectors: selectNonEternalItemOrASoul(game) });
         case "look at the top card of a deck":
             return { effectFunction: active.lookAtTopCardOfDeckEffect(game, "just_watch", selectionOnResolve, false), targetSelectors: selectDeck(game) };
         case "look at the top card of a deck. you may put that card on the bottom of that deck":
-            return { effectFunction: active.lookAtTopCardOfDeckEffect(game, "bottom", false, false), targetSelectors: selectDeck(game) };
+            return targetsOnActivation({ effectFunction: active.lookAtTopCardOfDeckEffect(game, "bottom", false, false), targetSelectors: selectDeck(game) });
         case "look at the top card of a deck. you may put it into discard or put it back on top":
-            return { effectFunction: active.lookAtTopCardOfDeckEffect(game, "discard", false, false), targetSelectors: selectDeck(game) };
+            return targetsOnActivation({ effectFunction: active.lookAtTopCardOfDeckEffect(game, "discard", false, false), targetSelectors: selectDeck(game) });
         case "reveal the top x cards of the loot deck. put each card with \"bomb\" in its name in your hand and the rest on the bottom of the loot deck":
             return logic.noTargetEffect(active.bombInLootDeckEffect(game, nr.nextNumber()));
         case "reveal the top x cards of the loot deck. put each card named pills in your hand and the rest on the bottom of the deck":
             return logic.noTargetEffect(active.pillsInLootDeckEffect(game, nr.nextNumber()));
         case "destroy another item":
-            return { effectFunction: active.destroyOneEffect(game, selectAnotherNonEternalItemFromAnywhere(game)[0]!, "next"), targetSelectors: selectAnotherNonEternalItemFromAnywhere(game) };
+            return targetsOnActivation({ effectFunction: active.destroyOneEffect(game, selectAnotherNonEternalItemFromAnywhere(game)[0]!, "next"), targetSelectors: selectAnotherNonEternalItemFromAnywhere(game) });
         case "put a monster from under this in a monster slot not being attacked. the active player must make an additional attack on it this turn":
             return logic.noTargetEffect(active.putMonsterFromUnderThisIntoSlotEffect(game));
         case "reroll an item they control":
@@ -1261,11 +1285,11 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
             return logic.noTargetEffect(active.lookAtTopXRevealOneCopyEffect(game, nr.nextNumber()));
         case "choose a player. the next time that player would die this turn, prevent death. if it's their turn, cancel everything that hasn't resolved and end it":
         case "choose a player. the next time that player would die this turn, prevent it. if it's their turn, cancel everything that hasn't resolved and end it":
-            return { effectFunction: passive.cancelNextDeathOfAPlayer(game, s), targetSelectors: selectAlivePlayer(game) };
+            return targetsOnActivation({ effectFunction: passive.cancelNextDeathOfAPlayer(game, s), targetSelectors: selectAlivePlayer(game) });
         case "choose another monster and player. they die":
             return logic.noTargetEffect(active.deathTargetEffect(game, [["monster"], ["player"]], true));
         case "put a monster not being attacked on the bottom of the monster deck":
-            return { effectFunction: active.flushOneMonsterSlotEffect(game, 1, false, "bottom"), targetSelectors: selectMonsterNotBeingAttacked(game) };
+            return targetsOnActivation({ effectFunction: active.flushOneMonsterSlotEffect(game, 1, false, "bottom"), targetSelectors: selectMonsterNotBeingAttacked(game) });
         case "if it had no counters on it, put a counter on it, and put it in a monster slot not being attacked":
             return logic.noTargetEffect(monster.putAcounterAndInSlot(game));
         case "each player may discard a loot card. if they don’t, they take x damage. repeat this process till there are x or fewer living players":
@@ -1273,9 +1297,9 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "each player votes for x different players. each player with the most votes or tied for the most die":
             return logic.noTargetEffect(active.voteToKillPlayers(game, nr.nextNumber(), false));
         case "remove any number of counters from this. gain x [atk] for your next attack roll this turn for each counter removed this way":
-            return { effectFunction: active.removeCountersAndAddToNextAttackRollEffect(game, nr.nextNumber()), targetSelectors: selectNbCountersOnCard(game) };
+            return targetsOnActivation({ effectFunction: active.removeCountersAndAddToNextAttackRollEffect(game, nr.nextNumber()), targetSelectors: selectNbCountersOnCard(game) });
         case "remove any number of counters from this. add x to a roll for each counter removed in this way":
-            return { effectFunction: active.removeCountersAndAddToRollEffect(game, nr.nextNumber()), targetSelectors: [...selectNbCountersOnCard(game), ...selectRoll(game)] };
+            return targetsOnActivation({ effectFunction: active.removeCountersAndAddToRollEffect(game, nr.nextNumber()), targetSelectors: [...selectNbCountersOnCard(game), ...selectRoll(game)] });
         case "that player dies":
             return logic.noTargetEffect(active.killTargetEffect(game, [], true, false));
         case "choose the player who controls the most souls or is tied for the most. that player wins":
@@ -1304,7 +1328,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
     // Keep this limited to cases where the extracted number(s) are actually used by the returned effect.
     switch (nr.normalizedMasked) {
         case "add x to a dice roll":
-            return { effectFunction: active.addToDiceRollEffect(game, nr.nextNumber()), targetSelectors: selectRoll(game) };
+            return targetsOnActivation({ effectFunction: active.addToDiceRollEffect(game, nr.nextNumber()), targetSelectors: selectRoll(game) });
         case "remove x counter from this":
         case "remove x counters from this":
             return logic.noTargetSyncEffect(active.removeCountersEffect(game, nr.nextNumber()));
@@ -1316,7 +1340,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(active.gainCoinsEffect(game, nr.nextNumber(), "issuer", [false]));
         case "steal x¢ from a player":
         case "steal x¢ from another player":
-            return { effectFunction: active.stealCoinsEffect(game, nr.nextNumber()), targetSelectors: selectAnotherPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.stealCoinsEffect(game, nr.nextNumber()), targetSelectors: selectAnotherPlayer(game) });
         case "steal x¢ from them":
             return logic.noTargetSyncEffect(active.stealCoinsEffect(game, nr.nextNumber()));
         case "gain x treasure":
@@ -1393,7 +1417,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "this heals x [hp]":
             return logic.noTargetSyncEffect(monster.thisHealsEffect(game, nr.nextNumber()));
         case "destroy an item you control":
-            return { effectFunction: active.destroyOneEffect(game, selectNonEternalItemYouControl(game)[0]!, "next"), targetSelectors: selectNonEternalItemYouControl(game) };
+            return targetsOnActivation({ effectFunction: active.destroyOneEffect(game, selectNonEternalItemYouControl(game)[0]!, "next"), targetSelectors: selectNonEternalItemYouControl(game) });
         case "each player loses x¢":
             return logic.noTargetSyncEffect(active.eachPlayerLosesCoinsEffect(game, nr.nextNumber()));
         case "kill all players":
@@ -1419,7 +1443,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "when another player kills you, give this to them":
             return logic.noTargetSyncEffect(passive.giveThisToKillerEffect(game));
         case "flip an eternal item you control if able":
-            return { effectFunction: active.flipEternalItemYouControlEffect(game), targetSelectors: selectEternalItemYouControl(game) };
+            return targetsOnActivation({ effectFunction: active.flipEternalItemYouControlEffect(game), targetSelectors: selectEternalItemYouControl(game) });
         case "take x damage":
         case "this takes x damage":
             return logic.noTargetSyncEffect(active.takeDamageEffect(game, nr.nextNumber()));
@@ -1562,10 +1586,10 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "prevent the first x damage you would take each turn":
             return logic.noTargetSyncEffect(passive.preventFirstDamageEachTurnEffect(nr.nextNumber(), game));
         case "choose a player. prevent the next instance of damage they would take this turn. when that damage is prevented, deal that much damage to a monster or another player":
-            return {
+            return targetsOnActivation({
                 effectFunction: passive.preventDamageAndDealDmgOnPreventEffect(INFINITY, "prevented", "next", game, true),
                 targetSelectors: selectPlayer(game),
-            };
+            });
         case "cancel everything that hasn't resolved":
             return logic.noTargetSyncEffect(active.cancelStackEffect(game));
         case "prevent the next x damage you would take this turn. when you prevent damage this way, deal x damage to another player": {
@@ -1574,10 +1598,10 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(passive.preventDamageAndDealDmgOnPreventEffect(preventAmount, damageAmount, "issuer", game));
         }
         case "choose a player or monster. they gain x [atk] till end of turn":
-            return {
+            return targetsOnActivation({
                 effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], nr.nextNumber(), game, "next"),
                 targetSelectors: selectPlayerOrMonster(game),
-            };
+            });
         case "gain x [atk] till end of turn":
         case "you gain x [atk] till end of turn":
             return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], nr.nextNumber(), game, "issuer"));
@@ -1721,7 +1745,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(active.removeCounterAndLootIfAbove(game, threshold, lootAmount));
         }
         case "choose a monster. its [atk] becomes x":
-            return { effectFunction: active.setMonsterAttackToXEffect(game, nr.nextNumber()), targetSelectors: selectMonster(game) };
+            return targetsOnActivation({ effectFunction: active.setMonsterAttackToXEffect(game, nr.nextNumber()), targetSelectors: selectMonster(game) });
         case "this has x [hp] for each counter on this":
         case "you have x [hp] for each counter on this":
             return logic.noTargetSyncEffect(passive.statModifierBasedOnCountersEffect(game, [game.entityHandler.addHealth.bind(game.entityHandler)], 1, nr.nextNumber()));
@@ -1775,18 +1799,18 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "you may attack players who control more souls than you. they have x [dc] for the attack":
             return logic.noTargetSyncEffect(room.otherPlayersAreAttackableEffect(game, nr.nextNumber(), true, (player: Player) => player.totalSouls > game.currentPlayer.totalSouls));
         case "subtract x from a roll":
-            return { effectFunction: active.subtractUpToXFromRollEffect(game, nr.nextNumber()), targetSelectors: selectRoll(game) };
+            return targetsOnActivation({ effectFunction: active.subtractUpToXFromRollEffect(game, nr.nextNumber()), targetSelectors: selectRoll(game) });
         case "subtract up to x from a roll":
-            return { effectFunction: active.subtractUpToXFromRollEffect(game), targetSelectors: selectRollAndNumber(game, [...Array(nr.nextNumber()+1).keys()]) };
+            return targetsOnActivation({ effectFunction: active.subtractUpToXFromRollEffect(game), targetSelectors: selectRollAndNumber(game, [...Array(nr.nextNumber()+1).keys()]) });
         case "add up to x to an attack roll":
-            return { effectFunction: active.addUpToXToRollEffect(game, "attack"), targetSelectors: selectRollAndNumber(game, [...Array(nr.nextNumber()+1).keys()], 1, 1, "attack") };
+            return targetsOnActivation({ effectFunction: active.addUpToXToRollEffect(game, "attack"), targetSelectors: selectRollAndNumber(game, [...Array(nr.nextNumber()+1).keys()], 1, 1, "attack") });
         case "add up to x to a non-attack roll":
-            return { effectFunction: active.addUpToXToRollEffect(game, "non-attack"), targetSelectors: selectRollAndNumber(game, [...Array(nr.nextNumber()+1).keys()], 1, 1, "non-attack") };
+            return targetsOnActivation({ effectFunction: active.addUpToXToRollEffect(game, "non-attack"), targetSelectors: selectRollAndNumber(game, [...Array(nr.nextNumber()+1).keys()], 1, 1, "non-attack") });
         case "you may add or subtract x from any of your non-attack rolls":
             const val = nr.nextNumber();
             return logic.noTargetSyncEffect(passive.addToYourRollValueEffect(game, [-val, val], "non-attack", [true]));
         case "add x to a roll":
-            return { effectFunction: active.addXToRollEffect(nr.nextNumber()), targetSelectors: selectRoll(game) };
+            return targetsOnActivation({ effectFunction: active.addXToRollEffect(nr.nextNumber()), targetSelectors: selectRoll(game) });
         case "when you control x or x souls, you have x [atk]":
             const nbSouls1 = nr.nextNumber();
             const nbSouls2 = nr.nextNumber();
@@ -1822,9 +1846,9 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "attack rolls of x against this count as a hit and combat damage it takes on them is doubled":
             return logic.noTargetSyncEffect(monster.attackRollsAgainstThisCountAsHitAndCombatDamageDoubledEffect(game, [nr.nextNumber()]));
         case "change the result of a dice roll to a x":
-            return { effectFunction: active.changeRollDiceResultEffect(game), targetSelectors: selectRollAndNumber(game, [nr.nextNumber()]) };
+            return targetsOnActivation({ effectFunction: active.changeRollDiceResultEffect(game), targetSelectors: selectRollAndNumber(game, [nr.nextNumber()]) });
         case "change the result of a dice roll to a x or x":
-            return { effectFunction: active.changeRollDiceResultEffect(game), targetSelectors: selectRollAndNumber(game, [nr.nextNumber(), nr.nextNumber()]) };
+            return targetsOnActivation({ effectFunction: active.changeRollDiceResultEffect(game), targetSelectors: selectRollAndNumber(game, [nr.nextNumber(), nr.nextNumber()]) });
         case "when this is destroyed, gain x treasure":
             return logic.noTargetSyncEffect(passive.gainTreasureOnDestroyEffect(game, nr.nextNumber()));
         case "when this is destroyed, gain x¢ and loot x, where x is equal to the number of counters on this":
@@ -1854,35 +1878,35 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "each character is named isaac, and each item has \" ↷ : choose a dice roll. its controller rerolls it\" and eternal and loses all other abilities":
             return logic.noTargetSyncEffect(passive.isaacEffect(game));
         case "choose a player. till the start of their next turn, their character is named chicken and must be attacked once by other active players on their turns if able. the chosen player has x+ [dc] for the attacks":
-            return { effectFunction: passive.chickenEffect(game, nr.nextNumber()), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: passive.chickenEffect(game, nr.nextNumber()), targetSelectors: selectPlayer(game) });
         case "you gain x [hp] till the end of turn":
         case "you gain x [hp] till end of turn":
         case "gain x [hp] till end of turn":
             return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), game, "issuer"));
         case "choose a player.\nthey gain x [hp] till end of turn":
-            return { effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), game, "next"), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), game, "next"), targetSelectors: selectPlayer(game) });
         // Each number is its own (Magic Marker can change one of them): the adders scale an amount of 1 (and -1 as it ends).
         case "choose a player.\nthey gain x [atk] and x [hp] till end of turn": {
             const atk = nr.nextNumber(), hp = nr.nextNumber();
             const eh = game.entityHandler;
-            return { effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), (e, v, c) => eh.addHealth(e, v * hp, c)], 1, game, "next"), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), (e, v, c) => eh.addHealth(e, v * hp, c)], 1, game, "next"), targetSelectors: selectPlayer(game) });
         }
         case "choose a player.\nthey gain x [atk] and x to dice rolls till end of turn": {
             const atk = nr.nextNumber(), dice = nr.nextNumber();
             const eh = game.entityHandler;
-            return { effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), (e, v, c) => eh.addDiceModifier(e, v * dice, c)], 1, game, "next"), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), (e, v, c) => eh.addDiceModifier(e, v * dice, c)], 1, game, "next"), targetSelectors: selectPlayer(game) });
         }
         case "choose a player.\nthey gain x [atk] till end of turn and may attack an additional time this turn": {
             // One additional attack whatever x is (x read as the number of attacks gave two with "+2 [ATK]").
             const atk = nr.nextNumber();
             const eh = game.entityHandler;
-            return { effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), eh.addAttackThisTurn.bind(eh)], 1, game, "next"), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: passive.temporaryStatModifierEffect([(e, v, c) => eh.addAttack(e, v * atk, c), eh.addAttackThisTurn.bind(eh)], 1, game, "next"), targetSelectors: selectPlayer(game) });
         }
         case "you have x [hp] while this has a counter on it":
             return logic.noTargetSyncEffect(passive.ConditionalStatModifierEffect([game.entityHandler.addHealth.bind(game.entityHandler)], nr.nextNumber(), (player, card) => card.counters.value("normal") > 0, ["on:counter:modified"], game, false,
                 /* any player's counter change: another player can put or remove a counter on this */ false));
         case "choose a player. prevent the next x damage they would take this turn. till end of turn, when that player dies, deal x damage to each player other than that player and you":
-            return { effectFunction: passive.preventDamageAndDealOnDeathEffect(game, nr.nextNumber(), nr.nextNumber()), targetSelectors: selectAlivePlayer(game) };
+            return targetsOnActivation({ effectFunction: passive.preventDamageAndDealOnDeathEffect(game, nr.nextNumber(), nr.nextNumber()), targetSelectors: selectAlivePlayer(game) });
         case "you have x to attack rolls":
             return logic.noTargetSyncEffect(passive.permanentStatModifierEffect([game.entityHandler.addAttackDiceModifier.bind(game.entityHandler)], nr.nextNumber(), game));
         case "monsters have x [dc] on your turn":
@@ -1898,7 +1922,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "monsters have x [atk] on your turn":
             return logic.noTargetSyncEffect(passive.onYourTurnModifier([game.entityHandler.addAttackToEachMonster.bind(game.entityHandler)], nr.nextNumber(), game));
         case "look at the top x cards of the monster or room deck and put them back in any order":
-            return { effectFunction: active.lookAndReorderTopCardsEffect(game, nr.nextNumber(), undefined, "dataIssuer"), targetSelectors: selectDeck(game, 1, 1, (name) => ["room", "monster"].includes(name)) };
+            return targetsOnActivation({ effectFunction: active.lookAndReorderTopCardsEffect(game, nr.nextNumber(), undefined, "dataIssuer"), targetSelectors: selectDeck(game, 1, 1, (name) => ["room", "monster"].includes(name)) });
         case "before a dice is rolled, choose a number. till the end of turn, each time that number is rolled, deal x damage to a monster or player":
             return { effectFunction: passive.chosenumberDamageOnRollThisTurnEffect(game, nr.nextNumber()), targetSelectors: [...selectDiceWillRoll(game),... selectNumber1to6()] };
         case "you may attack an additional time this turn":
@@ -1944,7 +1968,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "choose a non-active player. the next time the active player declares an attack this turn, the chosen player must make an attack roll after each attack roll the active player makes for the attack. if that monster dies this attack, the chosen player also gains the rewards":
             return { effectFunction: active.nonActivePlayerHelpFight(game), targetSelectors: selectAliveNonActivePlayer(game) };
         case "choose a player. each item they control gains eternal till end of turn":
-            return { effectFunction: passive.gainEternalTillEndOfTurnEffect(game), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: passive.gainEternalTillEndOfTurnEffect(game), targetSelectors: selectPlayer(game) });
         case "prevent all non-combat damage you would take":
             return logic.noTargetSyncEffect(passive.preventNonCombatDamageEffect(game));
         case "flip this item":
@@ -2009,28 +2033,28 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "monster have -x [dc] on your turn, where x is the number of souls the player with the most souls controls minus the number of souls you control":
             return logic.noTargetSyncEffect(passive.soulDiffDCModifierOnYourTurnEffect(game));
         case "give another non-eternal item you control to another player": 
-            return { effectFunction: active.giveItemToAnotherPlayerEffect(game), targetSelectors: [selectAnotherItemYouControl(game)[0]!, selectAnotherPlayer(game)[0]!] };
+            return targetsOnActivation({ effectFunction: active.giveItemToAnotherPlayerEffect(game), targetSelectors: [selectAnotherItemYouControl(game)[0]!, selectAnotherPlayer(game)[0]!] });
         case "put a monster not being attacked under this if there are no cards under this":
-            return { effectFunction: active.putMonsterUnderThisEffect(game), targetSelectors: selectMonsterNotBeingAttacked(game) };
+            return targetsOnActivation({ effectFunction: active.putMonsterUnderThisEffect(game), targetSelectors: selectMonsterNotBeingAttacked(game) });
         case "put the top card of any discard on top of its deck":
-            return { effectFunction: active.putTopCardFromDiscardOnTopEffect(game), targetSelectors: selectTopAnyDiscard(game) };
+            return targetsOnActivation({ effectFunction: active.putTopCardFromDiscardOnTopEffect(game), targetSelectors: selectTopAnyDiscard(game) });
         case "the first time each turn another player plays a loot card that targets you or something you control, you may cancel it":
             return logic.noTargetSyncEffect(passive.cancelLootCardThatTargetsYouEffect(game));
         case "choose a dice roll. its controller rerolls it":
-            return { effectFunction: active.rerollDiceEffect(), targetSelectors: selectRoll(game) };
+            return targetsOnActivation({ effectFunction: active.rerollDiceEffect(), targetSelectors: selectRoll(game) });
         case "recharge your character":
             return logic.noTargetSyncEffect(active.rechargeCharaEffect(game, youMayEffectHanging));
         case "cancel an attack. that player may attack an additional time this turn":
-            return { effectFunction: active.cancelAttackAndAttackAgain(game), targetSelectors: selectPlayerInCombat(game)}
+            return targetsOnActivation({ effectFunction: active.cancelAttackAndAttackAgain(game), targetSelectors: selectPlayerInCombat(game)})
         case "cancel an attack on a monster and put that monster card on the bottom of the monster deck":
-            return { effectFunction: active.cancelAttackAndPutMonsterOnBottomEffect(game), targetSelectors: selectMonsterBeingAttacked(game) };
+            return targetsOnActivation({ effectFunction: active.cancelAttackAndPutMonsterOnBottomEffect(game), targetSelectors: selectMonsterBeingAttacked(game) });
         case "cancel the attack":
         case "cancel an attack against this":
             return logic.noTargetSyncEffect(monster.cancelAttackAgainstThis(game))
         case "force that player to reroll it":
             return logic.noTargetSyncEffect(active.forcePlayerRerollDiceEffect(game));
         case "destroy a curse":
-            return { effectFunction: active.destroyCurseEffect(game, false), targetSelectors: selectCurse(game) };
+            return targetsOnActivation({ effectFunction: active.destroyCurseEffect(game, false), targetSelectors: selectCurse(game) });
         case "the next time your turn ends, destroy a non-eternal item you control":
             return logic.noTargetSyncEffect(active.destroyYourItemOnYourNextTurnEndEffect(game));
         case "deactivate each item you control and your character":
@@ -2049,7 +2073,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
               targetSelectors: selectAnotherPlayerNonEternalItem(game),
             };
         case "put a bounty counter on a monster":
-            return { effectFunction: active.putCountersOnMonsterEffect(1, "bounty", game), targetSelectors: selectMonster(game)};
+            return targetsOnActivation({ effectFunction: active.putCountersOnMonsterEffect(1, "bounty", game), targetSelectors: selectMonster(game)});
         case "monsters with a bounty counter on them get -x [dc]":
             const dcRed = nr.nextNumber();
             return logic.noTargetSyncEffect(passive.onAnyEventEffect("on:counter:modified", [], game, s, (ef: EffectData, ev: OnCounterModifiedData) => {
@@ -2066,7 +2090,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             }    
             ));
         case "flip a dice roll":
-            return { effectFunction: active.flipDiceRollEffect(game), targetSelectors: selectRoll(game) };
+            return targetsOnActivation({ effectFunction: active.flipDiceRollEffect(game), targetSelectors: selectRoll(game) });
         case "each time a monster with a bounty counter on it dies, gain x¢":
             const bountyCoins = nr.nextNumber();
             return logic.noTargetSyncEffect(passive.onAnyEventEffect("on:death:monster", [], game, s, (ef: EffectData, ev: OnDeathMonsterData) => {
@@ -2078,17 +2102,17 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             }    
             ));
         case "choose a non-eternal item. this becomes a copy of that item.\n(this change is indefinite.)":
-            return { effectFunction: active.becomesCopyOfItemIndefinitelyEffect(game), targetSelectors: selectNonEternalItemFromAnywhere(game) };
+            return targetsOnActivation({ effectFunction: active.becomesCopyOfItemIndefinitelyEffect(game), targetSelectors: selectNonEternalItemFromAnywhere(game) });
         case "choose a non-eternal passive item. this becomes a copy of that item till end of turn":
-            return { effectFunction: active.becomesCopyOfItemUntilEndOfTurnEffect(game), targetSelectors: selectNonEternalPassiveItem(game) };
+            return targetsOnActivation({ effectFunction: active.becomesCopyOfItemUntilEndOfTurnEffect(game), targetSelectors: selectNonEternalPassiveItem(game) });
         case "choose a shop item. this becomes a copy of that item till the start of your next turn. recharge this":
-            return { effectFunction: active.becomesCopyOfItemUntilStartOfYourNextTurnAndRechargeEffect(game), targetSelectors: selectShopItem(game) };
+            return targetsOnActivation({ effectFunction: active.becomesCopyOfItemUntilStartOfYourNextTurnAndRechargeEffect(game), targetSelectors: selectShopItem(game) });
         case "put this into discard": // this should be only used in events
             return logic.noTargetSyncEffect(active.putThisIntoDiscardEffect(game));
         case "steal a non-eternal item from a player":
-            return { effectFunction: active.stealNonEternalItemEffect(game), targetSelectors: selectAnotherPlayerNonEternalItem(game) };
+            return targetsOnActivation({ effectFunction: active.stealNonEternalItemEffect(game), targetSelectors: selectAnotherPlayerNonEternalItem(game) });
         case "steal a non-eternal item a player controls":
-            return { effectFunction: active.stealNonEternalItemEffect(game), targetSelectors: selectNonEternalItem(game) };
+            return targetsOnActivation({ effectFunction: active.stealNonEternalItemEffect(game), targetSelectors: selectNonEternalItem(game) });
         case "loot equal to the number of cards discarded in this way":
             return logic.noTargetSyncEffect(active.lootEqualToCardsDiscardedEffect(game));
         case "abilities and the death penalty can't make you discard loot cards or lose ¢":
@@ -2098,7 +2122,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "this dies":
             return logic.noTargetSyncEffect(active.dieEffect(game));
         case "choose a player. loot and gain ¢ until you have the same number of each as they do":
-            return { effectFunction: active.lootAndGainAsPlayerEffect(game), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.lootAndGainAsPlayerEffect(game), targetSelectors: selectPlayer(game) });
         case "it becomes a soul.\n(it's no longer an item.)":
             return logic.noTargetSyncEffect(active.enterPlayBecomeSoulEffect(game));
         case "put each monster not being attacked into discard and replace each with the top card of the monster deck":
@@ -2114,18 +2138,18 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "deal x damage to a non-active player chosen at random":
             return logic.noTargetSyncEffect(active.dealDamageToRandomPlayerEffect(game, nr.nextNumber(), "non-active"));
         case "choose a player. they reroll each item they control":
-            return { effectFunction: active.rerollEachItemEffect(game), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.rerollEachItemEffect(game), targetSelectors: selectPlayer(game) });
         case "steal a loot card from them at random":
             return logic.noTargetSyncEffect(active.stealRandomLootCardEffect(game));
         case "choose a monster. the active player must attack that monster this turn if able":
-            return { effectFunction: active.forceAttackMonsterEffect(game), targetSelectors: selectAttackableMonster(game) };
+            return targetsOnActivation({ effectFunction: active.forceAttackMonsterEffect(game), targetSelectors: selectAttackableMonster(game) });
         case "you may play any number of additional loot cards till end of turn":
             return logic.noTargetSyncEffect(active.playUnlimitedLootCardsThisTurnEffect(game));
         case "recharge each item you control":
             return logic.noTargetSyncEffect(active.rechargeEachItemsOfTargetEffect(game, "issuer"));
         case "recharge each item a player controls":
         case "choose a player. recharge each item they control":
-            return { effectFunction: active.rechargeEachItemsOfTargetEffect(game, "next"), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.rechargeEachItemsOfTargetEffect(game, "next"), targetSelectors: selectPlayer(game) });
         case "loot x, where x is the number of souls the player with the most souls controls minus the number of souls you control":
             return logic.noTargetSyncEffect(active.lootBasedOnSoulsComparedToPlayerWithMostSoulsEffect(game));
         case "put the top card of each deck into discard":
@@ -2133,13 +2157,13 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "loot x, where x is equal to the number of loot cards in your hand":
             return logic.noTargetSyncEffect(active.doubleCardsInHandEffect(game));
         case "choose a player. they gain x¢, where x is the number of ¢ they have":
-            return {effectFunction: active.doubleTargetCoins(game), targetSelectors: selectPlayer(game)};
+            return targetsOnActivation({effectFunction: active.doubleTargetCoins(game), targetSelectors: selectPlayer(game)});
         case "this becomes a copy of an eternal item you control. this loses eternal":
-            return { effectFunction: active.becomesCopyOfEternalItemLosesEternalEffect(game), targetSelectors: selectEternalItemYouControl(game) };
+            return targetsOnActivation({ effectFunction: active.becomesCopyOfEternalItemLosesEternalEffect(game), targetSelectors: selectEternalItemYouControl(game) });
         case "each player gives their hand to the player to their left":
             return logic.noTargetSyncEffect(active.passHandsLeftEffect(game));
         case "steal a non-eternal item from a player or from the shop":
-            return { effectFunction: active.stealNonEternalItemFromAnywhereEffect(game), targetSelectors: selectNonEternalItemFromAnywhere(game) };
+            return targetsOnActivation({ effectFunction: active.stealNonEternalItemFromAnywhereEffect(game), targetSelectors: selectNonEternalItemFromAnywhere(game) });
         case "steal all shop items":
             return logic.noTargetSyncEffect(active.stealAllShopItemsEffect(game));
         case "this becomes a soul and loses all abilities":
@@ -2153,11 +2177,11 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "take an extra turn after this one if it's your turn":
             return logic.noTargetSyncEffect(active.takeExtraTurnEffect(game));
         case "choose a dice roll. its controller rerolls it":
-            return { effectFunction: active.rerollDiceByControllerEffect(game), targetSelectors: selectRoll(game) };
+            return targetsOnActivation({ effectFunction: active.rerollDiceByControllerEffect(game), targetSelectors: selectRoll(game) });
         case "give this to the player to your left":
             return logic.noTargetSyncEffect(active.giveThisToPlayerOnLeftEffect(game));
         case "change the result of a dice roll to a number of your choosing":
-            return { effectFunction: active.changeRollDiceResultEffect(game), targetSelectors: selectRollAndNumber(game, [1, 2, 3, 4, 5, 6]) };
+            return targetsOnActivation({ effectFunction: active.changeRollDiceResultEffect(game), targetSelectors: selectRollAndNumber(game, [1, 2, 3, 4, 5, 6]) });
         case "reroll each item you control":
             return logic.noTargetSyncEffect(active.rerollEachItemEffect(game, "issuer"));
         case "your character doesn't recharge during your recharge step":
@@ -2298,15 +2322,15 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "monsters have x [atk]":
             return logic.noTargetSyncEffect(room.monstersGainAttackEffect(game, nr.nextNumber(), true));
         case "a monster gains x [dc] till end of turn":
-            return {
+            return targetsOnActivation({
                 effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], nr.nextNumber(), game, "next"),
                 targetSelectors: selectMonster(game),
-            };
+            });
         case "a monster gains -x [dc] till end of turn":
-            return {
+            return targetsOnActivation({
                 effectFunction: passive.temporaryStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], -nr.nextNumber(), game, "next"),
                 targetSelectors: selectMonster(game),
-            };
+            });
         case "note each goal as players complete them. this room can't be put into discard till x goals are completed.\nx. play x loot cards.\nx. kill x monsters.\nx. give at least x¢ to another player at one time.\nx. purchase x items.\nx. roll a x three times. when x goals are completed, each player gains x treasure":
             return logic.noTargetSyncEffect(room.socialGoalsEffect(game, nr.numbers));
         case "each player discards their hands and loots x":
@@ -2377,9 +2401,9 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "players can't play more than one loot card each turn":
             return logic.noTargetSyncEffect(room.playersCanOnlyPlayLootOnceATurn(game));
         case "choose a player. they put a random loot card from their hand under this. till end of turn, you may play that loot card without using a loot play":
-            return { effectFunction: active.makePlayerPutRandomLootUnderThisEffect(game), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.makePlayerPutRandomLootUnderThisEffect(game), targetSelectors: selectPlayer(game) });
         case "choose a player. until the start of their next turn, their character is named cow and loses all abilities, and each item they control is named trash and loses all abilities, except eternal":
-            return { effectFunction: active.makePlayerLoseAllAbilitiesExceptEternalEffect(game), targetSelectors: selectPlayer(game) };
+            return targetsOnActivation({ effectFunction: active.makePlayerLoseAllAbilitiesExceptEternalEffect(game), targetSelectors: selectPlayer(game) });
         default:
             return null; // No match found
         }
