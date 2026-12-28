@@ -46,7 +46,7 @@ manifest.json
 images/<cardId>/<lang>.png        # at least en
 ```
 
-`manifest.json`, validated by a shared zod schema (in `data/types.ts`, re-exported to `game/` and `front-astro/`):
+`manifest.json`, validated by a shared zod schema (`game/src/shared/customCards.ts`, copied to `front-astro/src/shared/`):
 
 ```jsonc
 {
@@ -86,8 +86,8 @@ images/<cardId>/<lang>.png        # at least en
   log and used to check a re-upload when a game is reloaded (§2.4).
 - **Slug namespace.** All custom slugs are `custom-<setId>-<id>`, so they cannot collide with
   official slugs. `FORBIDDEN_PREFIXES` can also block them.
-- New `CardOrigin.Custom = "custom"` in **both** enums (`data/types.ts` and
-  `game/src/types/cardTypes.ts`). Ideally, merge the two enums into one shared definition while doing this.
+- New `CardOrigin.Custom = "custom"` in `game/src/types/cardTypes.ts` only. The `data` repo holds
+  official cards only, so it needs no change.
 
 ---
 
