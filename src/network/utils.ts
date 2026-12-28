@@ -1,4 +1,5 @@
 import type { z, ZodType } from "zod";
+import { customSetSummaries } from "./customSets";
 import type {
   Instance,
   Room,
@@ -241,6 +242,7 @@ const generateRoomChangedPayload = (
       .flat(),
     characters: room.characters,
     gameParameters: room.params.toJson(),
+    customSets: customSetSummaries(room),
     game,
     isJoinAllowed: room.isJoinAllowed,
     isSpectator,

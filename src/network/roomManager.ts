@@ -7,6 +7,7 @@ import {
   sendUserAssigned,
 } from "./utils";
 import type { CardSetsCollection } from "@/models/cards";
+import { releaseRoomCustomSets } from "./customSets";
 import type { AdminRoom, RoomCharacter } from "@/shared/api";
 import { enterIntroStep } from "./introStep";
 import bun from "bun";
@@ -20,7 +21,7 @@ import { toSerializedTranslation } from "@/utils/translation";
 const INACTIVE_ROOM_TIMEOUT = 3 * 60 * 60 * 1_000; // 3 hours
 export const MAX_PLAYER_COUNT = 4;
 
-class RoomManager {
+export class RoomManager {
   private rooms: Map<string, Room> = new Map();
   constructor() {
     setInterval(() => {
@@ -91,6 +92,7 @@ class RoomManager {
       createdAt: new Date(),
       gameCount: 0,
       isJoinAllowed: true,
+      customSets: [],
     };
     this.rooms.set(roomId, room);
     return room;
@@ -116,6 +118,7 @@ class RoomManager {
     const room = this.rooms.get(roomId);
     if (room) {
       this.finalizeGameRecord(room);
+      releaseRoomCustomSets(room);
     }
     try {
       this.saveGameLogs(roomId, false);

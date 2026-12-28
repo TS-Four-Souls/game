@@ -112,7 +112,9 @@ export class Game {
     this._emitter = new GameEventEmitter();
     this._gameStateSerializer = new GameStateSerializer(this);
     if(gameParameters !== undefined) {
-      // The JSON copy below only carries counts and options: the room's cards come first.
+      // The JSON copy below only carries counts and options: the room's cards and custom set toggles come first.
+      for (const setId of gameParameters.disabledCustomSets)
+        this.gameParameters.setCustomSetEnabled(setId, false, false);
       this.gameParameters.setCards(gameParameters.cards, false);
       this.gameParameters.loadFromJson(
         gameParameters.toJson(),

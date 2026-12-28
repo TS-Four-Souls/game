@@ -2,6 +2,7 @@ import { GameError } from "@/models/GameError";
 import { BASE_CARDS, BASE_CARD_SETS } from "@/models/handlers/cardHandler";
 import { LoadsCardSets, type CardSetsCollection } from "./cards";
 import type { GenericCardType } from "@/types/cardTypes";
+import { CUSTOM_SLUG_PREFIX, parseCustomCardSlug } from "@/shared/customCards";
 import type {
   CharacterCardConfig,
   DeckConfig,
@@ -405,6 +406,23 @@ export class GameParameters {
     if (emitChange) this._onChange();
   }
 
+  /** Custom sets of the room whose cards are left out (like an expansion toggle). */
+  private _disabledCustomSets = new Set<string>();
+  get disabledCustomSets(): ReadonlySet<string> {
+    return this._disabledCustomSets;
+  }
+  isCustomSetEnabled(setId: string): boolean {
+    return !this._disabledCustomSets.has(setId);
+  }
+  setCustomSetEnabled(setId: string, enabled: boolean, emitChange: boolean = true): void {
+    if (enabled) this._disabledCustomSets.delete(setId);
+    else this._disabledCustomSets.add(setId);
+    this._deckMode = "standard";
+    for (const deck of [this.character, this.monster, this.treasure, this.loot, this.bsoul, this.room])
+      deck.setExpansionEnabled(`${CUSTOM_SLUG_PREFIX}${setId}-`, enabled);
+    if (emitChange) this._onChange();
+  }
+
   private _deckMode: "standard" | "custom" = "standard";
   get deckMode(): "standard" | "custom" {
     return this._deckMode;
@@ -417,6 +435,8 @@ export class GameParameters {
     if (!this.useRCards.value && card.slug.startsWith("r-")) return false;
     if (!this.useBOXCards.value && card.slug.startsWith("box-")) return false;
     if (!this.useRWZCards.value && card.slug.startsWith("rwz-")) return false;
+    const custom = parseCustomCardSlug(card.slug);
+    if (custom !== null && this._disabledCustomSets.has(custom.setId)) return false;
     // In custom mode, don't apply the player-count filter.
     if (this._deckMode === "custom") return true;
     // cards meeting player minimum filter

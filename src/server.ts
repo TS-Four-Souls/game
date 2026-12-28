@@ -3,6 +3,7 @@ import { Server } from "socket.io";
 import type { ClientToServerEvents, ServerToClientEvents } from "./shared/api";
 import { enterIntroStep } from "./network/introStep";
 import { roomManager } from "./network/roomManager";
+import { handleCustomSetRequest } from "./network/customSetHttp";
 
 const PORT = process.env.PORT || 3000;
 const HOSTNAME = process.env.HOSTNAME || "localhost";
@@ -50,4 +51,8 @@ export default {
   port: PORT,
   hostname: HOSTNAME,
   ...engineHandler,
+  // Custom set uploads, catalogues and images (network/customSetHttp.ts); everything else is socket.io.
+  fetch(req: Request, server: Parameters<typeof engineHandler.fetch>[1]) {
+    return handleCustomSetRequest(req) ?? engineHandler.fetch(req, server);
+  },
 };

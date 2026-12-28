@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { customSetSummarySchema } from "./customCards";
 
 export const extensionsAvailable = {
   "b2-": "Base Game",
@@ -670,6 +671,8 @@ const createRoomRequestSchema = z.object({
 });
 
 const setNameRequestSchema = z.string();
+const removeCustomSetRequestSchema = z.string();
+const setCustomSetEnabledRequestSchema = z.object({ setId: z.string(), enabled: z.boolean() });
 
 export enum Team {
   Team1 = 1,
@@ -1104,6 +1107,8 @@ const roomSchema = z.object({
   players: z.array(roomPlayerSchema),
   characters: z.array(roomCharacterSchema),
   gameParameters: gameParametersSchema,
+  /** Custom sets of the room: summaries only, the catalogue is fetched over HTTP (customSetPaths). */
+  customSets: z.array(customSetSummarySchema),
   game: detailedStateSchema.optional(),
   isJoinAllowed: z.boolean(),
   isSpectator: z.boolean(),
@@ -1323,6 +1328,8 @@ export const schemas = {
   room: roomSchema,
   createRoomRequest: createRoomRequestSchema,
   setNameRequest: setNameRequestSchema,
+  removeCustomSetRequest: removeCustomSetRequestSchema,
+  setCustomSetEnabledRequest: setCustomSetEnabledRequestSchema,
   setTeamRequest: setTeamRequestSchema,
   attackMonsterRequest: attackMonsterSchema,
   debugLootRequest: debugLootRequestSchema,
@@ -1358,6 +1365,8 @@ export const schemas = {
 export namespace Requests {
   export type CreateRoom = z.infer<typeof createRoomRequestSchema>;
   export type SetName = z.infer<typeof setNameRequestSchema>;
+  export type RemoveCustomSet = z.infer<typeof removeCustomSetRequestSchema>;
+  export type SetCustomSetEnabled = z.infer<typeof setCustomSetEnabledRequestSchema>;
   export type SetTeam = z.infer<typeof setTeamRequestSchema>;
   export type SetGameParameter = z.infer<typeof setGameParameterRequestSchema>;
   export type SubmitSelection = z.infer<typeof submitSelectionSchema>;
@@ -1407,6 +1416,8 @@ export namespace Requests {
 
 export namespace Responses {
   export type SetName = BasicResponse;
+  export type RemoveCustomSet = BasicResponse;
+  export type SetCustomSetEnabled = BasicResponse;
   export type SetTeam = BasicResponse;
   export type SetGameParameter = BasicResponse;
   export type Start = BasicResponse;
@@ -1499,6 +1510,17 @@ export interface ClientToServerEvents {
   setName: (
     request: Requests.SetName,
     callback: (response: Responses.SetName) => void,
+  ) => void;
+
+  /** Host only, before the game starts. Uploads go over HTTP (customSetPaths.upload). */
+  removeCustomSet: (
+    request: Requests.RemoveCustomSet,
+    callback: (response: Responses.RemoveCustomSet) => void,
+  ) => void;
+
+  setCustomSetEnabled: (
+    request: Requests.SetCustomSetEnabled,
+    callback: (response: Responses.SetCustomSetEnabled) => void,
   ) => void;
 
   setTeam: (

@@ -314,3 +314,64 @@ export function validateCustomSetManifest(
   });
   return { success: false, issues };
 }
+
+/* Rooms (M4): what clients receive about the custom sets of a room. */
+
+/** WebP widths the server produces for each custom card image: the same as official cards. */
+export const CUSTOM_IMAGE_WIDTHS = {
+  portrait: [128, 180, 256, 360, 512],
+  landscape: [175, 245, 350, 490, 700],
+} as const;
+
+/** Small summary in every room update. The full catalogue is fetched once per set and hash. */
+export const customSetSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  author: z.string().optional(),
+  languages: z.array(customLanguageSchema),
+  /** Changes whenever the set's content changes: catalogue and image URLs include it. */
+  hash: z.string(),
+  enabled: z.boolean(),
+  cardCount: z.number().int(),
+});
+export type CustomSetSummary = z.infer<typeof customSetSummarySchema>;
+
+/** What a client needs to show a custom card. */
+export interface CustomCatalogueCard {
+  slug: string;
+  type: CustomCardType;
+  orientation: "portrait" | "landscape";
+  effectOutcome: string[];
+  i18n: CustomCard["i18n"];
+  boxes: CustomCard["boxes"];
+  numberBoxes?: CustomCard["numberBoxes"];
+}
+
+export interface CustomSetCatalogue {
+  id: string;
+  hash: string;
+  name: string;
+  author?: string;
+  languages: CustomLanguage[];
+  cards: CustomCatalogueCard[];
+}
+
+/** Language a custom card is shown in: the viewer's if the set declares it, otherwise English. Image and boxes always follow it. */
+export function customDisplayLanguage(languages: readonly string[], wanted: string): CustomLanguage {
+  return (languages.includes(wanted) ? wanted : "en") as CustomLanguage;
+}
+
+/** HTTP paths on the game server, shared so that client and server agree. */
+export const customSetPaths = {
+  /** POST, body: the .fscards archive. Headers: x-api-key, x-socket-id (the host's socket id). */
+  upload: (roomId: string) => `/custom-sets/${encodeURIComponent(roomId)}`,
+  catalogue: (roomId: string, setId: string, hash: string) =>
+    `/custom-sets/${encodeURIComponent(roomId)}/${setId}/${hash}/catalogue.json`,
+  image: (roomId: string, setId: string, hash: string, cardId: string, width: number, lang: CustomLanguage) =>
+    `/custom-sets/${encodeURIComponent(roomId)}/${setId}/${hash}/${cardId}_${width}_${lang}.webp`,
+};
+
+/** Response of an upload. */
+export type CustomSetUploadResponse =
+  | { status: 200; setId: string }
+  | { status: 400 | 403 | 404 | 409 | 413 | 429 | 503; error: string; issues?: CustomSetIssue[] };

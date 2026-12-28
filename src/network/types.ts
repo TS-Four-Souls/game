@@ -4,6 +4,7 @@ import type { Game } from "../models/game";
 import type { ClientToServerEvents, ServerToClientEvents } from "@/shared/api";
 import type { Socket as SocketIO, Server as ServerIO } from "socket.io";
 import type { Team } from "@/shared/api";
+import type { RoomCustomSet } from "./customSets";
 
 export type Socket = SocketIO<ClientToServerEvents, ServerToClientEvents>;
 export type Server = ServerIO<ClientToServerEvents, ServerToClientEvents>;
@@ -45,6 +46,8 @@ export interface Room {
   gameCount: number;
   createdAt: Date;
   isJoinAllowed: boolean;
+  /** Custom sets uploaded by the host (see network/customSets.ts). */
+  customSets?: RoomCustomSet[];
 }
 
 export interface RoomWithGame extends Room {

@@ -6,6 +6,7 @@ import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
 import { generateUserId } from "@/utils/random";
 import { toSerializedTranslation } from "@/utils/translation";
 import { enterGameStep } from "./gameStep";
+import { removeCustomSetFromRoom, setRoomCustomSetEnabled } from "./customSets";
 import { globalEndpoints } from "./global";
 import { enterIntroStep } from "./introStep";
 import { MAX_PLAYER_COUNT, roomManager } from "./roomManager";
@@ -292,6 +293,30 @@ export const enterStartStep = (
             return callback({ status: 200 });
           },
         ),
+      ),
+    );
+
+    socket.on("removeCustomSet", async (payload, callback) =>
+      errorGuardedEndpoint(callback, async () =>
+        payloadGuardedEndpoint(payload, schemas.removeCustomSetRequest, callback, (setId) => {
+          if (!removeCustomSetFromRoom(room, setId))
+            return callback({ status: 400, error: "This custom set can't be removed." });
+          registerRoomActivity(room);
+          sendRoomChangedToAll(room);
+          return callback({ status: 200 });
+        }),
+      ),
+    );
+
+    socket.on("setCustomSetEnabled", async (payload, callback) =>
+      errorGuardedEndpoint(callback, async () =>
+        payloadGuardedEndpoint(payload, schemas.setCustomSetEnabledRequest, callback, ({ setId, enabled }) => {
+          if (!setRoomCustomSetEnabled(room, setId, enabled))
+            return callback({ status: 400, error: "This custom set can't be changed." });
+          registerRoomActivity(room);
+          sendRoomChangedToAll(room);
+          return callback({ status: 200 });
+        }),
       ),
     );
 
