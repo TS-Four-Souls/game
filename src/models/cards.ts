@@ -986,8 +986,9 @@ class CharacterCard extends ItemCard {
                 this._souls = json.rewards.soul;
             }
         }
-        this._charged = false;  
-        this._eternal = true;
+        this._charged = false;
+        // Not Eternal (rulebook: Eternal is a keyword of items). Characters never sit in player.inPlay, so item
+        // selectors don't see them; the generic paths that could (destroy) guard CharacterCard explicitly.
     }
     override onAddInPlay(issuerProvider: () => Entity): void {
         super.onAddInPlay(issuerProvider);

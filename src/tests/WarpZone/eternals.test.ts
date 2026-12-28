@@ -1113,6 +1113,30 @@ describe("Four Souls+2 Eternal Items", () => {
             expect(isYou.counters.value("normal")).toBe(counters);
         });
 
+        // Reported: Is You choosing Ball of Tumors each turn piled its levels up (6, then 12, ...): "This starts at
+        // level 6" added 6 counters to those left on Is You. It sets the number of counters (counters aren't copied).
+        it("rwz-is_you copying Ball of Tumors each turn starts at level 6 each time, its levels don't pile up", async () => {
+            await setupCharacters(["rwz-baba", "rwz-ash"]);
+            const isYou = player1.inPlay[0]! as ItemCard;
+            const ball = player2.inPlay.find(c => c.slug === "rwz-ball_of_tumors") as ItemCard;
+            expect(ball).toBeDefined();
+            await resolveWholeStack();
+            expect(isYou.name).toBe(ball.name);
+            expect(isYou.counters.value("normal")).toBe(6);
+            for (let turn = 1; turn <= 2; turn++) {
+                // A counter put on it meanwhile (e.g. Marbles) doesn't carry over to the next copy either.
+                game.cardHandler.addToCounter(player1, isYou, "normal", 1);
+                await nextTurn();
+                if (game.currentPlayer !== player1) await nextTurn();
+                await resolveWholeStack();
+                expect(game.currentPlayer).toBe(player1);
+                expect(isYou.name).toBe(ball.name);
+                expect(isYou.counters.value("normal")).toBe(6);
+            }
+            // The original keeps its own levels.
+            expect(ball.counters.value("normal")).toBe(6);
+        });
+
         // Found with the round-trip fuzz (Is You having gained Spelunking Pack's abilities, then Girlfriend's): a card
         // gaining abilities while it keeps its own was marked as not having been given its starting counters, and its own
         // "This starts with 3 counters", subscribed again by a change of control, gave them again.

@@ -3855,7 +3855,10 @@ export function startWithNCountersEffect(
         if(data.it.startingCountersGiven)
             return true;
         data.it.startingCountersGiven = true;
-        game.cardHandler.addToCounter(data.issuer, data.it, "normal", n);
+        // "Starts with X counters" / "starts at level X": the card has X, it doesn't get X more. Counters aren't copied
+        // (rules, Copying), so a card that copies or gains such an item again (Is You choosing Ball of Tumors each turn)
+        // is set back to X instead of piling up the counters left from the earlier copy.
+        game.cardHandler.addToCounter(data.issuer, data.it, "normal", n - data.it.counters.value("normal"));
         return true;
     };
 }

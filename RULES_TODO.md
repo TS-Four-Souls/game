@@ -132,7 +132,7 @@ Not differences (dropped): cancelling a death heals to 1 HP — matches the rule
 - [~] 87. **Minor** An event's multiple abilities are one stack object. → Omitted: low impact (5 events; only Fuck Bloat's order could matter).
 - [~] 88. **Missing** Event leaving play doesn't remove its abilities from the stack (`encounters.ts:312` commented out). → Omitted: unreachable — event slots can't be chosen or flushed while their event resolves.
 - [x] 89. **Minor** The Lost's character was stored as a soul object (shown among the soul cards). → Fixed: the character is no longer added to `player.souls`; `Player.totalSouls` adds the character's soul value. Test: `src/tests/misc.test.ts` (Character souls).
-- [x] 90. **Minor** Characters are flagged Eternal (kept on purpose: it keeps them out of item selectors); "cards in play" excluded souls → Marbles couldn't target characters or souls. → Fixed: Marbles' selector (`selectNonEternalCardInPlay`) also offers characters and targetable souls. Test: `src/tests/Requiem/treasures.test.ts`.
+- [x] 90. **Minor** Characters were flagged Eternal; "cards in play" excluded souls → Marbles couldn't target characters or souls. → Fixed: characters are no longer Eternal (they still can't be destroyed: `destroyAndGetDestroyed` guards `CharacterCard`), and `selectNonEternalCardInPlay` also offers targetable souls. Test: `src/tests/Requiem/treasures.test.ts`.
 - [x] 91. **Minor** Envy and Sloth bonus souls gained via the stack; if cancelled, never gainable. → Fixed: a cancelled Envy/Sloth effect marks the soul `granted` (given, no longer gainable, shown as such). Test: `src/tests/Requiem/bonusSouls.test.ts`.
 - [~] 92. **Low confidence** A card leaving and returning as the same object wouldn't fizzle. → Omitted.
 

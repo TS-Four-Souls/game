@@ -50,7 +50,7 @@ describe("Before start effects", () => {
       emptyHands(game);
             expect(player2.character!.slug).toBe("b2-eden");
         expect(player2.inPlay.length).toBe(1);
-        expect(player2.character!.eternal).toBe(true);
+        expect(player2.character!.eternal).toBe(false);
         expect(player2.inPlay[0]!.eternal).toBe(true);
         expect(player2.inPlay[0]! instanceof TreasureCard).toBe(true);
     });

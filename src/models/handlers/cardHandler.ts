@@ -656,7 +656,8 @@ export class CardHandler {
    * have saved some. null if the destruction is invalid.
    */
   destroyAndGetDestroyed(cards: Card[]): Card[] | null {
-    if (cards.length === 0 || cards.some((card) => card === undefined) || cards.some((card) => card.eternal === true) || cards.some((card) => card.type === "loot" && card.soul === 0 && (card as LootCard).trinket === false))
+    // Characters can't be destroyed (they aren't Eternal, but they never leave play this way).
+    if (cards.length === 0 || cards.some((card) => card === undefined) || cards.some((card) => card.eternal === true || card instanceof CharacterCard) || cards.some((card) => card.type === "loot" && card.soul === 0 && (card as LootCard).trinket === false))
       return null;
     // You can not destroy a card that is already destroyed, or dying (e.g. Punching Bag: its death is on the stack).
     for(const card of cards)

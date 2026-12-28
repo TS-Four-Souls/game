@@ -31,7 +31,7 @@ describe("Eternal Items", () => {
         player2 = setup.player2!;
         
         expect(player1.character!.slug).toBe("b2-samson");
-        expect(player1.character!.eternal).toBe(true);
+        expect(player1.character!.eternal).toBe(false);
         expect(player2.character!.slug).toBe("b2-isaac");
         expect(player2.inPlay[0]!.slug).toBe("b2-the_d6");
         expect(player2.inPlay[0]!.eternal).toBe(true);
@@ -67,7 +67,7 @@ describe("Eternal Items", () => {
         player1 = setup.player1;
         player2 = setup.player2!;
         expect(player1.character!.slug).toBe("b2-eve");
-        expect(player1.character!.eternal).toBe(true);
+        expect(player1.character!.eternal).toBe(false);
         expect(player1.inPlay[0]!.slug).toBe("b2-the_curse");
         expect(player1.inPlay[0]!.eternal).toBe(true);
         expect(player2.character!.slug).toBe("b2-isaac");
@@ -109,7 +109,7 @@ describe("Eternal Items", () => {
         player1 = setup.player1;
         player2 = setup.player2!;
         expect(player1.character!.slug).toBe("b2-eve");
-        expect(player1.character!.eternal).toBe(true);
+        expect(player1.character!.eternal).toBe(false);
         expect(player1.inPlay[0]!.slug).toBe("b2-the_curse");
         expect(player1.inPlay[0]!.eternal).toBe(true);
         expect(player2.character!.slug).toBe("b2-isaac");
@@ -136,7 +136,7 @@ describe("Eternal Items", () => {
         player1 = setup.player1;
         player2 = setup.player2!;
         expect(player1.character!.slug).toBe("b2-the_forgotten");
-        expect(player1.character!.eternal).toBe(true);
+        expect(player1.character!.eternal).toBe(false);
         expect(player1.inPlay[0]!.slug).toBe("b2-the_bone");
         expect(player1.inPlay[0]!.eternal).toBe(true);
         expect(player2.character!.slug).toBe("b2-isaac");
@@ -318,7 +318,7 @@ describe("Eternal Items", () => {
         player2 = setup.player2!;
         
         expect(player1.character!.slug).toBe("b2-judas");
-        expect(player1.character!.eternal).toBe(true);
+        expect(player1.character!.eternal).toBe(false);
         expect(player1.inPlay[0]!.slug).toBe("b2-book_of_belial");
         expect(player1.inPlay[0]!.eternal).toBe(true);
         expect(player2.character!.slug).toBe("b2-isaac");
@@ -351,7 +351,7 @@ describe("Eternal Items", () => {
         player1 = setup.player1;
         player2 = setup.player2!;
         expect(player1.character!.slug).toBe("b2-judas");
-        expect(player1.character!.eternal).toBe(true);
+        expect(player1.character!.eternal).toBe(false);
         expect(player1.inPlay[0]!.slug).toBe("b2-book_of_belial");
         expect(player1.inPlay[0]!.eternal).toBe(true);
         expect(player2.character!.slug).toBe("b2-isaac");
@@ -386,7 +386,7 @@ describe("Eternal Items", () => {
         player2 = setup.player2!;
         
         expect(player1.character!.slug).toBe("b2-cain");
-        expect(player1.character!.eternal).toBe(true);
+        expect(player1.character!.eternal).toBe(false);
         expect(player1.inPlay[0]!.slug).toBe("b2-sleight_of_hand");
         expect(player1.inPlay[0]!.eternal).toBe(true);
         expect(player2.character!.slug).toBe("b2-isaac");
@@ -415,7 +415,7 @@ describe("Eternal Items", () => {
         
         expect(player1.character!.slug).toBe("b2-isaac");
         expect(player2.character!.slug).toBe("b2-maggy");
-        expect(player2.character!.eternal).toBe(true);
+        expect(player2.character!.eternal).toBe(false);
         expect(player2.inPlay[0]!.slug).toBe("b2-yum_heart");
         expect(player2.inPlay[0]!.eternal).toBe(true);
         const yumHeart = player2.inPlay[0]! as ItemCard;
@@ -459,7 +459,7 @@ describe("Eternal Items", () => {
 
         expect(player1.character!.slug).toBe("b2-isaac");
         expect(player2.character!.slug).toBe("b2-lazarus");
-        expect(player2.character!.eternal).toBe(true);
+        expect(player2.character!.eternal).toBe(false);
         expect(player2.inPlay[0]!.slug).toBe("b2-lazarus_rags");
         expect(player2.inPlay[0]!.eternal).toBe(true);
 
@@ -501,7 +501,7 @@ describe("Eternal Items", () => {
 
         expect(player1.character!.slug).toBe("b2-isaac");
         expect(player2.character!.slug).toBe("b2-samson");
-        expect(player2.character!.eternal).toBe(true);
+        expect(player2.character!.eternal).toBe(false);
         expect(player2.inPlay[0]!.slug).toBe("b2-blood_lust");
         expect(player2.inPlay[0]!.eternal).toBe(true);
         const bloodlust = player2.inPlay[0]! as ItemCard;
@@ -564,7 +564,7 @@ describe("Eternal Items", () => {
         player2 = setup.player2!;
         
         expect(player2.character!.slug).toBe("b2-blue_baby");
-        expect(player2.character!.eternal).toBe(true);
+        expect(player2.character!.eternal).toBe(false);
         expect(player2.inPlay[0]!.slug).toBe("b2-forever_alone");
         expect(player2.inPlay[0]!.eternal).toBe(true);
         
@@ -710,7 +710,7 @@ describe("Eternal Items", () => {
         player2 = setup.player2!;
         
         expect(player2.character!.slug).toBe("b2-lilith");
-        expect(player2.character!.eternal).toBe(true);
+        expect(player2.character!.eternal).toBe(false);
         expect(player2.inPlay[0]!.slug).toBe("b2-incubus");
         expect(player2.inPlay[0]!.eternal).toBe(true);
         
@@ -832,7 +832,7 @@ describe("Eternal Items - 3 players tests", () => {
         
         expect(player1.character!.slug).toBe("b2-isaac");
         expect(player2.character!.slug).toBe("b2-samson");
-        expect(player2.character!.eternal).toBe(true);
+        expect(player2.character!.eternal).toBe(false);
         expect(player2.inPlay[0]!.slug).toBe("b2-blood_lust");
         expect(player2.inPlay[0]!.eternal).toBe(true);
         const bloodlust = player2.inPlay[0]! as ItemCard;

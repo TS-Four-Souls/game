@@ -18,7 +18,7 @@ import {
     diceWillRollSelector,
     stackElementThatTargetMyItemOrDiceSelector
 } from "@/models/targetSelector.ts";
-import {Card, CharacterCard, ItemCard, MonsterCard} from "@/models/cards.ts";
+import {Card, ItemCard, MonsterCard} from "@/models/cards.ts";
 import { DiceWillRoll, EffectOnStack, LootCardEffect } from '@/models/stackElement';
 import {Player} from "@/models/entities/player.ts";
 import {DiceRoll} from "@/models/stackElement.ts";
@@ -123,8 +123,8 @@ export const selectNonEternalItemOrASoul = (game: Game, min: number = 1, max: nu
     [createSelector(toSerializedTranslation("selector.nonEternalItemOrSoul"), itemAndSoulSelector((player: Player, card: ItemCard) => card.eternal === false, game), min, max)];
 export const selectNonEternalCardInPlay = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.nonEternalCardInPlay"), (issuer: Player) => [
-        // Characters are flagged eternal to keep them out of item selectors, but they aren't Eternal (rulebook): include them.
-        ...game.cardsInPlay.filter(card => card.eternal === false || card instanceof CharacterCard),
+        // Characters included: they aren't Eternal (rulebook).
+        ...game.cardsInPlay.filter(card => card.eternal === false),
         // Souls are in play too (rulebook, In Play).
         ...game.players.flatMap(player => player.targetableSouls),
     ], min, max)];
