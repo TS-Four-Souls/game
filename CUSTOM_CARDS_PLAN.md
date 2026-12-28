@@ -127,10 +127,36 @@ from `data/cards`, and every lookup goes through it.
    - Characters appear in character selection. Eternal items are linked through `eternalCard`.
 4. Once the game has started, the custom sets are locked.
 
-### 2.3 Network messages
-- New requests: `UploadCustomSet`, `RemoveCustomSet` (host only, before start).
-- New broadcast: `CustomSetsChanged { sets: CatalogueEntry[] }`.
-- Add both to `IGNORED_REQUESTS` in the replay, or give them a dedicated replay step.
+### 2.3 Network (done, M4)
+- **Upload over HTTP**, because sets can be up to 60 MB and socket.io refuses messages over 1 MB:
+  `POST /custom-sets/<roomId>`, body = the archive, headers `x-api-key` and `x-socket-id` (the
+  host's socket id, which other clients never see). `src/network/customSetHttp.ts`, routed in
+  `server.ts`. Everything else stays on socket.io.
+- **Socket messages** (host only, lobby only): `removeCustomSet(setId)`,
+  `setCustomSetEnabled({ setId, enabled })`.
+- **Room updates** carry only `customSets: CustomSetSummary[]` (id, name, author, languages,
+  hash, enabled, card count). Room updates are sent on every game change, so the full catalogue
+  is not in them: clients fetch `GET /custom-sets/<roomId>/<setId>/<hash>/catalogue.json` once
+  per set and hash, and images from `…/<hash>/<cardId>_<width>_<lang>.webp`. These URLs never
+  change content (cached as immutable). An undeclared language serves the English image.
+- Paths are shared in `customSetPaths` (`src/shared/customCards.ts`).
+- **Room service** (`src/network/customSets.ts`): reads the archive (`models/customSetArchive.ts`,
+  fflate, sizes checked before inflating), validates it (M3), converts images
+  (`models/customSetImages.ts`, sharp, the client's WebP sizes), checks room limits and the
+  memory budgets, then `setCards` and rebuilds the character choices. Uploads are queued (2 at a
+  time) and limited per connection. Images are freed when a set is removed or the room deleted.
+- **Toggles**: `GameParameters.setCustomSetEnabled(setId, enabled)` works like an expansion
+  toggle (filter on `custom-<setId>-`). `Game` copies them with the cards.
+- The replay (M5) will need the custom sets in the log: uploads aren't socket requests, so they
+  don't appear in `IGNORED_REQUESTS`.
+- **Client**: `front-astro/src/utils/customCards.ts` keeps the room's sets and catalogues
+  (synced on every room update). The language context falls back to custom names for
+  `cardNames.custom-…` keys and merges custom boxes into its dictionaries, so every place showing
+  names and boxes works unchanged. `card.tsx` takes custom images from the game server. The lobby
+  shows `CustomSetsPanel` (upload, toggles, remove, error report, catalogue viewer). Its text is
+  English for now (M8).
+- **Tool** until the card maker exists: `bun run custom-set example <folder>` writes a sample
+  set, `bun run custom-set build <folder>` zips a set folder and runs the server's checks.
 
 ### 2.4 Logs and reload
 - The game log records `{ setId, name, hash }` for each custom set in use.
@@ -405,7 +431,7 @@ Option A in detail:
 | M1 ✅ | Groundwork | `CardOrigin.Custom`, shared schema, custom set format, slug rules. Done: `src/shared/customCards.ts` (copied to `front-astro/src/shared/`), `src/tests/customCards.test.ts` | — |
 | M2 ✅ | Card list per room | `GameParameters.cards` / `setCards`, remove global `CARDS`, tests still pass | M1 |
 | M3 ✅ | Validation | Conversion to engine JSON, dry-run parse in a throwaway game, box count, official names (§3.2) | M2 |
-| M4 | Upload flow | Network messages, custom set step, parameters screen, server image relay, catalogue viewer | M2, M3 |
+| M4 ✅ | Upload flow | HTTP upload, socket messages, room service, image relay, lobby panel, catalogue viewer, `custom-set` tool (§2.3) | M2, M3 |
 | M5 | Reload | Hash in logs, ask for the set on reload | M4 |
 | M6 | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI | M3 |
 | M7 | Card maker | Form, effect builder, boxes editor, import/export, validation | M6 |
