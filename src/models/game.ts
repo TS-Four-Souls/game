@@ -111,11 +111,14 @@ export class Game {
     this.seed = seed; // if seed is empty, it will be set to a random value.
     this._emitter = new GameEventEmitter();
     this._gameStateSerializer = new GameStateSerializer(this);
-    if(gameParameters !== undefined)
+    if(gameParameters !== undefined) {
+      // The JSON copy below only carries counts and options: the room's cards come first.
+      this.gameParameters.setCards(gameParameters.cards, false);
       this.gameParameters.loadFromJson(
         gameParameters.toJson(),
         gameParameters.deckMode,
       );
+    }
   }
 ////////////////////////////////////// Getters //////////////////////////////////////
 

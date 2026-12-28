@@ -1,5 +1,7 @@
 import { GameError } from "@/models/GameError";
-import { CARD_SETS } from "@/models/handlers/cardHandler";
+import { BASE_CARDS, BASE_CARD_SETS } from "@/models/handlers/cardHandler";
+import { LoadsCardSets, type CardSetsCollection } from "./cards";
+import type { GenericCardType } from "@/types/cardTypes";
 import type {
   CharacterCardConfig,
   DeckConfig,
@@ -70,6 +72,9 @@ class NumericGameParameter {
   }
 }
 
+/** The cards a deck parameter offers: one `CardSet` of the room's cards. */
+type DeckCardSource = { readonly cards: readonly Card[] };
+
 class DeckParameter {
   protected _type: DeckType;
   protected _currentCount: number = 0;
@@ -84,6 +89,7 @@ class DeckParameter {
     maxCardInDeck: number = 1000,
     protected readonly onChange: () => void,
     protected F: (card: Card) => boolean,
+    protected _source: DeckCardSource,
   ) {
     this._type = type;
     this._currentCount = -1;
@@ -95,6 +101,14 @@ class DeckParameter {
   }
   get count(): number {
     return this._currentCount;
+  }
+
+  /** Offers another list of cards (the room's cards changed). Counts go back to their defaults. */
+  setCardSource(source: DeckCardSource): void {
+    this._source = source;
+    this._cards = [];
+    this.createParamForUniqueCards();
+    this.resetCardCounts(false);
   }
 
   get cardsParam(): { card: Card; param: NumericGameParameter }[] {
@@ -145,7 +159,7 @@ class DeckParameter {
   createParamForUniqueCards(): void {
     const uniqueCards: { card: Card; count: number }[] = [];
     this._currentCount = 0;
-    for (const card of CARD_SETS[this._type].cards) {
+    for (const card of this._source.cards) {
       let existing = this._type === "character" ? undefined : uniqueCards.find((c) => c.card.isSameCard(card));
       if (!existing) {
         uniqueCards.push({ card, count: 0 });
@@ -244,7 +258,7 @@ class DeckParameter {
     for (const card of this._cards) {
       card.param.reset(emitChange);
     }
-    this._currentCount = CARD_SETS[this._type].cards.length;
+    this._currentCount = this._source.cards.length;
   }
 
   get total(): number {
@@ -275,8 +289,9 @@ class CharacterDeckParameter extends DeckParameter {
     maxCardInDeck: number = 1000,
     onChange: () => void,
     F: (card: Card) => boolean,
+    source: DeckCardSource,
   ) {
-    super("character", minCardInDeck, maxCardInDeck, onChange, F);
+    super("character", minCardInDeck, maxCardInDeck, onChange, F, source);
   }
   override json(): CharacterCardConfig[] {
     const result: CharacterCardConfig[] = [];
@@ -366,6 +381,29 @@ export class GameParameters {
   readonly _getCurrentNbPlayers = (): number =>
     Math.max(this._currentNbPlayers, 1);
 
+  private _cards: readonly GenericCardType[] = BASE_CARDS;
+  private _cardSets: CardSetsCollection = BASE_CARD_SETS;
+  /** Every card this room can play with: the official cards, then the room's custom cards. */
+  get cards(): readonly GenericCardType[] {
+    return this._cards;
+  }
+  get cardSets(): CardSetsCollection {
+    return this._cardSets;
+  }
+  /**
+   * Replaces the room's cards, e.g. when a custom set is added or removed.
+   * Deck counts go back to their defaults, expansion toggles are kept.
+   */
+  setCards(cards: readonly GenericCardType[], emitChange: boolean = true): void {
+    if (cards === this._cards) return;
+    this._cards = cards;
+    this._cardSets = cards === BASE_CARDS ? BASE_CARD_SETS : LoadsCardSets(cards).cardSets;
+    this._deckMode = "standard";
+    for (const deck of [this.character, this.monster, this.treasure, this.loot, this.bsoul, this.room])
+      deck.setCardSource(this._cardSets[deck.type]);
+    if (emitChange) this._onChange();
+  }
+
   private _deckMode: "standard" | "custom" = "standard";
   get deckMode(): "standard" | "custom" {
     return this._deckMode;
@@ -435,13 +473,14 @@ export class GameParameters {
     );
     this.nbSoulsToWin = new NumericGameParameter(1, 4, 20, onChange);
     this.resolveCooldown = new NumericGameParameter(0, 0, 100, onChange);
-    this.character = new CharacterDeckParameter(4, 100, onChange, this._filter);
+    this.character = new CharacterDeckParameter(4, 100, onChange, this._filter, this._cardSets.character);
     this.monster = new DeckParameter(
       "monster",
       0,
       1000,
       onChange,
       this._filter,
+      this._cardSets.monster,
     );
     this.treasure = new DeckParameter(
       "treasure",
@@ -449,10 +488,11 @@ export class GameParameters {
       1000,
       onChange,
       this._filter,
+      this._cardSets.treasure,
     );
-    this.loot = new DeckParameter("loot", 0, 1000, onChange, this._filter);
-    this.bsoul = new DeckParameter("bsoul", 0, 100, onChange, this._filter);
-    this.room = new DeckParameter("room", 0, 100, onChange, this._filter);
+    this.loot = new DeckParameter("loot", 0, 1000, onChange, this._filter, this._cardSets.loot);
+    this.bsoul = new DeckParameter("bsoul", 0, 100, onChange, this._filter, this._cardSets.bsoul);
+    this.room = new DeckParameter("room", 0, 100, onChange, this._filter, this._cardSets.room);
     this.nbItemsInShop = new NumericGameParameter(0, 2, 6, onChange);
     this.mulliganCharacterNbOptions = new NumericGameParameter(1, 1, 5, onChange);
     this.mulliganCharacterReroll = new BooleanGameParameter(false, onChange);

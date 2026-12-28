@@ -6,7 +6,7 @@ import {
   sendRoomChangedToUser,
   sendUserAssigned,
 } from "./utils";
-import { CARD_SETS } from "@/models/handlers/cardHandler";
+import type { CardSetsCollection } from "@/models/cards";
 import type { AdminRoom, RoomCharacter } from "@/shared/api";
 import { enterIntroStep } from "./introStep";
 import bun from "bun";
@@ -78,15 +78,16 @@ class RoomManager {
   }
 
   createRoom(roomId: string, user: User): Room {
+    const params = new GameParameters(() => {
+      sendRoomChangedToAll(room);
+    });
     const room: Room = {
       id: roomId,
       users: [user],
       spectators: [],
       lastActionTimestamp: new Date(),
-      params: new GameParameters(() => {
-        sendRoomChangedToAll(room);
-      }),
-      characters: RoomManager.generateCharacterAndEternalPairs(),
+      params,
+      characters: RoomManager.generateCharacterAndEternalPairs(params.cardSets),
       createdAt: new Date(),
       gameCount: 0,
       isJoinAllowed: true,
@@ -95,8 +96,9 @@ class RoomManager {
     return room;
   }
 
-  private static generateCharacterAndEternalPairs = (): RoomCharacter[] => {
-    const charas = CARD_SETS.character.cards.map((card) => ({
+  /** Character choices of a room, from the room's own cards (custom characters included). */
+  static generateCharacterAndEternalPairs = (cardSets: CardSetsCollection): RoomCharacter[] => {
+    const charas = cardSets.character.cards.map((card) => ({
       character: card.jsonAPI,
       eternal: card.eternalCard,
     }));

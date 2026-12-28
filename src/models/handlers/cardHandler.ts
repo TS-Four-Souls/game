@@ -37,10 +37,14 @@ import { type CounterType, type PendingSelectionReason, type SerializedTranslati
 import { toSerializedTranslation } from "@/utils/translation";
 import { bSoulEffectParser } from "../effects/bonusSoulEffects";
 import { TargetBuilder } from "../targetBuilder";
-import { CardType, MonsterCardSubtype, type MonsterCardType, type TreasureCardType } from "@/types/cardTypes";
+import { CardType, MonsterCardSubtype, type GenericCardType, type MonsterCardType, type TreasureCardType } from "@/types/cardTypes";
 
-const CARDS = await loadCards(process.cwd() + "/data/cards");
-export const {nextGlobalId, cardSets: CARD_SETS} = LoadsCardSets(CARDS);
+/**
+ * Official cards, loaded once and shared by every room. Never mutate them.
+ * A room plays with its own list, `GameParameters.cards`: these cards plus the room's custom cards.
+ */
+export const BASE_CARDS: readonly GenericCardType[] = Object.freeze(await loadCards(process.cwd() + "/data/cards"));
+export const {cardSets: BASE_CARD_SETS} = LoadsCardSets(BASE_CARDS);
 export class CardHandler {
   private _game: Game;
 
@@ -850,9 +854,7 @@ export class CardHandler {
     if(this._decks["character"]._order!.length !== 0)
       return;
     this._decks = LoadDecks(
-      CARDS
-      // .filter((c) => c.slug.includes("fsp2") || (c.type !== "treasure" && c.type !== "monster"))
-      ,
+      this.game.gameParameters.cards,
       this.game.players.length,
       this.game.gameParameters,
       this.game

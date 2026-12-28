@@ -96,21 +96,29 @@ images/<cardId>/<lang>.png        # at least en
 Today [`CARDS`](src/models/handlers/cardHandler.ts) is a module-level constant loaded once
 from `data/cards`, and every lookup goes through it.
 
-### 2.1 `CardRegistry`
-- Create a `CardRegistry` class with: `base` (the shared, frozen official cards, loaded once as
-  today) plus `custom` (a `Map<slug, GenericCardType>` for the room).
-- `Game` owns a registry. Replace every direct use of `CARDS` with `game.cards`.
-  Main places: [cardHandler.ts](src/models/handlers/cardHandler.ts),
-  [gameParameters.ts](src/models/gameParameters.ts), [game.ts](src/models/game.ts)
-  (character selection), [loadGameFromLogs.ts](src/utils/loadGameFromLogs.ts).
-- **Performance.** The base pool is shared by reference, so no copy is made per room. The custom
-  overlay is a few KB of JSON per room. Effects are parsed when a card instance is built, as they
-  are today, so there is no extra cost per turn. The cost is per room, not per request.
-  Images are the only heavy part, and they are handled separately (§6).
+### 2.1 The room's card list (done, M2)
+- `cardHandler.ts` loads the official cards once into `BASE_CARDS` (frozen) and `BASE_CARD_SETS`.
+  Every room shares them.
+- Each room's `GameParameters` holds the room's list: `cards` (official cards, then custom cards)
+  and its `cardSets`. By default both point to the base objects, so a room without custom cards
+  costs nothing extra.
+- `GameParameters.setCards(cards)` replaces the list. Each deck parameter rebuilds its card list
+  in place (`DeckParameter.setCardSource`): counts go back to their defaults, expansion toggles
+  are kept. M4 calls it when a set is uploaded or removed.
+- `Game` copies the room's list (`setCards`) before copying the parameters' JSON.
+  `CardHandler.setupDecks` builds the decks from `game.gameParameters.cards`.
+- `RoomManager.generateCharacterAndEternalPairs(cardSets)` builds the room's character choices from
+  its own cards. M4 must call it again after an upload.
+- **Global ids.** `LoadsCardSets` sorts custom cards after all official cards, so adding custom
+  cards never changes the ids of official cards. It no longer sorts the shared array in place.
+- **Performance.** The base list is shared by reference. A room with custom cards builds its own
+  `CardSet`s once per `setCards`, and effects are parsed when a card instance is built, as today.
+  Images are the only heavy part (§6).
+- Still to do in M5: `loadGameFromLogs` must restore the custom cards from the log before replaying.
 
 ### 2.2 Room flow
 1. The host creates a room → **custom set step** (optional): upload one or more `.fscards` files.
-2. The server validates each set (§3) and attaches it to the room's registry. The room
+2. The server validates each set (§3) and adds it to the room's card list (`setCards`). The room
    broadcasts the catalogue (definitions plus image URLs) to everyone in it, players and spectators.
 3. **Parameters screen** ([deck-config-popup.tsx](../front-astro/src/components/onboarding/deck-config-popup.tsx),
    [start-step.tsx](../front-astro/src/components/onboarding/start-step.tsx)):
@@ -380,7 +388,7 @@ Option A in detail:
 | # | Milestone | Content | Depends on |
 |---|---|---|---|
 | M1 ✅ | Groundwork | `CardOrigin.Custom`, shared schema, custom set format, slug rules. Done: `src/shared/customCards.ts` (copied to `front-astro/src/shared/`), `src/tests/customCards.test.ts` | — |
-| M2 | Per-room registry | `CardRegistry`, remove global `CARDS`, tests still pass | M1 |
+| M2 ✅ | Card list per room | `GameParameters.cards` / `setCards`, remove global `CARDS`, tests still pass | M1 |
 | M3 | Dry-run parser | Parse without a live `Game`, validation pipeline (§3) | M2 |
 | M4 | Upload flow | Network messages, custom set step, parameters screen, server image relay, catalogue viewer | M2, M3 |
 | M5 | Reload | Hash in logs, ask for the set on reload | M4 |

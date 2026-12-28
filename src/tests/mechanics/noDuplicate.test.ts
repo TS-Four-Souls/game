@@ -1,6 +1,6 @@
 import type { ItemCard, LootCard, RoomCard } from "@/models/cards";
 import { BsoulCard, createCardFromJson } from "@/models/cards";
-import { CARD_SETS } from "@/models/handlers/cardHandler";
+import { BASE_CARD_SETS as CARD_SETS } from "@/models/handlers/cardHandler";
 import { bSoulEffectParser } from "@/models/effects/bonusSoulEffects";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Player } from "../../models/entities/player";

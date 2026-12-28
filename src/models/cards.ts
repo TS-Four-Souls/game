@@ -10,6 +10,7 @@ import type { GameParameters } from './gameParameters';
 import { EffectOnStack } from './stackElement';
 import { type CardSetsCollection, type DecksCollection, type DeckType, type DeckTypeToCardType, type TargetsSelector } from './types/cardTypes';
 import type { Game } from './game';
+import { isCustomSlug } from '@/shared/customCards';
 
 export type EffectRange = DescriptiveVisualEffectBox[];
 export type CardEffectsRanges = EffectRange[];
@@ -1220,7 +1221,11 @@ class CardSet<T extends Card> {
 * Loads card sets from an array of json cards.
 * Returns a dictionary of card sets indexed by their type.
 */
-function LoadsCardSets(json_array: GenericCardType[]) : {nextGlobalId: number, cardSets: CardSetsCollection} {
+/**
+ * Global ids follow the order of the cards sorted by name. Custom cards come after all official cards,
+ * so that adding custom cards to a room never changes the ids of official cards.
+ */
+function LoadsCardSets(cards: readonly GenericCardType[]) : {nextGlobalId: number, cardSets: CardSetsCollection} {
     const sets: CardSetsCollection = {
         loot: new CardSet<LootCard>('loot'),
         treasure: new CardSet<TreasureCard>('treasure'),
@@ -1230,8 +1235,9 @@ function LoadsCardSets(json_array: GenericCardType[]) : {nextGlobalId: number, c
         bsoul: new CardSet<BsoulCard>('bsoul'),
         room: new CardSet<RoomCard>('room'),
     };
-    json_array.sort((a, b) => 
-        (a.name + a.slug).localeCompare(b.name + b.slug)
+    const json_array = cards.toSorted((a, b) =>
+        Number(isCustomSlug(a.slug)) - Number(isCustomSlug(b.slug))
+        || (a.name + a.slug).localeCompare(b.name + b.slug)
     );
     let globalId = 0;
     for(let index:number = 0; index < json_array.length; index++) {
@@ -1704,7 +1710,7 @@ function getCardsByCopy<T extends Card>(set: CardSet<T>): T[][] {
     cardSetCopyCache.set(set, copies);
     return copies;
 }
-function LoadDecks(json_array: GenericCardType[], numPlayers: number, parameters: GameParameters, game: Game) : DecksCollection {
+function LoadDecks(json_array: readonly GenericCardType[], numPlayers: number, parameters: GameParameters, game: Game) : DecksCollection {
     // Create fresh CardSets from JSON to ensure independent card instances
     let {nextGlobalId, cardSets: decks_cardSets} = LoadsCardSets(json_array);
     
