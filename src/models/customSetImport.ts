@@ -6,14 +6,15 @@
  *   images/front/<lang>/<slug>.png         962×1312 (1312×962 for a room), for every language of the data repo
  *   boxes/<lang>.json, number-boxes/<lang>.json, translations/<lang>.json (cardNames)
  *
- * A card's slug is `<origin>-<cardId>`. Languages the set doesn't declare get its English image, boxes and name: the
- * data repo has every card in every language. Everything is checked as the server checks an upload first.
+ * A card's slug is `<origin>-<cardId>`. Languages the set doesn't declare get its main language's image, boxes and name
+ * (its first language): the data repo has every card in every language. Everything is checked as the server checks an upload first.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readCustomSetArchive } from "@/shared/customSetArchive";
 import {
   customCardOrientation,
+  customMainLanguage,
   type CustomCard,
   type CustomLanguage,
   type CustomSetManifest,
@@ -64,9 +65,9 @@ const ORIGIN = /^[a-z][a-z0-9]{0,9}$/;
 const perLanguage = <T>(make: () => T): Record<DataLanguage, T> =>
   Object.fromEntries(DATA_LANGUAGES.map((l) => [l, make()])) as Record<DataLanguage, T>;
 
-/** The language a card's image, boxes and name come from in `lang`: its own if the set declares it, else English. */
+/** The language a card's image, boxes and name come from in `lang`: its own if the set declares it, else the set's main one. */
 const sourceLanguage = (manifest: CustomSetManifest, lang: DataLanguage): CustomLanguage =>
-  (manifest.languages as readonly string[]).includes(lang) ? lang : "en";
+  (manifest.languages as readonly string[]).includes(lang) ? lang : customMainLanguage(manifest.languages);
 
 /** data/checks.ts reads the numbers of a card's abilities with this. */
 function dataCheckNumbers(effectOutcome: readonly string[]): number[] {
@@ -76,7 +77,7 @@ function dataCheckNumbers(effectOutcome: readonly string[]): number[] {
 
 /** The engine's card, with its official slug and origin, keys in the order of the official files. */
 function officialCardJson(manifest: CustomSetManifest, card: CustomCard, origin: string): Record<string, unknown> {
-  const engine = customCardToEngineJson(manifest.id, card) as unknown as Record<string, unknown>;
+  const engine = customCardToEngineJson(manifest.id, card, customMainLanguage(manifest.languages)) as unknown as Record<string, unknown>;
   const { defaultCount, ...rest } = engine;
   const json: Record<string, unknown> = { ...rest, slug: `${origin}-${card.id}`, origin };
   if (card.type === "character" && card.eternalCard !== undefined)
@@ -137,9 +138,12 @@ export async function planCustomSetImport(archive: Uint8Array, options: ImportOp
     manual,
   };
 
+  const main = customMainLanguage(manifest.languages);
   const missing = DATA_LANGUAGES.filter((l) => sourceLanguage(manifest, l) !== l);
   if (missing.length > 0)
-    warnings.push(`The set has no ${missing.join(", ")} version: those languages get the English image, boxes and name (text in English on the card).`);
+    warnings.push(`The set has no ${missing.join(", ")} version: those languages get its main language's (${main}) image, boxes and name.`);
+  if (main !== "en")
+    warnings.push(`The set's main language is ${main}: the card files' name and quote are in it, as is the English (en) image when the set has none.`);
 
   for (const card of manifest.cards) {
     const slug = `${origin}-${card.id}`;
@@ -159,19 +163,21 @@ export async function planCustomSetImport(archive: Uint8Array, options: ImportOp
       const numbers = card.numberBoxes?.[from] ?? [];
       if (numbers.length > 0) plan.numberBoxes[lang][slug] = numbers.map((b) => ({ ...b }));
       const name = card.i18n[lang]?.name;
+      const mainName = card.i18n[main]!.name;
       if (name !== undefined) plan.cardNames[lang][slug] = name;
       else if (!BULK_TRANSLATED.includes(lang)) {
-        plan.cardNames[lang][slug] = card.i18n.en!.name;
-        if (lang !== "en") warnings.push(`${slug}: no ${lang} name, the English one ("${card.i18n.en!.name}") is used: translate it in translations/${lang}.json.`);
+        // English and French must have every name (data/checks.ts).
+        plan.cardNames[lang][slug] = mainName;
+        warnings.push(`${slug}: no ${lang} name, the ${main} one ("${mainName}") is used: translate it in translations/${lang}.json.`);
       }
     }
     for (const [warning, langs] of boxIssues) warnings.push(`${slug} (${langs.join(", ")}): ${warning}`);
     const expected = dataCheckNumbers(card.effectOutcome);
-    const found = (card.numberBoxes?.en ?? []).map((b) => b.value);
+    const found = (card.numberBoxes?.[main] ?? []).map((b) => b.value);
     if (expected.join(",") !== found.join(","))
       warnings.push(`${slug}: \`bun check\` reads the numbers ${JSON.stringify(expected)} in its abilities, and its number boxes say ${JSON.stringify(found)}.`);
-    if (Object.entries(card.i18n).some(([lang, text]) => lang !== "en" && text?.quote !== undefined))
-      warnings.push(`${slug}: the data repo keeps the English quote only (its translations are on the images).`);
+    if (Object.entries(card.i18n).some(([lang, text]) => lang !== main && text?.quote !== undefined))
+      warnings.push(`${slug}: the data repo keeps one quote, in the set's main language (${main}); the others are on the images.`);
   }
   if (errors.length > 0) return { success: false, errors };
 

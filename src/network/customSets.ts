@@ -15,6 +15,7 @@ import {
   customCardOrientation,
   customCardSlug,
   customDisplayLanguage,
+  customMainLanguage,
   type CustomLanguage,
   type CustomSetCatalogue,
   type CustomSetIssue,
@@ -120,7 +121,7 @@ function buildCatalogue(manifest: CustomSetManifest, hash: string): CustomSetCat
       boxes: card.boxes,
       ...(card.numberBoxes !== undefined ? { numberBoxes: card.numberBoxes } : {}),
       ...("stats" in card && card.stats !== undefined ? { stats: { ...card.stats } } : {}),
-      search: cardSearchText(customCardToEngineJson(manifest.id, card)),
+      search: cardSearchText(customCardToEngineJson(manifest.id, card, customMainLanguage(manifest.languages))),
     })),
   };
 }

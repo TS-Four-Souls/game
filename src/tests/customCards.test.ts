@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import {
   CUSTOM_CARD_LIMITS,
   customCardOrientation,
+  customDisplayLanguage,
+  customMainLanguage,
   customCardSlug,
   isCustomSlug,
   parseCustomCardSlug,
@@ -194,11 +196,6 @@ describe("Custom set manifest", () => {
     expect(issues(set([loot("coin", { rewards: { coin: 3 } })]))[0]).toMatchObject({ cardId: "coin", path: "rewards" });
   });
 
-  it("requires English", () => {
-    const result = issues(set([loot("a", { i18n: { fr: { name: "A" } }, boxes: { fr: [box] } })], { languages: ["fr"] }));
-    expect(result.some((i) => i.path === "languages")).toBe(true);
-  });
-
   it("requires a name and boxes for every declared language", () => {
     const result = issues(set([loot("a")], { languages: ["en", "fr"] }));
     expect(result).toContainEqual(expect.objectContaining({ cardId: "a", path: "i18n.fr" }));
@@ -306,10 +303,18 @@ describe("Custom set manifest", () => {
     expect(issues(set([loot("a", { i18n: { en: { name: "A" }, de: { name: "A" } } })]))).toEqual([
       { cardId: "a", path: "i18n.de", message: "Unknown language: use en, fr, es or pt." },
     ]);
-    // Once, though two rules find it: no language declared, and English missing.
-    expect(issues(set([loot("a", { i18n: {}, boxes: {} })], { languages: [] }))).toEqual([
-      { path: "languages", message: "English (en) is required: it is shown when a player's language is missing." },
-    ]);
+    expect(issues(set([loot("a", { i18n: {}, boxes: {} })], { languages: [] }))).toEqual([{ path: "languages", message: "A set needs a language." }]);
+  });
+
+  it("takes any language as the main one, the first, shown when a player's is missing", () => {
+    const french = loot("piece", { boxes: { fr: [box] }, i18n: { fr: { name: "Pièce porte-bonheur" } } });
+    expect(validateCustomSetManifest(set([french], { languages: ["fr"] })).success).toBe(true);
+    // Each declared language needs its name and boxes, English like the others.
+    expect(issues(set([french], { languages: ["fr", "en"] })).map((i) => i.path)).toEqual(["i18n.en", "boxes.en"]);
+    expect(customMainLanguage(["fr", "en"])).toBe("fr");
+    expect(customDisplayLanguage(["fr", "en"], "en")).toBe("en");
+    expect(customDisplayLanguage(["fr", "es"], "en")).toBe("fr");
+    expect(customDisplayLanguage(["en", "fr"], "pt")).toBe("en");
   });
 });
 

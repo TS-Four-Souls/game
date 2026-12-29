@@ -12,6 +12,8 @@ import type { GameParameters } from "@/models/gameParameters";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
 import {
   customCardSlug,
+  customMainLanguage,
+  type CustomLanguage,
   type CustomCard,
   type CustomSetIssue,
   type CustomSetManifest,
@@ -54,14 +56,17 @@ export function cardSearchText(value: unknown): string {
   return parts.join(" ");
 }
 
-/** Engine JSON of a custom card. Image URLs are filled in when the set is attached to a room (M4). */
-export function customCardToEngineJson(setId: string, card: CustomCard): GenericCardType {
-  const en = card.i18n.en!;
+/**
+ * Engine JSON of a custom card, named in its set's main language (`mainLanguage`, the set's first: by default English,
+ * or the card's first language). Image URLs are filled in when the set is attached to a room (M4).
+ */
+export function customCardToEngineJson(setId: string, card: CustomCard, mainLanguage?: CustomLanguage): GenericCardType {
+  const main = card.i18n[mainLanguage ?? (card.i18n.en !== undefined ? "en" : customMainLanguage(Object.keys(card.i18n)))]!;
   const common = {
     slug: customCardSlug(setId, card.id),
     origin: CardOrigin.Custom,
-    name: en.name,
-    ...(en.quote !== undefined ? { quote: en.quote } : {}),
+    name: main.name,
+    ...(main.quote !== undefined ? { quote: main.quote } : {}),
     effectOutcome: [...card.effectOutcome],
     front: "",
     back: "",
@@ -144,7 +149,7 @@ export function customManifestHash(manifest: CustomSetManifest): string {
 
 /** The engine cards of custom sets, in order: as the room adds them after the official cards. */
 export function customSetCards(sets: readonly Pick<CustomSetRecord, "id" | "manifest">[]): GenericCardType[] {
-  return sets.flatMap((set) => set.manifest.cards.map((card) => customCardToEngineJson(set.id, card)));
+  return sets.flatMap((set) => set.manifest.cards.map((card) => customCardToEngineJson(set.id, card, customMainLanguage(set.manifest.languages))));
 }
 
 /**
@@ -199,11 +204,11 @@ export function validateCustomSet(
 
   for (const custom of manifest.cards) {
     const issue = (path: string, message: string) => issues.push({ cardId: custom.id, path, message });
-    const json = customCardToEngineJson(manifest.id, custom);
+    const json = customCardToEngineJson(manifest.id, custom, customMainLanguage(manifest.languages));
     cards.push(json);
 
     if (names.has(normalizeName(json.name)))
-      issue("i18n.en.name", `"${json.name}" is the name of an official card. Choose another name.`);
+      issue(`i18n.${customMainLanguage(manifest.languages)}.name`, `"${json.name}" is the name of an official card. Choose another name.`);
 
     const built = buildAndParse(game, json);
     if ("error" in built) {

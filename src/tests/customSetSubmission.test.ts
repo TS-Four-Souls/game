@@ -27,6 +27,7 @@ const { handleCustomSetRequest } = await import("@/network/customSetHttp");
 const { registerAdminSocket } = await import("@/network/admins");
 const { enterAdminStep } = await import("@/network/adminStep");
 const { customSetPaths, CUSTOM_CARD_LIMITS } = await import("@/shared/customCards");
+const { validateCustomSet } = await import("@/models/customSets");
 const { mergeJsonText, planCustomSetImport, readDataRepo, writeImportToDataRepo, writeImportToFolder, DATA_LANGUAGES } = await import(
   "@/models/customSetImport"
 );
@@ -263,11 +264,29 @@ describe("Importing a submitted set into the data repo", () => {
 
     expect(plan.manual.join()).toContain('"zz" is a new origin');
     const warnings = plan.warnings.join("\n");
-    expect(warnings).toContain("no es, pt version");
+    expect(warnings).toContain("The set has no es, pt version: those languages get its main language's (en) image");
     // The character's box starts at 0.62, above its stats.
     expect(warnings).toContain("zz-hero (en, fr, es, pt): the first box starts above 0.66");
     expect(warnings).toContain("enlarged (they may look blurry): zz-relic");
-    expect(warnings).toContain("zz-zap: the data repo keeps the English quote only");
+    expect(warnings).toContain("zz-zap: the data repo keeps one quote, in the set's main language (en)");
+  });
+
+  it("takes a set without English: its main language stands in for the languages it lacks", async () => {
+    const box = { top: 0.62, bottom: 0.07, left: 0.09, right: 0.08 };
+    const french = manifest("frset1", [lootCard("zap", { boxes: { fr: [box] }, i18n: { fr: { name: "Zip", quote: "Bzz" } } })], { languages: ["fr"] });
+    // In a room, the engine names it in French.
+    const validated = validateCustomSet(french as never);
+    expect(validated.success && validated.cards[0]!.name).toBe("Zip");
+    const result = await planCustomSetImport(await archive(french), { origin: "zz" });
+    if (!result.success) throw new Error(result.errors.join("\n"));
+    const { plan } = result;
+    expect(plan.cards[0]!.json).toMatchObject({ name: "Zip", quote: "Bzz" });
+    expect([plan.cardNames.en["zz-zap"], plan.cardNames.fr["zz-zap"], plan.cardNames.es["zz-zap"]]).toEqual(["Zip", "Zip", undefined]);
+    const image = (lang: string) => plan.images.find((i) => i.lang === lang)!.png;
+    expect(image("en")).toEqual(image("fr"));
+    expect(plan.boxes.en["zz-zap"]).toEqual([box]);
+    expect(plan.warnings.join("\n")).toContain("The set's main language is fr");
+    expect(plan.warnings.join("\n")).toContain('zz-zap: no en name, the fr one ("Zip") is used');
   });
 
   it("refuses a slug the data repo has, a bad origin, and a set with errors", async () => {

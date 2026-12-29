@@ -97,7 +97,7 @@ export const CUSTOM_CARD_LIMITS = {
 
 /* Card fields */
 
-/** Languages a custom card can provide. "en" is required and is the fallback for the others. */
+/** Languages a custom card can provide. A set's first language is its main one, shown when a player's language is missing. */
 export const customLanguageSchema = z.enum(["en", "fr", "es", "pt"], { error: "Unknown language: use en, fr, es or pt." });
 export type CustomLanguage = z.infer<typeof customLanguageSchema>;
 
@@ -486,11 +486,10 @@ export const customSetManifestSchema = z
     id: customSetIdSchema,
     name: z.string({ error: "A set needs a name." }).trim().min(1, "A set needs a name.").max(L.setNameLength, `A set's name has at most ${L.setNameLength} characters.`),
     author: z.string().trim().max(L.authorLength, `The author's name has at most ${L.authorLength} characters.`).optional(),
-    /** "en" is required. If an author provides a single language, it is entered as "en". */
+    /** The first one is the set's main language: players whose language the set lacks see the cards in it. */
     languages: z
       .array(customLanguageSchema)
-      .min(1, "English (en) is required: it is shown when a player's language is missing.")
-      .refine((langs) => langs.includes("en"), "English (en) is required: it is shown when a player's language is missing.")
+      .min(1, "A set needs a language.")
       .refine((langs) => new Set(langs).size === langs.length, "A language is declared twice."),
     cards: z.array(customCardSchema).min(1, "A set needs at least one card.").max(L.cardsPerSet, `A set has at most ${L.cardsPerSet} cards.`),
   })
@@ -665,9 +664,14 @@ export interface CustomSetCatalogue {
   cards: CustomCatalogueCard[];
 }
 
-/** Language a custom card is shown in: the viewer's if the set declares it, otherwise English. Image and boxes always follow it. */
+/** A set's main language: its first. Players whose language the set lacks see its cards in it. */
+export function customMainLanguage(languages: readonly string[]): CustomLanguage {
+  return (languages[0] ?? "en") as CustomLanguage;
+}
+
+/** Language a custom card is shown in: the viewer's if the set declares it, otherwise the set's main one. Image and boxes always follow it. */
 export function customDisplayLanguage(languages: readonly string[], wanted: string): CustomLanguage {
-  return (languages.includes(wanted) ? wanted : "en") as CustomLanguage;
+  return (languages.includes(wanted) ? wanted : customMainLanguage(languages)) as CustomLanguage;
 }
 
 /** HTTP paths on the game server, shared so that client and server agree. */
