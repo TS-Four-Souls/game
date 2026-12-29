@@ -654,27 +654,44 @@ maker (M7) will use for abilities.
 
 ---
 
-## 5. Card maker tool
+## 5. Card maker tool (done, M7)
 
-A new page in `front-astro` (for example `/card-maker`), also reachable from the custom set step.
+The page `/card-maker` in `front-astro` (English, no translation keys), linked from the room's
+custom sets panel. Everything stays in the player's browser until they export or upload.
 
-1. **Set view**: list, add, duplicate and delete cards. Import/export `.fscards`.
-2. **Card form**: type → subtype → only the relevant fields (stats, evasion, rewards, eternal card, count).
-3. **Effect builder**: pick a context, then pick catalogue entries and fill their slots with
-   typed inputs (number pickers, selector dropdowns). Nest triggers, sub-effects and composition
-   operators. A live preview shows the rendered text in each language.
-   Only options that are valid in the current context and selection mode are offered (§4.2).
-4. **Image**: the player uploads a finished card image for each language they declare (only `en`
-   is required). The tool never composes or draws the card.
-5. **Boxes (required, placed by the player)**: on **each language's image**, place one box per
-   ability, and one number box per number in the abilities (§3, required). The data repo's box
-   tool only shows boxes: the editor is new (`box-editor.tsx`).
-   Normalized coordinates use the same schema as `data/boxes/*.json`. Export is blocked until
-   every ability has a box.
-6. **Validate**: runs the same checks as §3 (shared code) and shows errors next to each card.
-7. **Languages**: add or remove a language for the whole set. Adding one asks, for every card,
-   for a name (and quote), an image and its boxes. Effect text is generated. Languages that are
-   not declared fall back to `en`.
+1. **Set view** (`components/card-maker/card-maker-page.tsx`): set id, name, author, languages
+   (English always; removing one asks first, it deletes that language's names, images and boxes);
+   the card list with each card's problems; add, duplicate (images and boxes too) and delete.
+2. **Card form** (`card-form.tsx`): type → subtype → only that type's fields (stats, evasion,
+   rewards, count, minimum players, a character's eternal card among the set's eternal cards),
+   name and quote per language. A card's id follows its English name until edited, and a rename
+   moves its images and updates the characters that point at it.
+3. **Abilities and tags**: the effect editor's parts (`effect-editor/abilities-editor.tsx`, logic
+   in `abilities-analysis.ts`), shared with `/effects`: only what the catalogue reads, with its
+   suggestions, hints, tag rules and card checks.
+4. **Images** (`card-images.tsx`): a finished image per language, checked before it is kept as the
+   server will check it (real format by its bytes, no animation, 3 MB, width and shape of the
+   card's orientation). The tool never composes or draws the card.
+5. **Boxes** (`box-editor.tsx`, `box-geometry.ts`): on each language's image, one box per text
+   region (computed by `cardTextRegions`, as the server does; the region skipped after a roll is
+   filled by the tool) and one number box per number in the abilities. Draw, move and resize
+   with the pointer, or with the keyboard; the numbers are shown as the game shows them; undo;
+   another language's boxes can be copied as a start.
+6. **Problems**: the shared schema checks (`validateCustomSetManifest`) plus a missing image, an
+   unplaced box, an ability the catalogue doesn't read, shown next to their card and field. The
+   server's engine dry-run can't run in the browser: an upload may still be refused.
+7. **Autosave** (`utils/cardMakerDraft.ts`): the draft and its images in IndexedDB
+   ("fos-card-maker"), saved after every change and restored on load. "New set" asks first.
+8. **Open and export** `.fscards` (`src/shared/customSetArchive.ts`, the server's reader and its
+   limits): a file with errors opens with them listed, to fix them; export is blocked until there
+   are no problems, and the file is read back with the server's strict reader before it is given.
+9. **Lobby**: uploads are authorized by the room's connection, so the maker (another tab) doesn't
+   upload itself: the host's "Upload the card maker's set" button reads the draft (same site) and
+   uploads it as a file. The plain logic is in `utils/cardMaker.ts` (draft → manifest, slots,
+   renames, import).
+
+Not done: a live preview of a card's text in each language (the image is the player's own), and
+two card maker tabs open at once (the last save wins).
 
 ---
 
@@ -768,7 +785,7 @@ Option A in detail:
 | M4 ✅ | Upload flow | HTTP upload, socket messages, room service, image relay, lobby panel, catalogue viewer, `custom-set` tool (§2.3) | M2, M3 |
 | M5 ✅ | Reload | Hash and card JSON in logs, ask for the set on reload, or play without images (§2.4). Done: the `CustomSets` log entry, `applyCustomSetRecords`, `customSetsForSavedGame`, `src/tests/customSetReload.test.ts` | M4 |
 | M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 97.3% of official abilities can be built, souls' abilities, 28 official cards rebuilt and tested, the effect editor page `/effects` (§4) | M3 |
-| M7 | Card maker | Form, effect builder, boxes editor, import/export, validation | M6 |
+| M7 ✅ | Card maker | Form, effect builder, boxes editor, import/export, validation. Done: `/card-maker` (§5), shared `.fscards` reader and writer, shared text regions, required number boxes | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
 | M9 | Bots + fuzzing | | M4, M6 |
 | M10 | Submission | Submit button, import script | M7 |

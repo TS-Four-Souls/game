@@ -565,6 +565,8 @@ export function renderAbility(node: AbilityNode): string {
             return `[Paid Effect] ${sentenceCase(`${renderCost(node.cost)}:\n${endSentence(renderEffect(node.effect))}`)}`;
         case "play":
         case "event":
+            // A keyword, as official cards write it: no period (customCards.ts and the engine look for "Ambush").
+            if (node.effect.kind === "leaf" && node.effect.id === "ambush") return "Ambush";
             return sentenceCase(endSentence(renderEffect(node.effect)));
         case "static":
             return sentenceCase(endSentence(fill(leafById.get(node.id)?.text ?? `<${node.id}>`, node.n)));
