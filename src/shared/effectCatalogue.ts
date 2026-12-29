@@ -25,7 +25,7 @@
  * counts the official abilities the blocks rebuild. Shared with the client (copy to front-astro/src/shared/ with the
  * card maker, M7).
  */
-import { CUSTOM_CARD_LIMITS, type CustomCard } from "./customCards";
+import { CUSTOM_CARD_LIMITS, ONE_TAP_ABILITY, type CustomCard } from "./customCards";
 import { LEAVES } from "./effectCatalogueLeaves";
 
 /* Contexts */
@@ -221,6 +221,9 @@ export const COSTS: readonly Cost[] = [
     { id: "destroy-items", text: "destroy {0} items you control", slots: [[2, 3, "items"]], official: 1 },
     { id: "give-an-item", text: "give another non-eternal item you control to another player", official: 1 },
 ];
+
+/** Costs whose items are chosen as the ability is activated, before its effect's targets. */
+const ITEMS_PICKED_BY_COST: ReadonlySet<string> = new Set(["destroy-an-item", "destroy-items"]);
 
 /* Cards */
 
@@ -419,7 +422,7 @@ const ABOUT_THIS_MONSTER: ReadonlySet<string> = new Set(["cancel-the-attack", "c
 const CLEARS_TARGETS: ReadonlySet<string> = new Set(["loot-equal-to-the-number-of-cards-discarded-in-this-way", "loot-equal-to-the-number-of-cards-discarded"]);
 /** Leaves whose targets chosen on activation are any number up to a limit: the targets are one list, and they would take
  *  those chosen for what follows them in the same sentence. */
-const TAKES_TARGETS_LEFT: ReadonlySet<string> = new Set(["deal-x-damage-to-up-to-x-monsters-or-players", "recharge-up-to-x-other-items-in-play", "choose-any-number-of-players-those-players-loot-x"]);
+const TAKES_TARGETS_LEFT: ReadonlySet<string> = new Set(["deal-x-damage-to-up-to-x-monsters-or-players", "recharge-up-to-x-other-items-in-play", "choose-any-number-of-players-those-players-loot-x", "recharge-up-to-x-items-you-control"]);
 /** Leaves that are a roll's result, never all of them: "roll again" rolls the same dice again (Water Bottle). */
 export const ONLY_RESULT: ReadonlySet<string> = new Set(["roll-again"]);
 
@@ -998,6 +1001,10 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
                 const cost = costById.get(node.cost.id);
                 if (!cost) issues.push({ path: ["cost"], message: `Unknown cost "${node.cost.id}".` });
                 else checkNumbers(cost.slots, node.cost.n, ["cost"], issues);
+                // The items it destroys are targets chosen before the effect's, and the engine reads the option of "choose
+                // one" from the first target (Effect.getVisualEffectBoxFromTargets): no official card has both.
+                if (cost && ITEMS_PICKED_BY_COST.has(cost.id) && node.effect.kind === "chooseOne")
+                    issues.push({ path: ["effect"], message: "\"Choose one-\" can't follow a cost that destroys items you control (they are picked first): use another cost." });
             } else if (node.kind === "paid") issues.push({ path: ["cost"], message: "A $ ability has a cost." });
             checkEffect(node.effect, { ...top, cost: node.cost?.id, destroyed: node.cost?.id === "destroy-this" }, ["effect"], issues);
             break;
@@ -1101,6 +1108,8 @@ export function validateCard(abilities: readonly AbilityNode[], kind: CardKind):
             issues.push({ path: [i], message: "The card becomes an item once." });
         if (kind === "event" && becomesItem > 0 && entersAsItem === 0 && abilities.length > 1 && !BECOMES_ITEM_WITH.test(texts[i]!))
             issues.push({ path: [i], message: "An event that becomes an item with an ability has no other ability." });
+        if (a.kind === "tap" && abilities.findIndex(b => b.kind === "tap") < i)
+            issues.push({ path: [i], message: ONE_TAP_ABILITY });
     });
     if (entersAsItem > 0 && abilities.length === entersAsItem)
         issues.push({ path: [abilities.findIndex(a => a.kind === "entersAsItem")], message: "Give the item it becomes an ability." });

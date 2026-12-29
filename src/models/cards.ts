@@ -167,6 +167,19 @@ class Card {
         // tmp
         return { startIndex:0, endIndex:0 };
     }
+
+    /**
+     * The box of a "choose one-" option: that of the ability with exactly these options, whose boxes are its option lines
+     * (cardTextRegions). By its text alone, an option could get the box of another ability that has that text (a custom
+     * card's "Gain 1¢." and an option "Gain 1¢.").
+     */
+    chooseOneOptionBox(option: string, options: readonly string[]): VisualEffectBox {
+        const normalize = (s: string): string => s.toLowerCase().replaceAll("!", "").replaceAll("-", "").trim();
+        const wanted = options.map(normalize);
+        const range = this._separatorIds.find(r => r.length === wanted.length && r.every((e, i) => normalize(e.description) === wanted[i]));
+        const box = range?.[wanted.indexOf(normalize(option))];
+        return box ? { startIndex: box.startIndex, endIndex: box.endIndex } : this.visualEffectBoxFromDescription(option);
+    }
     get counters(): CounterHandler {
         return this._counterHandler;
     }

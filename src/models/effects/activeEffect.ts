@@ -422,7 +422,7 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
                 throw new GameError("Effect issuer is not a player.", toSerializedTranslation("error.effectIssuerMustBePlayer"));
             const choices = effects.map((effect, i) => ({
                     description: lines[i + 1]!,
-                    visualEffectBox: data.it.visualEffectBoxFromDescription(lines[i + 1]!),
+                    visualEffectBox: data.it.chooseOneOptionBox(lines[i + 1]!, lines.slice(1)),
                     card: data.it,
                     admissibleTargets: effect.targetSelectors,
                 }))
@@ -431,7 +431,7 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
                 (data.next as string).toLowerCase();
             if(!description)
                 throw new GameError("No description found for choose one effect.", toSerializedTranslation("error.behaviorError", { error: "No description found for choose one effect."}));
-            data.visualEffectBox = data.it.visualEffectBoxFromDescription(description);
+            data.visualEffectBox = data.it.chooseOneOptionBox(description, lines.slice(1));
             for(let i = 0; i < effects.length; i++) {
                 if (description === lines[i+1]) {
                     // Chosen as it resolves (a triggered ability, an event): the option's own targets are chosen now too.
@@ -449,7 +449,7 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
                 // Construct ChooseOneOptions array from parsed effects
                 return effects.map((effect, i) => ({
                     description: lines[i + 1]!,
-                    visualEffectBox: card.visualEffectBoxFromDescription(lines[i + 1]!),
+                    visualEffectBox: card.chooseOneOptionBox(lines[i + 1]!, lines.slice(1)),
                     card: card,
                     admissibleTargets: effect.targetSelectors,
                 }));
@@ -3310,9 +3310,11 @@ export function rechargeUpToXItems(game: Game, x: number, type: "youControl" | "
         const possible = type === "youControl" ? data.issuer.inPlay : game.players.flatMap(p => p.inPlay);
         const itemsToRecharge = (await data.selectAndRecord(game, data.issuer, 0, x,possible, qq("selector.rechargeableItems"), data.serializedCardAndBox, false, true, true)).selected;
         for(let i = 0; i < x; i++) {
-            const next = data.next;
+            // Looked at first: the next target can be that of what follows ("…, then change the result of a dice roll").
+            const next = data.peek();
             if(!next || !(next instanceof ItemCard) || !game.visibleItems.includes(next) || next === data.it)
                 break;
+            data.next;
             itemsToRecharge.push(next as ItemCard);
         }
         for (const item of itemsToRecharge) {
@@ -4453,9 +4455,17 @@ export function thisBecomeSoulGainItEffect(game: Game): SyncEffectFunction {
             return false;
         if(data.it instanceof ItemCard === true || data.it instanceof MonsterCard === true)
             game.obtainCard(data.it.slug, data.it.globalId);
+        // Or from a discard pile: destroyed as the cost (Pandora's Box), or a loot card discarded once played, before
+        // the roll that says it (obtainCard doesn't look there).
+        for (const name of game.deckNames)
+            if ((game.decks[name].discard as Card[]).includes(it))
+                (game.decks[name] as unknown as { getFromDiscard(c: Card): boolean }).getFromDiscard(it);
         data.it.soul = 1;
         if(data.it instanceof MonsterCard)
             data.it.afterEffect = "handled";
+        // A loot card being played is the soul now: it isn't discarded once it resolves (as Ambush, the monster).
+        if(data.it instanceof LootCard)
+            data.it.afterEffect = "nothing";
         game.cardHandler.addSoul(data.issuer, data.it);
         return true;
     };

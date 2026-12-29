@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createCardFromJson, type Card, type ItemCard, type LootCard, type MonsterCard } from "@/models/cards";
-import { customCardToEngineJson, validateCustomSet } from "@/models/customSets";
+import { cardSearchText, customCardToEngineJson, validateCustomSet } from "@/models/customSets";
 import { Game } from "@/models/game";
 import { GameParameters } from "@/models/gameParameters";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
@@ -71,7 +71,7 @@ describe("Custom set validation", () => {
   });
 
   it("points at the active ability that can't be parsed", () => {
-    const m = manifest([card("a", { effectOutcome: ["[Tap Effect] Loot 1.", "[Tap Effect] Summon a dragon."], boxes: { en: boxes(2) } })]);
+    const m = manifest([card("a", { effectOutcome: ["[Tap Effect] Loot 1.", "[Paid Effect] Pay 1¢:\nSummon a dragon."], boxes: { en: boxes(2) } })]);
     expect(issuesOf(m)).toEqual([
       expect.objectContaining({ cardId: "a", path: "effectOutcome.1", message: expect.stringContaining("Could not parse effect") }),
     ]);
@@ -228,3 +228,16 @@ describe("Custom card tags in a game", () => {
     expect(soulOfGuppy()).toBe(true);
   });
 });
+
+describe("Custom cards in the deck window's search", () => {
+  it("get the same search text as official cards: type, subtype, rewards, stats, tags, minimum players", () => {
+    const m = manifest([
+      card("blob", { type: "monster", subtype: "bmonster", effectOutcome: [], boxes: { en: [] }, stats: { healthPoints: 3, attackPoints: 1, evasionPoints: 4 }, rewards: { soul: 1, coin: 2 } }),
+      card("fin", { type: "treasure", subtype: "ptreasure", guppy: true, minimumPlayers: 3, effectOutcome: ["+1 [ATK]"] }),
+    ]);
+    const [blob, fin] = m.cards.map((c) => cardSearchText(customCardToEngineJson(m.id, c)));
+    expect(blob).toBe(":custom-abc123-blob Custom blob minimumPlayers: 1 defaultCount: 1 :monster :bmonster healthPoints: 3 attackPoints: 1 evasionPoints: 4 soul: 1 coin: 2");
+    for (const word of [":treasure", ":ptreasure", ":guppy", "minimumPlayers: 3", "+1 [ATK]"]) expect(fin).toContain(word);
+  });
+});
+

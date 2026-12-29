@@ -1,4 +1,6 @@
 import { GameParameters } from "@/models/gameParameters";
+import { BASE_CARDS } from "@/models/handlers/cardHandler";
+import type { GenericCardType } from "@/types/cardTypes";
 import { Team, type DeckConfigPatch, type PendingSelectionReason, type SerializedTranslation } from "@/shared/api";
 import { shuffle } from "@/utils/auxiliary";
 import type { BsoulCard, MonsterCard, RoomCard, TreasureCard } from "../models/cards";
@@ -162,6 +164,12 @@ export interface GameSetupConfig {
      * @example [1, 2, 1, 2]
      */
     teams?: number[];
+
+    /**
+     * Engine cards of custom sets (customSetCards), added after the official cards as a room adds them: they go into the
+     * decks like the official cards, with their counts.
+     */
+    customCards?: readonly GenericCardType[];
 }
 
 /**
@@ -220,10 +228,13 @@ export async function setupTestGame(config: GameSetupConfig = {}): Promise<GameS
         forbiddenCards = [],
         parameters = [],
         teams,
+        customCards = [],
     } = config;
 
     // Create game instance
     const params = new GameParameters(() => {});
+    if (customCards.length > 0)
+        params.setCards([...BASE_CARDS, ...customCards], false);
     params.setParameterByKey("decksConfig", {nbPlayerCardRestriction: {text: "", value: false}} as DeckConfigPatch);
     params.setParameterByKey("lootPlayPerTurn", 10);
     params.setParameterByKey("decksConfig", {useRCards: {text: "", value: true}} as DeckConfigPatch);

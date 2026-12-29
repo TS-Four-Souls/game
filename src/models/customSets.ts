@@ -19,6 +19,41 @@ import {
 } from "@/shared/customCards";
 import { CardOrigin, CardType, type GenericCardType } from "@/types/cardTypes";
 
+const SEARCH_EXCLUDED_FIELDS = new Set(["front", "back", "origin"]);
+
+/**
+ * A card's text for the deck window's search and filters (deck-config-popup.tsx), made from its JSON as
+ * data/generateParsableCardMetadata.py makes it for official cards: a string field as is (":word" if it is one word),
+ * a number as "field: n", true as ":field", every nested field visited, front, back and origin left out.
+ */
+export function cardSearchText(value: unknown): string {
+  const parts: string[] = [];
+  const visit = (current: unknown, field?: string): void => {
+    if (current === null || current === undefined) return;
+    if (typeof current === "boolean") {
+      // As the official index does, whatever its value.
+      if (field !== undefined) parts.push(`:${field}`);
+      return;
+    }
+    if (typeof current === "string") {
+      parts.push(current.includes(" ") ? current : `:${current}`);
+      return;
+    }
+    if (typeof current === "number") {
+      parts.push(field !== undefined ? `${field}: ${current}` : String(current));
+      return;
+    }
+    if (Array.isArray(current)) {
+      for (const item of current) visit(item, field);
+      return;
+    }
+    if (typeof current === "object")
+      for (const [key, nested] of Object.entries(current)) if (!SEARCH_EXCLUDED_FIELDS.has(key)) visit(nested, key);
+  };
+  visit(value);
+  return parts.join(" ");
+}
+
 /** Engine JSON of a custom card. Image URLs are filled in when the set is attached to a room (M4). */
 export function customCardToEngineJson(setId: string, card: CustomCard): GenericCardType {
   const en = card.i18n.en!;

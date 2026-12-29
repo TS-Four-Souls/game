@@ -155,7 +155,12 @@ from `data/cards`, and every lookup goes through it.
   memory budgets, then `setCards` and rebuilds the character choices. Uploads are queued (2 at a
   time) and limited per connection. Images are freed when a set is removed or the room deleted.
 - **Toggles**: `GameParameters.setCustomSetEnabled(setId, enabled)` works like an expansion
-  toggle (filter on `custom-<setId>-`). `Game` copies them with the cards.
+  toggle (filter on `custom-<setId>-`). `Game` copies them with the cards. The start step shows each
+  uploaded set in the row of official set toggles (an icon with its initials, `custom-set-icon.tsx`).
+  The deck window (`deck-config-popup.tsx`) has a filter button per custom set, and its search, tag,
+  soul and player filters work on custom cards: the catalogue gives each card its search text
+  (`cardSearchText`, the port of `data/generateParsableCardMetadata.py`). The number of copies of
+  each card is chosen there, as for official cards (`applyDeckConfig` takes their slugs).
 - Uploads aren't socket requests, so they aren't in the log: the game records its custom sets itself
   (§2.4).
 - **Client**: `front-astro/src/utils/customCards.ts` keeps the room's sets and catalogues
@@ -742,11 +747,31 @@ Option A in detail:
 
 ---
 
-## 9. Bots
+## 9. Bots (done, M9)
 
-- Check that [bots.ts](src/models/bots.ts) never relies on slugs or translation keys it knows,
-  and that it handles every selector the catalogue can produce.
-- Add a test: a bot-only game with a generated random custom set (fuzzing with catalogue entries).
+Bots use the players' actions, so a light check was enough: `src/tests/customSetBotGames.test.ts`
+plays bot games, each with a random custom set (`randomCustomSet.ts`: loot cards, a trinket, items,
+monsters, an event and a curse, abilities built from the catalogue by `randomAbilities.ts`, validated
+as an upload is). A game must not crash, stall or put a card in two places (8 games by default,
+`CUSTOM_FUZZ_GAMES=n` for more, `CUSTOM_FUZZ_SEED=n` for others, `CUSTOM_FUZZ_PRINT=1` to see the sets).
+What it found, fixed and tested in the same file:
+
+- a card had two ↷ abilities: the engine makes them one ability doing both. Refused (`ONE_TAP_ABILITY`,
+  in the schema and `validateCard`); no official card has two;
+- "choose one" after a cost that destroys items: the items are chosen first and the option is read
+  from the first target. Refused by the catalogue; "recharge up to {0} items you control" joins
+  with a period only (`TAKES_TARGETS_LEFT`), and no longer takes a target that isn't an item;
+- a $ ability's cost was checked against the text of another box (`validTargetExists` counted boxes as
+  abilities), and a "choose one" option found its box by its text, so another ability with that text
+  took it (`Card.chooseOneOptionBox`);
+- a loot card that becomes a soul (as it is played, or from a roll after it was discarded) was also
+  in the discard;
+- rolls that target each other ("Roll 2 times- 1-2: Subtract 2 from a roll.") looped when sent
+  (`StackElement.targetsJson`).
+
+Left (about 1 game in 300): `validTargetExists` can throw instead of
+answering for some "choose one" items whose options' targets depend on each other, and a curse once
+stayed in its monster slot as it was given (only in a long run, not alone).
 
 ---
 
@@ -771,7 +796,7 @@ Option A in detail:
   Every custom card is tested through `testHelpers`, as official cards are.
 - Reload: save a log → reload with the same set (ok) / a different set or no set (the host is asked: yes loads from the log's JSON without images, no goes back to the settings page).
 - Network: upload, remove, a late joiner receives the catalogue and images, room cleanup frees memory.
-- Bots: fuzz games with random custom sets.
+- Bots: fuzz games with random custom sets (done, §9).
 
 ---
 
@@ -787,7 +812,7 @@ Option A in detail:
 | M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 97.3% of official abilities can be built, souls' abilities, 28 official cards rebuilt and tested, the effect editor page `/effects` (§4) | M3 |
 | M7 ✅ | Card maker | Form, effect builder, boxes editor, import/export, validation. Done: `/card-maker` (§5), shared `.fscards` reader and writer, shared text regions, required number boxes | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
-| M9 | Bots + fuzzing | | M4, M6 |
+| M9 ✅ | Bots + fuzzing | Done: bot games with random custom sets, and the fixes they led to (§9) | M4, M6 |
 | M10 | Submission | Submit button, import script | M7 |
 
 M4 can first be tested with hand-written `.fscards` files, before the card maker exists.

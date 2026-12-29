@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { readCustomSetArchive } from "@/shared/customSetArchive";
 import { convertCardImage } from "@/models/customSetImages";
-import { customManifestHash, validateCustomSet } from "@/models/customSets";
+import { cardSearchText, customCardToEngineJson, customManifestHash, validateCustomSet } from "@/models/customSets";
 import type { HistoricEntry } from "@/models/handlers/historyHandler";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
 import {
@@ -120,6 +120,7 @@ function buildCatalogue(manifest: CustomSetManifest, hash: string): CustomSetCat
       boxes: card.boxes,
       ...(card.numberBoxes !== undefined ? { numberBoxes: card.numberBoxes } : {}),
       ...("stats" in card && card.stats !== undefined ? { stats: { ...card.stats } } : {}),
+      search: cardSearchText(customCardToEngineJson(manifest.id, card)),
     })),
   };
 }

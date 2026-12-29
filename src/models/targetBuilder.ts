@@ -690,7 +690,8 @@ export class TargetBuilder {
             return true;
         // console.log(`Checking valid targets for item: ${item.name}, effectId: ${effectId} descr ${item.activeEffectList[effectId as number]?.description}`);
         // if the item has a tap effect, the paid effects start at index 1, otherwise at index 0
-        const description = effectId === "tap" ? item.getActiveEffect()?.description : item.activeEffectList[effectId + (item.hasTapEffect() ? 1 : 0)]?.description;
+        // The list has an entry per text box of each ability (a roll's or "choose one"'s lines): found by the ability's index.
+        const description = effectId === "tap" ? item.getActiveEffect()?.description : item.activeEffectList.find(e => e.index === effectId)?.description;
         const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, description || "");
         if(paiement !== true)
             return paiement;
@@ -756,7 +757,7 @@ export class TargetBuilder {
             const effectId = id.index;
             if(effectId !== "tap")
                 {
-                    const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, item.activeEffectList[effectId]?.description || "");
+                    const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, item.activeEffectList.find(e => e.index === effectId)?.description || "");
                     if(paiement !== true)
                     {
                         continue;

@@ -195,6 +195,12 @@ const eternal = { eternal: z.boolean().optional() };
 const hasAmbush = (lines: readonly string[]) => lines.some((line) => /^\s*ambush\s*\.?\s*$/i.test(line));
 /** "While you control this soul" anywhere in an ability (the parser looks for it so): only a monster's soul runs it. */
 const hasSoulAbility = (lines: readonly string[]) => lines.some((line) => /\bwhile you control this soul\b/i.test(line));
+/**
+ * The engine gives a card one ↷ ability (EffectInterface: a second one would be the same ability, doing both): no official
+ * card has two. Deactivating the card is the cost of one ability; "Choose one-" offers several.
+ */
+export const ONE_TAP_ABILITY = "A card has one [Tap Effect] ability at most: give it a [Paid Effect] ability instead, or write the options as \"Choose one-\" in its [Tap Effect] ability.";
+
 const SOUL_ABILITY_ONLY = "Only a monster that can be attacked and gives a soul can have \"While you control this soul\".";
 function noSoulAbility(card: { effectOutcome: string[] }, ctx: z.RefinementCtx): void {
   if (hasSoulAbility(card.effectOutcome))
@@ -488,6 +494,10 @@ export const customSetManifestSchema = z
       const at = (...path: (string | number)[]) => ["cards", i, ...path];
       if (ids.has(card.id)) ctx.addIssue({ code: "custom", path: at("id"), message: `Card id "${card.id}" is used twice.` });
       ids.set(card.id, card);
+      card.effectOutcome.forEach((text, j) => {
+        if (/^\s*\[tap effect\]/i.test(text) && card.effectOutcome.slice(0, j).some((t) => /^\s*\[tap effect\]/i.test(t)))
+          ctx.addIssue({ code: "custom", path: at("effectOutcome", j), message: ONE_TAP_ABILITY });
+      });
 
       // A declared language is complete for every card, and an undeclared one is absent:
       // an image must never be shown with text or boxes of another language.
@@ -635,6 +645,8 @@ export interface CustomCatalogueCard {
   numberBoxes?: CustomCard["numberBoxes"];
   /** Printed stats (a character, a monster, a card that can be attacked): shown on a card without its image. */
   stats?: { healthPoints?: number; attackPoints?: number; evasionPoints?: number };
+  /** Its text for the deck window's search and filters, made as official cards' (data/parsableCardMetadata.json). */
+  search?: string;
 }
 
 export interface CustomSetCatalogue {

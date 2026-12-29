@@ -47,6 +47,22 @@ export abstract class StackElement {
     };
   }
 
+  private static readonly _serializingTargets = new Set<StackElement>();
+  /**
+   * The targets, as sent. A target can be a stack element whose targets lead back to this one ("Roll 2 times- 1-2:
+   * Subtract 2 from a roll.": each roll can target the other): reached again that way, this element is sent without its
+   * targets, or its json would never end.
+   */
+  protected targetsJson(targets: readonly unknown[]): ReturnType<typeof TargetBuilder.convertToSelectionItems> {
+    if (StackElement._serializingTargets.has(this)) return [];
+    StackElement._serializingTargets.add(this);
+    try {
+      return TargetBuilder.convertToSelectionItems(targets.filter(s => typeof s !== "string") as any[]);
+    } finally {
+      StackElement._serializingTargets.delete(this);
+    }
+  }
+
   abstract get json(): StackElementJson;
   abstract get debugLogs(): string;
 
@@ -309,7 +325,7 @@ export class DiceRoll extends StackElement {
       issuer: this.issuer.json, 
       card: !this._attackRoll ? this._card!.jsonAPI : undefined,
       visualEffectBox: this.obtainVisualBox(),
-      targets: !this._attackRoll ? TargetBuilder.convertToSelectionItems(this._targets.filter(s => typeof s !== "string")) : undefined,
+      targets: !this._attackRoll ? this.targetsJson(this._targets) : undefined,
       ...super.baseJson,
       modifier: (this._attackRoll ? this._issuer.attackDiceModifier : 0) + this._issuer.diceModifier,
     }
@@ -637,7 +653,7 @@ export class LootCardEffect extends StackElement {
         return {
             type: "LootCardEffect",
             card: this.card.jsonAPI,
-            targets: TargetBuilder.convertToSelectionItems(this.targets.filter(s => typeof s !== "string")),
+            targets: this.targetsJson(this.targets),
             issuer: this.issuer.json,
             visualEffectBox: this.visualEffectBox,
             ...super.baseJson,
@@ -714,7 +730,7 @@ export class EffectOnStack extends StackElement {
         return {
             type: "effect",
             issuer: this._data.issuer.json,
-            targets: TargetBuilder.convertToSelectionItems([...this._data.targets.filter(s => typeof s !== "string"), ...this._data.selectedOnResolve.filter(s => typeof s !== "string")]),
+            targets: this.targetsJson([...this._data.targets, ...this._data.selectedOnResolve]),
             card: this.data.it.jsonAPI,
             effect: this._description,
             visualEffectBox: this._visualEffectBox,
