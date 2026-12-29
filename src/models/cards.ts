@@ -367,7 +367,7 @@ class Card {
             {
                 const lines = effect.split("\n");
                 const nbLines = lines.length;
-                if(effect.toLowerCase().includes("roll-") || effect.toLowerCase().includes("rolls-") || effect.toLowerCase().includes("instead-") || effect.toLowerCase().includes("times!-"))
+                if(effect.toLowerCase().includes("roll-") || effect.toLowerCase().includes("rolls-") || effect.toLowerCase().includes("instead-") || /times!?-\n/.test(effect.toLowerCase())) // "Roll 3 times!-" (QWOP), "roll 3 times-" (the catalogue)
                     {
                         if(nbLines < 2)
                         {

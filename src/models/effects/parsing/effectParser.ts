@@ -475,7 +475,8 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
     }
     if (s.startsWith("each time a monster or player dies, "))
         return logic.noTargetSyncEffect(passive.onAnyEventEffect("on:death:before-penalty", [effectParser(s.substring(s.indexOf(",") + 1).trim(), game, true).effectFunction], game, s, 
-            (ef: EffectData, ev: OnDeathBeforePenaltyData) => {return ev.eventIssuer instanceof Monster || ev.eventIssuer instanceof Player;}));
+            // "You" is the card's controller ("you may recharge an item"), not the one who died.
+            (ef: EffectData, ev: OnDeathBeforePenaltyData) => {return ev.eventIssuer instanceof Monster || ev.eventIssuer instanceof Player;}, false));
     if (s.startsWith("each time another player dies, "))
         return logic.parseEachTimeAnotherPlayerDiesEffect(s, game);
     if(s.startsWith("each time you kill a monster, "))
@@ -658,12 +659,13 @@ if (s.startsWith("you may") &&
         const restTxt = "roll-" + s.substring(`roll x times`.length);
         const restEffect = parseRollEffect(restTxt, nr, game);
         const effect: EffectFunction = async (data:EffectData) => {
-            const discardedLoot = data.targets[0];
-            data.targets = []; // clear targets to avoid confusion for the restEffect, which shouldn't care about the discarded loot
+            // The rolls don't use the ability's targets (a discarded loot card): put back as they were, even none (not [undefined]).
+            const targets = data.targets;
+            data.targets = [];
             for(let i = 0; i < numberOfRolls; i++){
                 await restEffect.effectFunction(data);
             }
-            data.targets = [discardedLoot];
+            data.targets = targets;
             return true;
         }
         return logic.noTargetEffect(effect);
@@ -699,7 +701,8 @@ if (s.startsWith("you may") &&
         }
         return logic.noTargetEffect(effect);
     }
-    if (s.startsWith("kill ") && !s.includes("kill a monster named") && !s.includes("kill all ")) {
+    // "Kill the player to your left/right" names who dies: read by its own `case`, not chosen here.
+    if (s.startsWith("kill ") && !s.includes("kill a monster named") && !s.includes("kill all ") && !s.startsWith("kill the player to your ")) {
         const selector = decideEntitySelector(s, game);
         return inSelectionMode({ effectFunction: active.killTargetEffect(game, selector, selectionOnResolve), targetSelectors: selector }, game, selectionOnResolve);
     }
