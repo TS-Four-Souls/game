@@ -4,6 +4,7 @@ import type { Entity } from "./entities/entity";
 import { TargetBuilder } from "./targetBuilder";
 import type { ItemCard } from "./cards";
 import { shuffle } from "@/utils/auxiliary";
+import { GameError } from "./GameError";
 
 export enum ActionType {
     ATTACK = "attack",
@@ -227,11 +228,24 @@ export class Bot {
         ];
     }  
 
+    /**
+     * Whether the action can be taken now, answering even when a check throws (a custom card's ability the engine can't
+     * check): that action just isn't taken, the bot goes on with another.
+     */
+    static feasible(action: Action, game: Game): boolean {
+        try {
+            return action.isFeasible(game);
+        } catch (error) {
+            if (!(error instanceof GameError)) console.error(`Could not check a bot action (${action.type}):`, error);
+            return false;
+        }
+    }
+
     get randomFeasibleAction(): Action | null {
         const all = this.allActions;
         shuffle(this._game.random, all);
         for(const action of all) {
-            if(action.isFeasible(this.game) && (action.type !== ActionType.USE_ITEM || this._useItemThisTurnCount < this._maxNbActivationsPerTurn)) {
+            if(Bot.feasible(action, this.game) && (action.type !== ActionType.USE_ITEM || this._useItemThisTurnCount < this._maxNbActivationsPerTurn)) {
                 if(action.type === ActionType.USE_ITEM)
                     this._useItemThisTurnCount++;
                 return action;
@@ -245,7 +259,7 @@ export class Bot {
         const allActions = this.allActions;
         
         for (const action of allActions) {
-            if (action.isFeasible(this.game)) {
+            if (Bot.feasible(action, this.game)) {
                 playableActions.push(action);
             }
         }

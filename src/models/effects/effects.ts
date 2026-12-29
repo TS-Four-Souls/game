@@ -57,12 +57,14 @@ export class Effect {
         if(targets.length === 0)
             return undefined;
         
-        if(typeof targets[0] !== "string") {
-            return undefined;
+        // The option of "choose one" is its text, a target: the first, or after a cost's targets ("[Paid Effect] Destroy an
+        // item you control:\nChoose one-…": the item is chosen first).
+        for (const target of targets) {
+            if (typeof target !== "string") continue;
+            const box = this.range.find(box => box.description.toLowerCase() === target.toLowerCase());
+            if (box !== undefined) return box;
         }
-        // console.log("Getting visual effect box for effect", this.description,targets[0], "with range", this.range);
-        const box = this.range.find(box => box.description.toLowerCase() === targets[0].toLowerCase());
-        return box;
+        return undefined;
     }
     /** The selectors of every target chosen on activation: the cost's, then the effect's. */
     get targetsSelector(): TargetsSelector[] {

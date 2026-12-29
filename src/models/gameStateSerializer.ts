@@ -5,6 +5,7 @@ import {
 import type { LootCard } from "@/models/cards";
 import { Player } from "@/models/entities/player";
 import { Game } from "@/models/game";
+import { GameError } from "@/models/GameError";
 import { TargetBuilder } from "@/models/targetBuilder";
 // import type { DetailedState, IdentifierType, InPlayCard, InPlayMeCard, PendingSelection } from "@/shared/api";
 import * as api from "@/shared/api";
@@ -16,6 +17,21 @@ export class GameStateSerializer {
 
   constructor(game: Game) {
     this.game = game;
+  }
+
+  /**
+   * A capability check that answers even when it throws (a custom card's ability can be one the engine can't check):
+   * a throw here would stop the state update of every player, and the action that caused it. The card just can't be
+   * used now; an engine error is logged, a refusal is the answer.
+   */
+  private answer(check: () => api.Capability, what: string): api.Capability {
+    try {
+      return check();
+    } catch (error) {
+      if (error instanceof GameError) return error.translation ?? toSerializedTranslation("capability.cannotActivate");
+      console.error(`Could not check whether ${what} can be used:`, error);
+      return toSerializedTranslation("capability.cannotActivate");
+    }
   }
   /**
    * Computes the detailed state of the game for a specific player.
@@ -82,7 +98,7 @@ export class GameStateSerializer {
       
       hand: player.hand.cards.map((c) => {return {...(c.jsonAPI), canBePlayed: TargetBuilder.validTargetExists(this.game, player, c, "tap")}})
         .concat(player.hand.freeCards.map(({ card: c, source }) => {
-          const canPlay = this.game.actions.canPlayCard(player, false, c);
+          const canPlay = this.answer(() => this.game.actions.canPlayCard(player, false, c), c.slug);
           return {...(c.jsonAPI), free: source.jsonAPI, canBePlayed: canPlay === true ? TargetBuilder.validTargetExists(this.game, player, c, "tap") : canPlay};
         })),
       inPlay: player.inPlay.map((c) => this.serializedMyInPlayItems(c, player)).concat(player.curses.map((c) => this.serializeCurse(player, c, player))),
@@ -94,7 +110,7 @@ export class GameStateSerializer {
         declarePurchase: this.game.actions.canDeclarePurchase(player),
         rollDice: this.game.actions.canRollDice(player),
         buyTreasure: this.game.actions.canPurchase(player),
-        useLoot: this.game.actions.canPlayCard(player),
+        useLoot: this.answer(() => this.game.actions.canPlayCard(player), "loot play"),
         resolve: this.game.actions.canResolve(player),
         canSwitchTo: this.game.actions.canSwitchTo(player, player),
         canDonateCoinsTo: toSerializedTranslation("capability.cannotGiveCoinToSelf"),
@@ -110,15 +126,8 @@ export class GameStateSerializer {
   public serializedMyInPlayItems(item: ItemCard, owner: Player): api.InPlayMeCard {
     return {
       ...this.serializeOtherInPlay(owner, item, owner),
-      effects: item.activeEffectList.filter(e => {
-        // An error here would stop every state update (and the action that triggered it): the ability just isn't shown usable.
-        try {
-          return TargetBuilder.validTargetExists(this.game, owner, item, e.index, e.visualEffectBox.startIndex) === true;
-        } catch (error) {
-          console.error(`Could not check the targets of ${item.slug} (${String(e.index)}):`, error);
-          return false;
-        }
-      }),
+      // validTargetExists always answers (a throw would stop every state update).
+      effects: item.activeEffectList.filter(e => TargetBuilder.validTargetExists(this.game, owner, item, e.index, e.visualEffectBox.startIndex) === true),
     };
   }
 
@@ -235,8 +244,8 @@ export class GameStateSerializer {
       charged: item.charged || !item.activeEffectList.some(e => e.index === "tap"),
       capabilities: {
         activate: borrowed
-          ? this.game.actions.canActivate(item, owner, me)
-          : this.game.actions.canActivate(item, owner),
+          ? this.answer(() => this.game.actions.canActivate(item, owner, me), item.slug)
+          : this.answer(() => this.game.actions.canActivate(item, owner), item.slug),
       },
       ...(borrowed ? {
         effects: item.activeEffectList.filter(e => TargetBuilder.validTargetExists(this.game, me, item, e.index, e.visualEffectBox.startIndex) === true),
@@ -274,7 +283,7 @@ export class GameStateSerializer {
       // Another player's in-play cards only carry effects the viewer may activate (e.g. Possession), never curses.
       ...(me === owner ? { effects: curse.activeEffectList } : {}),
       capabilities: {
-        activate: this.game.actions.canActivate(curse, owner),
+        activate: this.answer(() => this.game.actions.canActivate(curse, owner), curse.slug),
       },
       ...(curse.entity ? {
               stats: {
@@ -321,7 +330,7 @@ export class GameStateSerializer {
     if (!player.canPlayTopOfLootDeck) return toSerializedTranslation("error.cannotPlayTopCardOfLootDeck");
     // The top card hasn't been drawn, so its effects may not be attached yet.
     this.game.cardHandler.ensureEffectsAttached(card);
-    const canPlay = this.game.actions.canPlayCard(player);
+    const canPlay = this.answer(() => this.game.actions.canPlayCard(player), card.slug);
     return canPlay === true ? TargetBuilder.validTargetExists(this.game, player, card, "tap") : canPlay;
   }
 

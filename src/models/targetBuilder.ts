@@ -120,6 +120,31 @@ export class TargetBuilder {
     }
 
     /**
+     * The choices in the order of the ability's selectors. A box clicked on the card is the option of its "choose one",
+     * sent first (executeActivateWithIdRequest), but a cost's targets come before it in the ability ("[Paid Effect] Give
+     * another non-eternal item you control to another player:\nChoose one-…"): the option waits for its selector, after
+     * the choices that reach it. Until the cost's targets are all chosen, the option is left out (the next selector is the
+     * cost's); every request sends it again first. The targets built stay in the ability's order: the cost reads its own
+     * first (data.next), then "choose one" its option.
+     */
+    private static optionInItsPlace(game: Game, player: Player, item: ItemCard, choices: SelectionItem[], effectId: number | "tap", throwIfNotCharged: boolean): SelectionItem[] {
+        if (choices[0]?.type !== "chooseOne") return choices;
+        const [option, ...rest] = choices as [SelectionItem, ...SelectionItem[]];
+        for (let reached = 0; reached <= rest.length; reached++) {
+            let next: ReturnType<typeof TargetBuilder.getNextSelectorRaw>;
+            try {
+                next = TargetBuilder.getNextSelectorRaw(game, player, item, rest.slice(0, reached), effectId, throwIfNotCharged, true, false);
+            } catch (error) {
+                if (error instanceof GameError) return choices; // the choices lead nowhere: refused as sent
+                throw error;
+            }
+            if (next.complete) return choices;
+            if (next.isChooseOne) return reached === 0 ? choices : [...rest.slice(0, reached), option, ...rest.slice(reached)];
+        }
+        return rest;
+    }
+
+    /**
      * Walk through selectors following the user's choices, handling choose-one nesting.
      * Returns the current selector to display based on the partial choices made so far non serialized.
      * 
@@ -139,7 +164,8 @@ export class TargetBuilder {
         partialChoices: SelectionItem[] = [],
         effectId: number | "tap" = "tap",
         throwIfNotCharged: boolean = true,
-        bypassAsserPendingSelection: boolean = false
+        bypassAsserPendingSelection: boolean = false,
+        placeOption: boolean = true
     ): {
                 description: SerializedTranslation,
                 min: number,
@@ -155,6 +181,7 @@ export class TargetBuilder {
             throw new GameError(`Item not found.`, toSerializedTranslation("error.itemNotFound"));
         if(isTrinketBeingPlayed(item))
             return this.completeResponse();
+        if (placeOption) partialChoices = TargetBuilder.optionInItsPlace(game, player, item, partialChoices, effectId, throwIfNotCharged);
         if(throwIfNotCharged && effectId === "tap" && !item.charged)
             throw new GameError(`Item ${item.name} is not charged.`, toSerializedTranslation("capability.notCharged"));
         // console.log("TargetBuilder.getNextSelector for item:", item.name, "effectId:", effectId, "partialChoices:", partialChoices, item.activeEffectList);
@@ -244,7 +271,7 @@ export class TargetBuilder {
         if (isChooseOne) {
             // Filter possibleTargets to only include choose-one options with valid targets.
             possibleTargets = (possibleTargets as ChooseOneOptions[]).filter(option => {
-                const nextSelector = this.getNextSelectorRaw(game, player, item, [...partialChoices, {type: "chooseOne", payload: {description: option.description, card: option.card.jsonAPI, visualEffectBox: option.visualEffectBox}}], effectId, throwIfNotCharged, true);
+                const nextSelector = this.getNextSelectorRaw(game, player, item, [...partialChoices, {type: "chooseOne", payload: {description: option.description, card: option.card.jsonAPI, visualEffectBox: option.visualEffectBox}}], effectId, throwIfNotCharged, true, false);
                 return nextSelector.complete
                 || (option.admissibleTargets && option.admissibleTargets.length > 0);
             });
@@ -495,6 +522,7 @@ export class TargetBuilder {
             throw new GameError(`Item not found.`, toSerializedTranslation("error.itemNotFound"));
         if(isTrinketBeingPlayed(item))
             return [];
+        partialChoices = TargetBuilder.optionInItsPlace(game, player, item, partialChoices, effectId, false);
         const rootSelectors = [...item.getEffectTarget(effectId)];
         const result: any[] = [];
 
@@ -657,7 +685,8 @@ export class TargetBuilder {
         if(lootsToDiscard === null)
             lootsToDiscard = /^\[paid effect\] discard a loot card\.?/.test(s) ? 1 : null;
         if (lootsToDiscard !== null) {
-            if (player.hand.length < lootsToDiscard) {
+            // A loot card being played has left the hand when its cost is paid: the other cards pay it.
+            if (player.hand.cards.filter(c => c !== card).length < lootsToDiscard) {
                 return toSerializedTranslation("capability.notEnoughLoot");
             }
         }
@@ -670,6 +699,9 @@ export class TargetBuilder {
                 return toSerializedTranslation("capability.cannotDestroyEternal");
             if (holder !== card && !game.cardHandler.isInPlay(holder))
                 return toSerializedTranslation("capability.cannotActivate");
+            // A loot card being played isn't in play: it can't be destroyed to pay its cost.
+            if (holder instanceof LootCard && !game.cardHandler.isInPlay(holder))
+                return toSerializedTranslation("capability.cannotActivate");
         }
         if(s.startsWith("[paid effect] give another non-eternal item you control") && player.inPlay.filter(i => i !== card && !i.eternal).length === 0)
             return toSerializedTranslation("capability.noItemToGive");
@@ -677,6 +709,12 @@ export class TargetBuilder {
         return true;
     }
 
+    /**
+     * Whether the player can use that ability of the item now: its cost can be paid and its targets can be chosen.
+     * Always answers, whatever the ability (a custom card's included): the state sent to each player asks it for every
+     * card they could use, and a throw here would stop that update and the action that caused it. When the targets
+     * can't be walked through, the ability just can't be used now.
+     */
     static validTargetExists(
         game: Game,
         player: Player,
@@ -684,57 +722,86 @@ export class TargetBuilder {
         effectId: number | "tap" = "tap",
         visualEffectId?: number
     ): Capability {
+        try {
+            return TargetBuilder.walkToValidTargets(game, player, item, effectId, visualEffectId);
+        } catch (error) {
+            if (!(error instanceof GameError))
+                console.error(`Could not check the targets of ${item?.slug} (${String(effectId)}):`, error);
+            return toSerializedTranslation("capability.noValidTargets");
+        }
+    }
+
+    /** The most selectors validTargetExists walks through for one ability (each "choose one" option tried counts). */
+    private static readonly MAX_WALK_STEPS = 500;
+
+    /** getNextSelector during a walk, or null when the choices so far lead nowhere (a selector refuses them). */
+    private static nextSelectorOrNull(game: Game, player: Player, item: ItemCard, targets: SelectionItem[], effectId: number | "tap"): TargetSelectorResponse | null {
+        try {
+            return TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
+        } catch (error) {
+            if (error instanceof GameError) return null;
+            throw error;
+        }
+    }
+
+    private static walkToValidTargets(
+        game: Game,
+        player: Player,
+        item: ItemCard,
+        effectId: number | "tap",
+        visualEffectId?: number
+    ): Capability {
         if(!item)
             return toSerializedTranslation("error.itemNotFound");
         if(isTrinketBeingPlayed(item))
             return true;
-        // console.log(`Checking valid targets for item: ${item.name}, effectId: ${effectId} descr ${item.activeEffectList[effectId as number]?.description}`);
-        // if the item has a tap effect, the paid effects start at index 1, otherwise at index 0
         // The list has an entry per text box of each ability (a roll's or "choose one"'s lines): found by the ability's index.
         const description = effectId === "tap" ? item.getActiveEffect()?.description : item.activeEffectList.find(e => e.index === effectId)?.description;
         const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, description || "");
         if(paiement !== true)
             return paiement;
-        // The next target is expected to be an array of targets for the copied effect
-        let targets: any[] = [];
+        // A box clicked on the card is a "choose one" option, chosen first: it stays chosen.
+        let targets: SelectionItem[] = [];
         if (visualEffectId !== undefined) {
             const selectedEffect = item.getEffectIdAndChooseOneChoiceFromSeparatorId(visualEffectId);
             if (selectedEffect.effectId !== effectId)
                 return toSerializedTranslation("capability.noValidTargets");
             targets = selectedEffect.choice?.map(payload => ({ type: "chooseOne", payload })) ?? [];
         }
-        let options = TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
-        const backtrackingIndices: number[] = [];
-        while(!options.complete)
-        {
-            const selection = options.options.slice(0, options.max);
-            if(selection.length > options.max || selection.length < options.min)
-            {
-                if(backtrackingIndices.length === 0)
+        // Each other "choose one" met on the way: where its option is in the targets, its options, and the next one to
+        // try. When the walk can't go on, the latest with an option left takes it and the walk goes on from there (an
+        // option's targets may depend on what was chosen before).
+        const frames: { at: number; options: SelectionItem[]; next: number }[] = [];
+        const backtrack = (): TargetSelectorResponse | null | undefined => {
+            for (let frame = frames.at(-1); frame !== undefined; frame = frames.at(-1)) {
+                if (frame.next >= frame.options.length) { frames.pop(); continue; }
+                targets = [...targets.slice(0, frame.at), frame.options[frame.next++]!];
+                return TargetBuilder.nextSelectorOrNull(game, player, item, targets, effectId);
+            }
+            return undefined; // nothing left to try
+        };
+        let options = TargetBuilder.nextSelectorOrNull(game, player, item, targets, effectId);
+        for (let steps = 0; options === null || !options.complete; steps++) {
+            if (steps > TargetBuilder.MAX_WALK_STEPS)
+                return toSerializedTranslation("capability.noValidTargets");
+            if (options === null || options.options.length < options.min) {
+                const next = backtrack();
+                if (next === undefined)
                     return toSerializedTranslation("capability.noValidTargets");
-                const lastIndex = backtrackingIndices.pop()!;
-                const prevChooseOneOption = targets[lastIndex];
-                targets = targets.slice(0, lastIndex);
-                options = TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
-                const prevChooseOneIdx = options.options.findIndex((opt: any) => opt.payload.description === (prevChooseOneOption.payload as SerializedChooseOne).description);
-                    if(prevChooseOneIdx === -1)
-                        throw new GameError(`Could not find previous choose-one option "${prevChooseOneOption.description}" among options: ${options.options.map((opt: any) => opt.description).join(", ")}`, toSerializedTranslation("error.behaviorError", { error: `Could not find previous choose-one option "${prevChooseOneOption.description}" among options: ${options.options.map((opt: any) => opt.description).join(", ")}`}));
-                    if(options.options.length <= prevChooseOneIdx + 1)
-                        return toSerializedTranslation("capability.noValidTargets");
-                    targets.push(options.options[prevChooseOneIdx+1]);
-                options = TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
+                options = next;
                 continue;
             }
+            const selection = options.options.slice(0, options.max);
             // Choosing nothing satisfies an optional selector, but it can't advance the selector walk:
             // without this the same selector comes back forever and the loop never ends.
             if(selection.length === 0)
                 return true;
             if(options.isChooseOne)
-                backtrackingIndices.push(targets.length);
-            targets.push(...selection);
-            options = TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
+                frames.push({ at: targets.length, options: options.options, next: 1 });
+            targets = [...targets, ...selection];
+            options = TargetBuilder.nextSelectorOrNull(game, player, item, targets, effectId);
         }
-        return options.complete;
+        return true;
     }
 
     static buildRandomValidTargets(
@@ -769,7 +836,7 @@ export class TargetBuilder {
             }
             // The next target is expected to be an array of targets for the copied effect
             let targets: any[] = [];
-            let options = TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
+            let options = TargetBuilder.nextSelectorOrNull(game, player, item, targets, effectId);
             const backtrackingFrames: { targetIndex: number; options: SelectionItem[]; nextOptionIndex: number }[] = [];
             const tryBacktrack = (): boolean => {
                 while (backtrackingFrames.length > 0) {
@@ -781,13 +848,18 @@ export class TargetBuilder {
 
                     targets = targets.slice(0, frame.targetIndex);
                     targets.push(frame.options[frame.nextOptionIndex++]!);
-                    options = TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
+                    options = TargetBuilder.nextSelectorOrNull(game, player, item, targets, effectId);
                     return true;
                 }
                 return false;
             };
 
             while (true) {
+                // A selector that refuses the choices so far (an option's targets depending on another's): another branch.
+                if (options === null) {
+                    if (tryBacktrack()) continue;
+                    break;
+                }
                 if (!options.complete) {
                     if (options.options.length < options.min) {
                         if (tryBacktrack()) continue;
@@ -820,7 +892,7 @@ export class TargetBuilder {
                     // An empty selection can't advance the selector walk, so build with the targets chosen so far.
                     if (selection.length > 0) {
                         targets.push(...selection);
-                        options = TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
+                        options = TargetBuilder.nextSelectorOrNull(game, player, item, targets, effectId);
                         continue;
                     }
                 }
