@@ -159,10 +159,10 @@ describe("Suggestions", () => {
     it("goes on after a complete effect: \", then\", \". \", \"and\", the end", () => {
         const list = at("[Tap Effect] Loot 1", "item");
         for (const insert of [", then ", ". ", " and ", "."]) expect(find(list, insert)?.issue).toBeUndefined();
-        expect(find(list, ". if you do, ")?.issue).toBeUndefined();
+        expect(find(list, ". If you do, ")?.issue).toBeUndefined();
         // "Otherwise" follows "you may".
-        expect(find(list, ". otherwise, ")?.issue).toBe("\"Otherwise\" follows a \"you may\".");
-        expect(find(at("[Tap Effect] You may loot 1", "item"), ". otherwise, ")?.issue).toBeUndefined();
+        expect(find(list, ". Otherwise, ")?.issue).toBe("\"Otherwise\" follows a \"you may\".");
+        expect(find(at("[Tap Effect] You may loot 1", "item"), ". Otherwise, ")?.issue).toBeUndefined();
     });
 
     it("says what fits after a choice: what happens to the chosen one", () => {
@@ -192,8 +192,8 @@ describe("Suggestions", () => {
         const inside = at("Roll-\n1-4: Loot 1.\n5-6: This becomes an item with \"", "loot");
         expect(find(inside, "+1 [atk]")?.issue).toBeUndefined();
         const closed = at("Roll-\n1-4: Loot 1.\n5-6: This becomes an item with \"+1 [atk].", "loot");
-        expect(find(closed, "\"\ngain it")?.issue).toBeUndefined();
-        expect(find(closed, "\" and loses all other abilities. gain it")?.issue).toBe("Written for another kind of card: the wording for a loot card.");
+        expect(find(closed, "\"\nGain it")?.issue).toBeUndefined();
+        expect(find(closed, "\" and loses all other abilities. Gain it")?.issue).toBe("Written for another kind of card: the wording for a loot card.");
     });
 
     it("writes \"they …\" after \"choose another player.\" with \"you\" as \"they\"", () => {

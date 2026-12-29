@@ -723,7 +723,7 @@ describe("Validation", () => {
         expect(issues({ kind: "tap", effect: { kind: "sequence", link: "then", parts: [{ kind: "roll", results: [{ from: 1, to: 6, effect: leaf("loot-x", [1]) }] }, leaf("gain-xc", [1])] } })[0]).toContain("put it last");
         expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("loot-x", [1]) })).toContain("This trigger doesn't fit this kind of card.");
         expect(issues({ kind: "tap", effect: leaf("loot-x", [1]) }, "monster")).toContain("A monster card can't have this kind of ability.");
-        expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("gain-xc", [1]) }, "monster")).toContain("Doesn't work on this kind of card, or here.");
+        expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("gain-xc", [1]) }, "monster")).toContain("Doesn't work on a monster, or here: a monster's effect says who does it (\"the active player gains 3¢\").");
     });
 
     it("says who \"them\" is with a choice, as official cards do", () => {
@@ -810,7 +810,7 @@ describe("Validation", () => {
         const gains = leaf("it-gains-x-atk-till-end-of-turn", [1]);
         const dark: AbilityNode = { kind: "trigger", id: "this-takes-damage", effect: gains };
         expect(issues(dark, "monster")).toEqual([]);
-        expect(renderAbility(dark)).toBe("Each time this takes damage, it gains 1 [atk] till end of turn.");
+        expect(renderAbility(dark)).toBe("Each time this takes damage, it gains +1 [atk] till end of turn.");
         expect(issues({ kind: "tap", effect: gains })[0]).toContain("Says \"it\"");
         expect(issues({ kind: "trigger", id: "a-monster-dies", effect: gains }, "monster")[0]).toContain("Says \"it\"");
         expect(issues({ kind: "trigger", id: "enters-play", effect: leaf("put-a-counter-on-it") })).toEqual([]);
@@ -848,7 +848,7 @@ describe("Validation", () => {
         const level: AbilityNode = { kind: "level", level: 4, ability: { kind: "static", id: "you-have-x-hp-and-x-atk", n: [1, 1] } };
         const levelsUp: AbilityNode = { kind: "trigger", id: "you-kill-a-monster", effect: leaf("this-levels-up") };
         expect(issues(level)).toEqual([]);
-        expect(renderAbility(level)).toBe("[LV4 Effect] You have 1 [hp] and 1 [atk].");
+        expect(renderAbility(level)).toBe("[LV4 Effect] You have +1 [hp] and +1 [atk].");
         expect(validateCard([level], "item").map(i => i.message)[0]).toContain("Has a level");
         expect(validateCard([levelsUp, level], "item")).toEqual([]);
         const { game } = await makeWorld();

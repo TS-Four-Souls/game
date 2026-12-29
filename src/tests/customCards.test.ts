@@ -138,6 +138,24 @@ describe("Custom set manifest", () => {
     expect(issues(set([loot("r", { type: "room", eternal: true })]))[0]).toMatchObject({ cardId: "r" });
   });
 
+  it("refuses what the engine wouldn't run: \"ambush\" written otherwise, guppy that can't count, a soul's ability off a monster", () => {
+    const stats = { healthPoints: 8, attackPoints: 1, evasionPoints: 2 };
+    expect(issues(set([loot("butt", { effectOutcome: ["ambush"], stats })]))[0]).toMatchObject({ cardId: "butt", path: "effectOutcome" });
+    expect(issues(set([loot("coin", { guppy: true })]))[0]).toMatchObject({ cardId: "coin", path: "guppy" });
+    expect(validateCustomSetManifest(set([loot("hair", { guppy: true, trinket: true, effectOutcome: ["+1 [ATK]"] })])).success).toBe(true);
+    // An eternal loot card needs "This becomes an item with": the event's wording does nothing on it.
+    expect(issues(set([loot("idol", { eternal: true, effectOutcome: ["When this enters play, it becomes an item. The active player gains it."] })]))[0])
+      .toMatchObject({ cardId: "idol", path: "eternal" });
+    expect(issues(set([loot("t", { trinket: true, effectOutcome: ["This item can be attacked."] })]))[0]).toMatchObject({ cardId: "t", path: "effectOutcome" });
+    expect(issues(set([loot("s", { type: "treasure", subtype: "ptreasure", effectOutcome: ["While you control this soul, +1 [ATK]."] })]))[0])
+      .toMatchObject({ cardId: "s", path: "effectOutcome" });
+    // Anywhere in the ability, as the parser reads it (Delirium's wording).
+    const delirium = ["Each time you would deal damage while you control this soul, roll-\n1: Prevent that damage."];
+    expect(issues(set([loot("d", { type: "monster", subtype: "boss", effectOutcome: delirium, stats, rewards: { coin: 3 }, boxes: { en: [box, box] } })]))[0])
+      .toMatchObject({ cardId: "d", path: "rewards.soul" });
+    expect(issues(set([loot("r", { type: "treasure", subtype: "ptreasure", stats })]))[0]?.message).toContain("Only an item that can be attacked");
+  });
+
   it("tags indomitable only a monster that can be attacked", () => {
     const stats = { healthPoints: 3, attackPoints: 1, evasionPoints: 3 };
     expect(validateCustomSetManifest(set([loot("boss", { type: "monster", subtype: "boss", indomitable: true, stats })])).success).toBe(true);

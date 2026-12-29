@@ -537,6 +537,8 @@ export function whileYouControlThisSoulEffect(effectFunctions: EffectFunction[],
             const gainer = eventData.eventIssuer;
             const effect:EffectFunction = async (effectData: EffectData) =>
                 {
+                // Lost before this resolved (stolen, destroyed): the ability is no longer theirs.
+                if(!gainer.souls.includes(data.it)) return false;
                 const currentLast = data.it.cleaners.length;
                 let offRemoved: (() => void) | null = null;
                 // The player who gained it, also as what it set up is undone once the soul is lost (they no longer have it).

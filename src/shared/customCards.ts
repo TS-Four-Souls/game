@@ -180,8 +180,20 @@ const eternal = { eternal: z.boolean().optional() };
 
 /** "Ambush" (rules, keyworded abilities): played, the loot card goes into a monster slot as a monster with its stats. */
 const hasAmbush = (lines: readonly string[]) => lines.some((line) => /^\s*ambush\s*\.?\s*$/i.test(line));
-/** "… becomes an item …" (effectCatalogue.ts): what is eternal about a loot card that isn't a trinket, or an event. */
-const becomesItem = (lines: readonly string[]) => lines.some((line) => /\bbecomes an item\b/i.test(line));
+/** "While you control this soul" anywhere in an ability (the parser looks for it so): only a monster's soul runs it. */
+const hasSoulAbility = (lines: readonly string[]) => lines.some((line) => /\bwhile you control this soul\b/i.test(line));
+function noSoulAbility(card: { effectOutcome: string[] }, ctx: z.RefinementCtx): void {
+  if (hasSoulAbility(card.effectOutcome))
+    ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: "\"While you control this soul\" is only for a monster that gives a soul." });
+}
+/** The engine looks for "Ambush" as written (selectors, "non-ambush loot" effects). */
+const exactAmbush = (lines: readonly string[]) => lines.every((line) => !/^\s*ambush\s*\.?\s*$/i.test(line) || line === "Ambush");
+/**
+ * What makes the card an item, as the engine looks for it (case and all): a loot card "This becomes an item with "…"",
+ * an event that too, or "it becomes an item" as it enters play.
+ */
+const becomesItem = (lines: readonly string[], loot = false) =>
+  lines.some((line) => (loot ? /\bbecomes an item with "/ : /\bbecomes an item\b/).test(line));
 
 /**
  * "This item can be attacked." / "This room can be attacked." (effectCatalogue.ts, CAN_BE_ATTACKED): the card is
@@ -189,12 +201,13 @@ const becomesItem = (lines: readonly string[]) => lines.some((line) => /\bbecome
  */
 function attackableByAbility(what: "item" | "room") {
   return (card: { effectOutcome: string[]; stats?: z.infer<typeof statsSchema> }, ctx: z.RefinementCtx): void => {
+    noSoulAbility(card, ctx);
     const attackable = card.effectOutcome.some((line) => line.trim().toLowerCase().replace(/\s*\.$/, "") === `this ${what} can be attacked`);
     const s = card.stats;
     if (attackable && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
       ctx.addIssue({ code: "custom", path: ["stats"], message: `"This ${what} can be attacked." needs HP, attack and evasion.` });
     if (!attackable && s !== undefined)
-      ctx.addIssue({ code: "custom", path: ["stats"], message: `Only a ${what} that can be attacked has stats.` });
+      ctx.addIssue({ code: "custom", path: ["stats"], message: `Only ${what === "item" ? "an item" : "a room"} that can be attacked has stats ("This ${what} can be attacked." as an ability of its own).` });
   };
 }
 
@@ -206,9 +219,10 @@ const characterCardSchema = baseCardSchema
     /** Card id of an eternal card of the same set. */
     eternalCard: customCardIdSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(noSoulAbility);
 
-const eternalCardSchema = baseCardSchema.extend({ type: z.literal("eternal"), ...guppy }).strict();
+const eternalCardSchema = baseCardSchema.extend({ type: z.literal("eternal"), ...guppy }).strict().superRefine(noSoulAbility);
 
 const treasureCardSchema = baseCardSchema
   .extend({
@@ -235,6 +249,7 @@ const lootCardSchema = baseCardSchema
   .strict()
   .superRefine((card, ctx) => {
     const ambush = hasAmbush(card.effectOutcome);
+    noSoulAbility(card, ctx);
     const s = card.stats;
     if (ambush && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
       ctx.addIssue({ code: "custom", path: ["stats"], message: "\"Ambush\" needs HP, attack and evasion: the card becomes a monster." });
@@ -244,8 +259,14 @@ const lootCardSchema = baseCardSchema
       ctx.addIssue({ code: "custom", path: ["rewards"], message: "Only a loot card with \"Ambush\" has rewards." });
     if (ambush && card.trinket)
       ctx.addIssue({ code: "custom", path: ["trinket"], message: "A trinket stays in play: it can't also go into a monster slot (\"Ambush\")." });
-    if (card.eternal && !card.trinket && !becomesItem(card.effectOutcome))
-      ctx.addIssue({ code: "custom", path: ["eternal"], message: "Only a trinket, or a loot card that becomes an item, is eternal." });
+    if (ambush && !exactAmbush(card.effectOutcome))
+      ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: "Write \"Ambush\" exactly so, as the engine looks for it." });
+    if (card.eternal && !card.trinket && !becomesItem(card.effectOutcome, true))
+      ctx.addIssue({ code: "custom", path: ["eternal"], message: "Only a trinket, or a loot card that becomes an item (\"This becomes an item with …\"), is eternal." });
+    if (card.guppy && !card.trinket && !becomesItem(card.effectOutcome, true))
+      ctx.addIssue({ code: "custom", path: ["guppy"], message: "Guppy counts the items a player has in play: only a trinket, or a loot card that becomes an item." });
+    if (card.effectOutcome.some((line) => /^\s*this item can be attacked\s*\.?\s*$/i.test(line)))
+      ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: "Only a treasure can be attacked (\"This item can be attacked.\")." });
   });
 
 const attackableMonsterSubtypes = ["bmonster", "cmonster", "hmonster", "boss", "epic"] as const;
@@ -274,7 +295,7 @@ const monsterCardSchema = baseCardSchema
     if (!attackable && s !== undefined)
       ctx.addIssue({ code: "custom", path: ["stats"], message: "Only attackable monsters have stats." });
     // "While you control this soul, …" (effectCatalogue.ts, a "soul" ability): the soul of a monster that is killed.
-    if (card.effectOutcome.some((line) => /^\s*while you control this soul\b/i.test(line)) && (!attackable || !card.rewards?.soul))
+    if (hasSoulAbility(card.effectOutcome) && (!attackable || !card.rewards?.soul))
       ctx.addIssue({ code: "custom", path: ["rewards", "soul"], message: "An ability \"while you control this soul\" needs an attackable monster that gives a soul." });
   });
 

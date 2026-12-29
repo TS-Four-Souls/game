@@ -471,9 +471,13 @@ export { LEAVES };
 /* Rendering */
 
 /** A catalogue text with its numbers, as written on cards ("+1 [atk]", "the 3rd counter"). */
+/** Where a number is a stat bonus: at the start, or after "gain(s)", "have", "has", "get(s)" (before " [atk]", " [hp]"…). */
+export const STAT_BONUS = /(^|\b(?:gains?|have|has|gets?) )(?=\{\d+\} \[)/g;
+
 export function fill(text: string, n: readonly number[] = []): string {
-    // A stat bonus is written as on cards, "+1 [atk]" (the parser ignores the "+").
-    return text.replace(/^(?=\{0\} \[)/, "+").replace(/\{(\d+)\}/g, (_, i: string) => {
+    // A stat bonus is written as on cards, "+1 [atk]", "they gain +1 [atk] till end of turn" (the parser ignores the "+"),
+    // but not an amount: "heals 2 [hp]", "pay 1 [hp]", "at 1 [hp]".
+    return text.replace(STAT_BONUS, "$1+").replace(/(\+\{\d+\} \[\w+\] and )(?=\{\d+\} \[)/g, "$1+").replace(/\{(\d+)\}/g, (_, i: string) => {
         const value = n[Number(i)] ?? 1;
         return /\{\d+\} counter is put/.test(text) ? ordinal(value) : String(value);
     });
@@ -729,9 +733,9 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
             else if (onlyAfter) {
                 if (!ctx.after || !onlyAfter.includes(ctx.after))
                     issues.push({ path, message: `Is about what the effect before it gave: only right after "${onlyAfter.map(id => leafById.get(id)?.text ?? id).join("\" or \"")}", joined with ", then".` });
-            } else if (!leafWorks(leaf, ctx)) issues.push({ path, message: ctx.gives === undefined && leaf.needs ? "Needs to know who or what it is about (\"them\", \"it\"): choose a player first, or use a trigger that tells." : "Doesn't work on this kind of card, or here." });
+            } else if (!leafWorks(leaf, ctx)) issues.push({ path, message: ctx.gives === undefined && leaf.needs ? "Needs to know who or what it is about (\"them\", \"it\"): choose a player first, or use a trigger that tells." : ctx.kind === "monster" && !/^(the active player|each player|the attacking player|the player)/.test(leaf.text) ? "Doesn't work on a monster, or here: a monster's effect says who does it (\"the active player gains 3¢\")." : "Doesn't work on this kind of card, or here." });
             if (cost && (ctx.cost !== cost || ctx.depth !== 1))
-                issues.push({ path, message: `Reads what its cost did: only as the whole effect, after "${costById.get(cost)?.text ?? cost}".` });
+                issues.push({ path, message: `Reads what its cost did: only as the whole effect, after "${(costById.get(cost)?.text ?? cost).replace(/\{\d+\}/g, "X")}".` });
             if (ONLY_RESULT.has(leaf.id) && !ctx.result) issues.push({ path, message: "Only as a roll's result." });
             if (AFTER_DESTROY_THIS.has(leaf.id) && (ctx.kind === "item" || ctx.kind === "trinket") && !ctx.destroyed)
                 issues.push({ path, message: "On a card in play, only once it is destroyed: after \"destroy this\" (as the cost, or \"Destroy this. If you do, …\")." });
@@ -1011,7 +1015,7 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
             if (inner.kind !== "static" && inner.kind !== "trigger") { issues.push({ path: ["ability"], message: "A lasting ability or a trigger." }); break; }
             // Its controller's, as a card they control: "you" is the player, and "this" would be the soul.
             for (const issue of validateAbility(inner, "item")) issues.push({ ...issue, path: ["ability", ...issue.path] });
-            if (/\bthis\b/.test(renderAbility(inner).toLowerCase())) issues.push({ path: ["ability"], message: "Says \"this\": a soul's ability is about the player who controls it, not the card." });
+            if (/\bthis\b(?! (turn|way)\b)/.test(renderAbility(inner).toLowerCase())) issues.push({ path: ["ability"], message: "Says \"this\": a soul's ability is about the player who controls it, not the card." });
             if (SOUL_UNSUPPORTED[inner.id]) issues.push({ path: ["ability"], message: `Not from a soul: ${SOUL_UNSUPPORTED[inner.id]}.` });
             break;
         }

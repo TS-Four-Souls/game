@@ -495,7 +495,7 @@ class Reader {
 /* The text as it is read: lowercase, the same length */
 
 /** Dice faces as on cards ("rolls a ❷"), as numbers. */
-const SAME_LENGTH: Record<string, string> = { "\r": " ", "!": " ", "’": "'", "❶": "1", "➀": "1", "❷": "2", "➁": "2", "❸": "3", "➂": "3", "❹": "4", "➃": "4", "❺": "5", "➄": "5", "❻": "6", "➅": "6" };
+const SAME_LENGTH: Record<string, string> = { "\r": " ", "\u00a0": " ", "\u0001": "?", "!": " ", "’": "'", "❶": "1", "➀": "1", "❷": "2", "➁": "2", "❸": "3", "➂": "3", "❹": "4", "➃": "4", "❺": "5", "➄": "5", "❻": "6", "➅": "6" };
 
 /** Lowercase, "!" as a space and dice faces as numbers: the same length, so that positions are the typed text's. */
 function lower(text: string): string {
@@ -550,9 +550,24 @@ export function readAbility(text: string, kind: CardKind): AbilityReading {
 
 /* Suggestions */
 
-/** A number for each slot: as typed, else the given default, else the lowest. */
+/**
+ * A number for each slot: as typed, else one that reads well: 2 before a plural ("discard 2 loot cards"), the one before
+ * plus 1 in a pair ("attack rolls of 1 or 2", "1-2"), else the lowest.
+ */
 function filled(t: Term, n: number[]): number[] {
-    return (t.slots ?? []).map(([min], i) => n[i] ?? min);
+    const out: number[] = [];
+    (t.slots ?? []).forEach(([min, max], i) => {
+        if (n[i] !== undefined) { out.push(n[i]!); return; }
+        const k = t.pieces.indexOf(i);
+        const after = t.pieces[k + 1];
+        const before = t.pieces[k - 1];
+        const previous = typeof t.pieces[k - 2] === "number" ? out[t.pieces[k - 2] as number] : undefined;
+        let value = min;
+        if (previous !== undefined && typeof before === "string" && /^( or |-|, )$/.test(before)) value = previous + 1;
+        else if (typeof after === "string" && /^ (\w+ )?\w+s\b/.test(after) && !/^ (\w+ )?\w+'s\b/.test(after)) value = Math.max(min, 2);
+        out.push(Math.min(max, value));
+    });
+    return out;
 }
 
 /** The term's text with its numbers, as written on cards ("+1 [atk]", "the 3rd counter"), and where the numbers are. */
@@ -562,7 +577,11 @@ function written(t: Term, n: number[]): { text: string; numbers: [number, number
     t.pieces.forEach((piece, k) => {
         if (typeof piece === "string") { text += piece; return; }
         const value = n[piece] ?? 1;
-        if (k === 0 && typeof t.pieces[1] === "string" && t.pieces[1].startsWith(" [")) text += "+";
+        // A stat bonus, as renderAbility writes it (STAT_BONUS): "+1 [atk]", "they gain +1 [atk] till end of turn", "+1 [hp] and +1 [atk]".
+        const prev = t.pieces[k - 1];
+        const bonus = typeof t.pieces[k + 1] === "string" && (t.pieces[k + 1] as string).startsWith(" [")
+            && (k === 0 || (typeof prev === "string" && (/\b(gains?|have|has|gets?) $/.test(prev) || (/^ \[\w+\] and $/.test(prev) && text.endsWith(prev) && /\+\d+$/.test(text.slice(0, -prev.length))))));
+        if (bonus) text += "+";
         const next = t.pieces[k + 1];
         const place = typeof next === "string" && next.startsWith(" counter is put")
             ? (value % 100 >= 11 && value % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[value % 10] ?? "th") : "";
@@ -572,6 +591,8 @@ function written(t: Term, n: number[]): { text: string; numbers: [number, number
     if (t.role === "cost") text = text.replace(/: $/, ":\n");
     // As on cards: "[Tap Effect]", "[LV4 Effect]" (the same length).
     text = text.replace("[tap effect]", "[Tap Effect]").replace("[paid effect]", "[Paid Effect]").replace(/\[lv(\d+) effect\]/, "[LV$1 Effect]");
+    // A sentence or a line starts with a capital, as on cards (". If you do, ", "\nGain it.").
+    text = text.replace(/(\. |\n)([a-z])/g, (_, at: string, c: string) => at + c.toUpperCase());
     return { text, numbers };
 }
 
@@ -584,19 +605,26 @@ function sentenceStarts(s: string, p: number): boolean {
 interface Context { tree: AbilityNode; spans: WeakMap<object, [number, number]>; hole?: object }
 
 /** The readings of the text up to `from`, a leaf written there (the hole). */
+/** After a quote left open (the ability of a card that becomes an item): the ways the text closes it, to read it whole. */
+function closings(prefix: string): string[] {
+    return (prefix.match(/"/g)?.length ?? 0) % 2 === 1 ? Object.values(BECOMES_ITEM_TAIL).map(tail => `"${tail}`) : [""];
+}
+
 function holeReadings(prefix: string, kind: CardKind): Context[] {
-    const s = prefix + HOLE;
-    const reader = new Reader(s, false);
     const out: Context[] = [];
-    for (const hit of reader.ability(start(s), kind, "end").slice(0, 12)) {
-        let hole: object | undefined;
-        const find = (node: unknown): void => {
-            if (hole || !node || typeof node !== "object") return;
-            if ((node as { id?: string }).id === HOLE_ID) { hole = node; return; }
-            for (const v of Object.values(node)) find(v);
-        };
-        find(hit.node);
-        if (hole) out.push({ tree: hit.node, spans: reader.spans, hole });
+    for (const closing of closings(prefix)) {
+        const s = prefix + HOLE + closing;
+        const reader = new Reader(s, false);
+        for (const hit of reader.ability(start(s), kind, "end").slice(0, 12)) {
+            let hole: object | undefined;
+            const find = (node: unknown): void => {
+                if (hole || !node || typeof node !== "object") return;
+                if ((node as { id?: string }).id === HOLE_ID) { hole = node; return; }
+                for (const v of Object.values(node)) find(v);
+            };
+            find(hit.node);
+            if (hole) out.push({ tree: hit.node, spans: reader.spans, hole });
+        }
     }
     return out;
 }
@@ -655,6 +683,7 @@ const checked = new Map<string, string | undefined>();
 
 /** What can be written at the cursor, what fits first. */
 export function suggest(text: string, cursor: number, kind: CardKind): Suggestion[] {
+    cursor = Math.max(0, Math.min(cursor, text.length));
     const s = lower(text.slice(0, cursor));
     const reader = new Reader(s, true);
     reader.ability(start(s), kind, "end");
@@ -680,8 +709,8 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
         const n = filled(x.term, x.n);
         const { text: raw, numbers: at } = written(x.term, n);
         const capital = sentenceStarts(s, x.from) ? raw.replace(/^[a-z]/, c => c.toUpperCase()) : raw;
-        // After "." or "," typed right before: a space, as on cards ("reveal it. Discard a loot card").
-        const spaced = /[.,:;]/.test(s[x.from - 1] ?? "") && /^[a-z0-9[+]/i.test(capital);
+        // After a word, "." or "," typed right before: a space, as on cards ("reveal it. Discard a loot card", ", then gain 1¢").
+        const spaced = /[.,:;\w\]¢]/.test(s[x.from - 1] ?? "") && /^[a-z0-9[+]/i.test(capital);
         const insert = spaced ? ` ${capital}` : capital;
         const numbers = spaced ? at.map(([a, b]) => [a + 1, b + 1] as [number, number]) : at;
         const prefix = s.slice(0, x.from);
@@ -700,8 +729,9 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
                 let first: string | undefined;
                 let fits = false;
                 let read = false;
-                for (const probe of x.term.probes ?? [""]) {
-                    const whole = prefix + raw + probe;
+                const typed = lower(raw); // the reader reads lowercase text ("[Tap Effect]", ". If you do, ")
+                const wholes = (x.term.probes ?? [""]).flatMap(probe => closings(prefix + typed + probe).map(closing => prefix + typed + probe + closing));
+                for (const whole of wholes) {
                     const r = new Reader(whole, false);
                     const contexts = r.ability(start(whole), kind, "end").slice(0, 12).map(h => ({ tree: h.node, spans: r.spans }));
                     if (contexts.length === 0) continue;
