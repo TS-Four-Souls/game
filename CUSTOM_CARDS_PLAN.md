@@ -308,10 +308,12 @@ interface EffectTemplate {
 - **Ability**: ↷ (cost optional), $ (with a cost), loot play, event, static (a lasting ability on its
   own), trigger + effect, "[LVn Effect]" + a static or a trigger (from that level on), or, on an event,
   "When this enters play, it becomes an item. The active player gains it." (Golden Idol): its other
-  abilities are then the item's, and are checked as an item's (`abilityKind`).
+  abilities are then the item's, and are checked as an item's (`abilityKind`). On a monster, "While you
+  control this soul, " + a lasting ability or a trigger: the player who has its soul has that ability
+  (Delirium).
   `CARD_ABILITIES` says what each kind of card may have: item ↷ $ static trigger level; trinket static
-  trigger; loot play $; room $ static trigger; monster and curse static trigger; event event, or
-  becoming an item.
+  trigger; loot play $; room $ static trigger; monster static trigger soul; curse static trigger; event
+  event, or becoming an item.
 - **Effect**: a leaf; "you may" + effect; "choose one-" and its lines; a roll ("roll-", "roll 2/3
   times-", or "the active player rolls-" on a monster) with 1 to 6 results; 2 to 4 effects joined by
   ", then", ". " or " and "; "A. If you do, B" or "You may A. Otherwise, B"; "choose a player /
@@ -398,6 +400,10 @@ these messages and only saves a valid tree. The rules are of two kinds.
     players", `TAKES_TARGETS_LEFT`) is last in its sentence: the targets are one list, and it would
     take those chosen for what follows ", then" or "and". After a period, what follows chooses as it
     resolves.
+  - "While you control this soul, …" holds a lasting ability or a trigger, checked as an item's (it is
+    the player's who has the soul), which can't say "this" (it is about that player, not the card). Not
+    "when you start the game, …" (`SOUL_UNSUPPORTED`: before anyone has a soul). `customCards.ts`
+    requires such a monster to be attacked and to give a soul.
 - **It is realistic**:
   - "it", "them" and "that player" only once the text says who or what they are (a trigger, a
     choice; `REFERS_BACK`).
@@ -434,6 +440,10 @@ Engine bugs the catalogue found, now fixed:
 - "Reroll any number of items you control" and "destroy a soul you control" choose as they resolve, but
   took a target chosen on activation first: "reroll any number of items you control, then add 2 to a
   dice roll" lost its dice roll.
+- "While you control this soul, …" found its player among those who had the soul. Once the soul was lost
+  nobody had it, so what the ability set up (a stat, a dice modifier, an extra loot card) wasn't undone.
+  It is now the player who gained the soul. It also read a lasting ability ("you may add or subtract 1
+  from …") as an effect: a lasting ability is now read first.
 
 ### 4.2 Selection-mode audit (required)
 `effectParser` has a `selectionOnResolve` flag. Targets are picked either when the effect goes
@@ -516,52 +526,87 @@ No effect still breaks in a mode where it should work. The composite run gives t
   player's roll (about ten minutes). Then it writes `effectCatalogueLeaves.ts`
   (`scripts/effectCatalogueGenerate.ts`). Run it again when the parser changes: the catalogue test
   fails when a parser text is neither a leaf nor left out.
-- `src/tests/effectCatalogue.test.ts` (153 tests):
+- `src/tests/effectCatalogue.test.ts` (198 tests):
   - every leaf renders and parses where it says it works;
   - every trigger fires, on a player's card and on a monster where it fits, and gives its referent;
   - every "them" leaf runs after each kind of choice;
   - 80 random abilities per kind of card, built by the rules, parse strictly and run in a test game
     without error and change it (another seed: `CATALOGUE_FUZZ_SEED=n`; seeds 0 to 45 pass);
+  - each trigger and lasting ability valid on a soul runs for the player who has the soul, and is undone
+    once the soul is lost (the player's state as before it was gained);
   - unit tests for each rule, and games that play the timed effects and the cards that become items;
   - the official cards rebuilt below: each tree is valid on its card and renders the official text.
 - `bun scripts/effectCatalogueCoverage.ts [--list] [--trees=slug,…]` reads every official ability (bonus
   souls aside) back into a tree, validates it for its kind of card and compares the texts.
-  **1072 of the 1103 official abilities (97.2%) can be built**, with the same text but for layout
-  (98.1% of the 1093 without a typo, 99.4% of the 1079 without the abilities dropped by decision either):
+  **1073 of the 1103 official abilities (97.3%) can be built**, with the same text but for layout
+  (98.3% of the 1092 without a typo, 99.5% of the 1078 without the abilities dropped by decision either):
 
   | Kind | Built |
   |---|---|
   | item | 503 / 516 |
   | loot | 200 / 202 |
-  | monster | 207 / 214 |
+  | monster | 208 / 214 |
   | room | 68 / 74 |
   | event | 53 / 54 |
   | trinket | 26 / 28 |
   | curse | 15 / 15 |
 
-  The other 31:
-  - 10 differ by a typo or punctuation on the card. They are counted apart (`WORDING_VARIANTS`): a comma
-    for a period (Golden Horseshoe), "expand monsters slots" (Mom), "expands monster slots" (Christian
-    Broadcasts), "3. Loot 3." and "4. Lose 4¢." (X Wheel of Fortune), "4-5;" (Three Dollar Bill), no comma
-    after the trigger (Blood Puppy, Golden Trinket, Rusty Spoons, I Am Error), "A, B, then C" (Magic Skin).
+  The other 30:
+  - 11 differ by a typo, punctuation or word order on the card. They are counted apart (`WORDING_VARIANTS`):
+    a comma for a period (Golden Horseshoe), "expand monsters slots" (Mom), "expands monster slots"
+    (Christian Broadcasts), "3. Loot 3." and "4. Lose 4¢." (X Wheel of Fortune), "4-5;" (Three Dollar
+    Bill), no comma after the trigger (Blood Puppy, Golden Trinket, Rusty Spoons, I Am Error), "A, B, then
+    C" (Magic Skin), "while you control this soul" inside the trigger (Delirium's first ability).
   - 14 are dropped by decision, counted apart too (`DROPPED`): 11 name an official card (Cube of Meat,
     The Bloat, Pills!, Mom!…), 3 a word in a card's name (Bomb Bum, Key Master, Bobby Bomb).
-  - 7 are left: souls with an ability ("while you control this soul", Delirium ×2), "they" in a roll the
-    active player makes from a room (Challenge Room: not needed), and rules of one card (Conjoined Twin,
-    Social Goals, Greed Butt, Shopkeeper).
-- **Official cards rebuilt** (`src/tests/catalogueRebuilt.ts`): 26 official cards whose abilities are built
-  from catalogue trees. These are the cards of the 18 leaves the audit first saw do nothing, and the cards
-  built with the timed effects and the cards that become items. With `CATALOGUE_REBUILT=1` (preloaded by
-  `setupEnv.ts`) these cards get the catalogue's text instead of the official one, and their own tests run
-  on it: `CATALOGUE_REBUILT=1 bun test $(bun scripts/catalogueRebuiltTests.ts)`, 735 tests in 22 files,
-  all passing. Three Dollar Bill runs with "4-5:", the canonical text.
-- To do with the card maker (M7): copy `effectCatalogue.ts` and `effectCatalogueLeaves.ts` to
-  `front-astro/src/shared/`, as `customCards.ts` was. Effect text in other languages is M8.
+  - 5 are left: "they" in a roll the active player makes from a room (Challenge Room: not needed), and
+    rules of one card (Conjoined Twin, Social Goals, Greed Butt, Shopkeeper).
+- **Official cards rebuilt** (`src/tests/catalogueRebuilt.ts`): 28 official cards whose abilities are built
+  from catalogue trees. These are the cards of the 18 leaves the audit first saw do nothing, the cards
+  built with the timed effects and the cards that become items, and Delirium's souls. With
+  `CATALOGUE_REBUILT=1` (preloaded by `setupEnv.ts`) these cards get the catalogue's text instead of the
+  official one, and their own tests run on it: `CATALOGUE_REBUILT=1 bun test $(bun
+  scripts/catalogueRebuiltTests.ts)`, 766 tests in 24 files, all passing. Three Dollar Bill runs with
+  "4-5:" and Delirium with "While you control this soul, each time you would deal damage roll-", the
+  canonical texts.
+- `effectCatalogue.ts` and `effectCatalogueLeaves.ts` are copied to `front-astro/src/shared/`, as
+  `customCards.ts` is, with the effect editor (§4.5). Effect text in other languages is M8.
 
 ### 4.4 Bonus: translations of effect text
 Every effect is built from templates, and every template has a `render` per language, so
 **effect text can be generated in all supported languages automatically**. A player then only
 needs to translate the card name and quote, if they want to.
+
+### 4.5 Effect editor
+
+**Done.** A page of `front-astro`, `/effects`, to write a card's abilities with the catalogue: a text
+block per ability, and under the cursor a list of what can be written there. It is what the card
+maker (M7) will use for abilities.
+
+- `src/shared/effectEditor.ts` (game, copied to `front-astro/src/shared/`) reads the text as it is
+  typed, following `renderAbility`:
+  - `readAbility(text, kind)`: the catalogue trees the text reads as, the valid ones first, each with
+    its canonical text and its issues (`validateAbility`). Where no tree reads it, where it stops.
+  - `suggest(text, cursor, kind)`: what can be written at the cursor. That is the texts that go on from
+    there (an effect, a lasting ability, a trigger, a cost, or logic: "you may", ", then", ". if you
+    do, ", a roll's next line "4-6: "…), those that start with the word being typed and, failing that,
+    those that contain its words. Each says whether it fits there and, if not, why: the validator's
+    issue once it is in the tree. What fits comes first.
+  - Case, spacing, a final period, "c" for "¢", "!", the dice faces of the cards ("rolls a ❷"),
+    "[Curse Effect]" and the cards' spacing ("+1 [ATK] .") are read as the cards write them. Free text
+    is never taken: an ability counts once it reads as a valid tree.
+- The page (`src/pages/effects.astro`, `src/components/effect-editor/`): the kind of card, the
+  abilities, and the list at the caret (↑ ↓, Enter or Tab, Esc, Ctrl+Space to open it). An inserted
+  text's first number is selected to type over, Tab goes to the next one. Under each ability, whether
+  it is valid, its card wording ("Use this wording"), its issues, or where it stops being the
+  catalogue's. Then `validateCard` across the abilities, and the card's `effectOutcome` to copy. An
+  event that enters play as an item has its other abilities read as an item's. The page is in English
+  (no translation keys yet).
+- `src/tests/effectEditor.test.ts`: every leaf, lasting ability, trigger and cost, the logic, the
+  rebuilt cards' trees, and the 1073 official abilities the coverage builds read back as written.
+  Suggestions are tested for each form. Random walks that insert only what fits always give a valid
+  ability or one that isn't finished (2100 walks checked; the test runs 140). `suggest` takes about 2 ms
+  (95% under 9 ms).
 
 ---
 
@@ -677,7 +722,7 @@ Option A in detail:
 | M3 ✅ | Validation | Conversion to engine JSON, dry-run parse in a throwaway game, box count, official names (§3.2) | M2 |
 | M4 ✅ | Upload flow | HTTP upload, socket messages, room service, image relay, lobby panel, catalogue viewer, `custom-set` tool (§2.3) | M2, M3 |
 | M5 | Reload | Hash and card JSON in logs, ask for the set on reload, or play without images (§2.4) | M4 |
-| M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 97.2% of official abilities can be built, 26 official cards rebuilt and tested (§4) | M3 |
+| M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 97.3% of official abilities can be built, souls' abilities, 28 official cards rebuilt and tested, the effect editor page `/effects` (§4) | M3 |
 | M7 | Card maker | Form, effect builder, boxes editor, import/export, validation | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
 | M9 | Bots + fuzzing | | M4, M6 |

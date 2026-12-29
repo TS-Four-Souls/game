@@ -1,0 +1,730 @@
+/**
+ * The effect editor (CUSTOM_CARDS_PLAN.md §4.5): reads an ability as it is typed, against the effect catalogue.
+ *
+ * - `readAbility(text, kind)`: the catalogue trees (effectCatalogue.ts) the text reads as, the valid ones first, each with
+ *   its canonical text (renderAbility) and what is wrong with it (validateAbility). Where no tree reads it: where it stops.
+ * - `suggest(text, cursor, kind)`: what can be written at the cursor: the catalogue's texts that go on from there, those
+ *   that start with what is typed since the last text that is complete and, failing that, those that contain its words.
+ *   Each says whether it fits there and, when it doesn't, why (the issue the validator finds once it is in the tree).
+ *
+ * The reader follows renderAbility: what the catalogue writes reads back as its tree (src/tests/effectEditor.test.ts).
+ * Case is ignored, a run of spaces and line breaks is one space (or none next to punctuation), the final period may be
+ * left out, and "c" after a number is "¢". The options of "choose one-" and the results of a roll start on a new line.
+ *
+ * Shared with the client: copy it to front-astro/src/shared/ with effectCatalogue.ts and effectCatalogueLeaves.ts.
+ */
+import {
+    ALL_LEAVES, asThey, BECOMES_ITEM_TAIL, CARD_ABILITIES, CHOICE_LEAVES, CHOSEN_TEXT, CONDITIONS, COSTS, ENTERS_AS_ITEM, MAX_LEVEL,
+    NOT_OFFERED, renderAbility, SOUL_TEXT, TILL_END_OF_TURN, TILL_END_OF_TURN_SLOTS, TRIGGERS, validateAbility,
+    type AbilityNode, type CardKind, type CatalogueIssue, type Chosen, type EffectNode, type Slot,
+} from "./effectCatalogue";
+
+/* Suggestions */
+
+/** What a suggestion is: an effect, a lasting ability, a trigger, a cost, or a word of logic ("you may", ", then"). */
+export type SuggestionRole = "effect" | "static" | "trigger" | "cost" | "logic";
+
+export interface Suggestion {
+    /** It replaces the text from here to the cursor. */
+    from: number;
+    /** The text it puts there, with its numbers. */
+    insert: string;
+    /** Its catalogue text: "{0}", "{1}" where its numbers go. */
+    label: string;
+    slots?: readonly Slot[];
+    role: SuggestionRole;
+    /** What it is about ("damage", "dice", "a new sentence"). */
+    detail: string;
+    /** How many official abilities use it (0 for logic). */
+    official: number;
+    /** Why it doesn't fit here; undefined when it does. */
+    issue?: string;
+    /** Where its numbers are in `insert`: the first one is selected once it is inserted. */
+    numbers: [number, number][];
+    /** It contains the words typed, rather than starting with them. */
+    search: boolean;
+}
+
+/* Terms: the texts the reader matches, as pieces of text and numbers */
+
+type Piece = string | number;
+
+interface Term {
+    pieces: Piece[];
+    /** The catalogue text, "{0}" for a number. */
+    label: string;
+    role: SuggestionRole;
+    detail: string;
+    official: number;
+    /** Sorts logic among the rest (higher first). */
+    rank?: number;
+    slots?: readonly Slot[];
+    /** What is written after it to check that it fits where it is suggested: the first that fits. */
+    probes?: readonly string[];
+    /** The leaf, static, trigger or cost it is. */
+    id?: string;
+    /** For logic: which form it starts ("then", "choose:player:then", "tail:loot"…). */
+    tag?: string;
+}
+
+function compile(text: string): Piece[] {
+    const pieces: Piece[] = [];
+    text.toLowerCase().replaceAll("’", "'").split(/\{(\d+)\}/).forEach((part, i) => {
+        if (i % 2 === 1) pieces.push(Number(part));
+        else if (part) pieces.push(part);
+    });
+    return pieces;
+}
+
+const term = (label: string, role: SuggestionRole, detail: string, extra: Partial<Term> = {}): Term =>
+    ({ pieces: compile(label), label, role, detail, official: 0, ...extra });
+
+/** Effects written after a text that needs one, to check that it fits: one of them fits nearly anywhere. */
+const PROBE_EFFECTS = ["gain 1¢", "the active player gains 1¢", "deal 1 damage to them", "loot 1"];
+const PROBE_LINES = PROBE_EFFECTS.map(e => `${e}.`);
+const PROBE_PASSIVES = ["+1 [atk]", "at the start of your turn, gain 1¢", "each time a player rolls a 1, the active player gains 1¢"];
+
+const offered = (id: string) => NOT_OFFERED[id] === undefined && !CHOICE_LEAVES.has(id);
+const LEAF_TERMS: readonly Term[] = ALL_LEAVES.filter(l => l.kind !== "static" && offered(l.id))
+    .map(l => term(l.text, "effect", l.category, { id: l.id, slots: l.slots, official: l.official }));
+/** After "choose another player. they ": "you" is written "they". */
+const THEY_LEAF_TERMS: readonly Term[] = LEAF_TERMS.map(t => ({ ...t, label: asThey(t.label), pieces: compile(asThey(t.label)) }));
+/** After a trigger's "they" that reads "they may", "they must": a leaf that says "you may …", "you must …". */
+const theyMayTerms = (word: "may" | "must"): Term[] => LEAF_TERMS.filter(t => t.label.startsWith(`you ${word} `))
+    .map(t => ({ ...t, label: t.label.slice(4), pieces: compile(t.label.slice(4)) }));
+const MAY_LEAF_TERMS = theyMayTerms("may");
+const MUST_LEAF_TERMS = theyMayTerms("must");
+const STATIC_TERMS: readonly Term[] = ALL_LEAVES.filter(l => l.kind === "static" && offered(l.id))
+    .map(l => term(l.text, "static", l.category, { id: l.id, slots: l.slots, official: l.official }));
+const TRIGGER_TERMS: readonly Term[] = TRIGGERS.map(t => term(t.text, "trigger", "trigger", { id: t.id, slots: t.slots, official: t.official, probes: PROBE_EFFECTS }));
+/** "Remove 1 counter from this" (renderCost): the singular too. */
+const COST_TERMS: readonly Term[] = COSTS.flatMap(c => [c.text, ...(c.text.includes("{0} counters") ? [c.text.replace("{0} counters", "{0} counter")] : [])]
+    .map(text => term(`${text}: `, "cost", "cost", { id: c.id, slots: c.slots, official: c.official, probes: PROBE_EFFECTS })));
+
+const TAP = term("[tap effect] ", "logic", "↷ ability: activated by turning the card", { rank: 9, probes: PROBE_EFFECTS });
+const PAID = term("[paid effect] ", "logic", "$ ability: activated by paying a cost", { rank: 8, probes: PROBE_EFFECTS.map(e => `pay 1¢: ${e}`) });
+const LEVEL = term("[lv{0} effect] ", "logic", "from that level on", { slots: [[1, MAX_LEVEL, "level"]], rank: 3, probes: PROBE_PASSIVES });
+const SOUL = term(SOUL_TEXT, "logic", "the soul gives its controller a lasting ability or a trigger", { rank: 7, probes: PROBE_PASSIVES });
+const ENTERS = term(ENTERS_AS_ITEM, "logic", "the event becomes an item, with the card's other abilities", { rank: 7 });
+const YOU_MAY = term("you may ", "logic", "the player decides", { rank: 6, probes: PROBE_EFFECTS });
+/** After a trigger's "they" that reads "they may" (Trigger.theyMay). */
+const MAY = term("may ", "logic", "they decide", { rank: 6, probes: PROBE_EFFECTS });
+const CHOOSE_ONE = term("choose one-", "logic", "options, each on a line", { rank: 5, probes: [`\n${PROBE_LINES[0]}\n${PROBE_LINES[3]}`] });
+const ROLL_HEADS: readonly Term[] = [
+    term("roll-", "logic", "a roll, its results on lines", { rank: 5, tag: "roll", probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
+    term("roll {0} times-", "logic", "each roll's result happens", { rank: 3, tag: "times", slots: [[2, 3, "times"]], probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
+    term("the active player rolls-", "logic", "a monster's roll", { rank: 4, tag: "activePlayer", probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
+];
+const CHOSEN: readonly Chosen[] = ["player", "anotherPlayer", "playerOrMonster"];
+const CHOOSE_TERMS: readonly Term[] = CHOSEN.flatMap(who => (who === "anotherPlayer" ? ["period"] : ["then", "period"]).map(link =>
+    term(`${CHOSEN_TEXT[who]}${link === "then" ? ", then " : ". "}`, "logic", "then what happens to them", { rank: 4, tag: `${who}:${link}`, probes: ["deal 1 damage to them", "they gain 1¢"] })));
+const THEY = term("they ", "logic", "the chosen player does it", { rank: 3, probes: ["gain 1¢"] });
+const HELD_TERMS: readonly Term[] = [
+    term("at the end of the turn, ", "logic", "happens at the end of this turn", { rank: 3, tag: "end", probes: PROBE_EFFECTS }),
+    term("at the end of the turn this was played, ", "logic", "happens at the end of the turn", { rank: 2, tag: "played", probes: PROBE_EFFECTS }),
+    term(TILL_END_OF_TURN, "logic", "each time, this turn", { rank: 2, tag: "till", slots: TILL_END_OF_TURN_SLOTS, probes: PROBE_EFFECTS }),
+    ...CONDITIONS.map(c => term(c.text, "logic", "only if", { rank: 2, tag: `if:${c.id}`, probes: PROBE_EFFECTS })),
+];
+const BECOMES_TERMS: readonly Term[] = [
+    term("this becomes an item with \"", "logic", "this card becomes an item with an ability", { rank: 3, tag: "this", probes: (["loot", "event", "monster"] as const).map(k => `+1 [atk]."${BECOMES_ITEM_TAIL[k]}`) }),
+    term("it becomes an item with \"", "logic", "this monster becomes an item as it dies", { rank: 2, tag: "it", probes: [`+1 [atk]."${BECOMES_ITEM_TAIL.monster.replace(/gains it$/, "gains this")}`] }),
+];
+const TAIL_TERMS: readonly Term[] = [
+    term(`"${BECOMES_ITEM_TAIL.loot}`, "logic", "a loot card becomes an item", { rank: 5, tag: "loot", probes: ["", "."] }),
+    term(`"${BECOMES_ITEM_TAIL.event}`, "logic", "an event becomes an item", { rank: 5, tag: "event", probes: ["", "."] }),
+    term(`"${BECOMES_ITEM_TAIL.monster}`, "logic", "a monster becomes an item", { rank: 5, tag: "monster", probes: ["", "."] }),
+    term(`"${BECOMES_ITEM_TAIL.monster.replace(/gains it$/, "gains this")}`, "logic", "a monster becomes an item (\"it becomes …\")", { rank: 5, tag: "monster-it" }),
+];
+const THEN = term(", then ", "logic", "then: its targets are chosen with the first one's", { rank: 6, tag: "then", probes: PROBE_EFFECTS });
+const PERIOD = term(". ", "logic", "a new sentence: its targets are chosen as it happens", { rank: 6, tag: "period", probes: PROBE_EFFECTS });
+/** After a text that ends with a period already ("choose one-…"). */
+const SPACE = term(" ", "logic", "a new sentence", { rank: 6, tag: "period", probes: PROBE_EFFECTS });
+const AND = term(" and ", "logic", "and: when the first one happened", { rank: 5, tag: "and", probes: PROBE_EFFECTS });
+const IF_YOU_DO = term(". if you do, ", "logic", "only if the first one happened", { rank: 5, tag: "ifYouDo", probes: PROBE_EFFECTS });
+const OTHERWISE = term(". otherwise, ", "logic", "if the player chose not to", { rank: 5, tag: "otherwise", probes: PROBE_EFFECTS });
+const NEW_LINE = term("\n", "logic", "the next line", { rank: 7, probes: PROBE_LINES });
+const FACE_TERMS: readonly Term[] = [
+    term("{0}: ", "logic", "the result of one face", { rank: 6, slots: [[1, 6, "dice"]], probes: PROBE_LINES }),
+    term("{0}-{1}: ", "logic", "the result of several faces", { rank: 6, slots: [[1, 6, "dice"], [1, 6, "dice"]], probes: PROBE_LINES }),
+];
+const END = term(".", "logic", "the end of the ability", { rank: 7 });
+
+/* Matching */
+
+const isWs = (c: string | undefined) => c === " " || c === "\n" || c === "\t";
+const isWord = (c: string | undefined) => c !== undefined && /[a-z0-9¢]/.test(c);
+const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9";
+
+type Match = { end: number; n: number[] } | { partial: true; n: number[] } | null;
+
+/**
+ * Matches the pieces at p: the end and the numbers; `partial` when the text ends inside them (what is being typed). A space
+ * of the pieces matches any run of spaces and line breaks, or none next to punctuation; "+" may come before a number, a
+ * place (3rd) after it, and "c" for "¢" right after it.
+ */
+function matchAt(s: string, p: number, pieces: readonly Piece[]): Match {
+    let i = p;
+    const n: number[] = [];
+    // ", then" after "loot 1 ": a space before punctuation that starts a term.
+    const first = pieces[0];
+    if (typeof first === "string" && /^[,.:]/.test(first)) while (isWs(s[i])) i++;
+    for (let k = 0; k < pieces.length; k++) {
+        const piece = pieces[k]!;
+        if (typeof piece === "number") {
+            if (i >= s.length) return { partial: true, n };
+            if (s[i] === "+") i++;
+            let j = i;
+            while (isDigit(s[j])) j++;
+            if (j === i) return i >= s.length ? { partial: true, n } : null;
+            n[piece] = Number(s.slice(i, j));
+            i = j;
+            const next = pieces[k + 1];
+            if (typeof next === "string" && next.startsWith(" counter is put") && /^(st|nd|rd|th)/.test(s.slice(i, i + 2))) i += 2;
+            if (i >= s.length && k < pieces.length - 1) return { partial: true, n };
+            continue;
+        }
+        const afterNumber = k > 0 && typeof pieces[k - 1] === "number";
+        for (let c = 0; c < piece.length; c++) {
+            const pc = piece[c]!;
+            if (isWs(pc)) {
+                const run = c;
+                while (isWs(piece[c + 1])) c++;
+                const before = run > 0 ? piece[run - 1] : afterNumber ? "0" : undefined;
+                const after = c + 1 < piece.length ? piece[c + 1] : typeof pieces[k + 1] === "number" ? "0" : undefined;
+                const optional = !isWord(before) || !isWord(after);
+                let j = i;
+                while (isWs(s[j])) j++;
+                if (j === i && !optional) return i >= s.length ? { partial: true, n } : null;
+                i = j;
+                continue;
+            }
+            // "1 [HP] :", "1 [HP] ," as on cards: a space before punctuation.
+            if (/[,.:\-]/.test(pc)) while (isWs(s[i]) && s[i] !== "\n") i++;
+            if (i >= s.length) return { partial: true, n };
+            if (s[i] === pc || (pc === "¢" && s[i] === "c" && afterNumber && c === 0)) { i++; continue; }
+            return null;
+        }
+    }
+    return { end: i, n };
+}
+
+/** The first characters a term can match from, to try only those that can match there. */
+const indexes = new WeakMap<readonly Term[], Map<string, Term[]>>();
+function startingWith(terms: readonly Term[], c: string): readonly Term[] {
+    let index = indexes.get(terms);
+    if (!index) {
+        index = new Map();
+        const add = (key: string, t: Term) => { const list = index!.get(key); if (list) list.push(t); else index!.set(key, [t]); };
+        for (const t of terms) {
+            const first = t.pieces[0];
+            if (typeof first === "number") { add("#", t); continue; }
+            const ch = first?.[0] ?? "";
+            add(isWs(ch) ? " " : ch, t);
+            if (/[,.:]/.test(ch)) add(" ", t);
+            if (ch === "¢") add("c", t);
+        }
+        indexes.set(terms, index);
+    }
+    const key = isWs(c) ? " " : c;
+    const digits = isDigit(c) || c === "+" ? index.get("#") ?? [] : [];
+    return [...(index.get(key) ?? []), ...digits];
+}
+
+/** What is typed, when it can be looked for in the texts (a few words, no punctuation): its words. */
+function searchWords(rest: string): string[] | undefined {
+    const t = rest.trim();
+    if (t.length < 2 || /[,.:"\n[\]]/.test(t)) return undefined;
+    const words = t.split(/\s+/).filter(w => !/^\+?\d+$/.test(w));
+    return words.length > 0 && words.length <= 3 ? words : undefined;
+}
+
+/* Reading */
+
+const HOLE = "\u0001";
+const HOLE_ID = "\u0001hole";
+const MAX_HITS = 160;
+
+interface Hit<T> { node: T; end: number }
+interface Expected { from: number; term: Term; n: number[]; search: boolean }
+type Stop = "end" | "quote";
+type Passive = Extract<AbilityNode, { kind: "static" | "trigger" }>;
+
+/** A line of "choose one-" or a roll: an effect, effects one after the other, or this card becoming an item. */
+function isLine(node: EffectNode): boolean {
+    return node.kind === "leaf" || node.kind === "becomesItem" || (node.kind === "sequence" && node.parts.every((p, i) => p.kind === "leaf" || (i === node.parts.length - 1 && isLine(p))));
+}
+
+/** The forms the renderer writes, read from the text: every reading, a few hundred at most at each place. */
+class Reader {
+    readonly expected: Expected[] = [];
+    /** Where each node of the trees was read. */
+    readonly spans = new WeakMap<object, [number, number]>();
+    /** The furthest a term was read to. */
+    furthest = 0;
+    private readonly memo = new Map<string, Hit<unknown>[]>();
+
+    /** @param completing the text ends at the cursor: what could go on there is kept (`expected`). */
+    constructor(readonly s: string, readonly completing: boolean) {}
+
+    private span<T extends object>(node: T, from: number, to: number): T {
+        this.spans.set(node, [from, to]);
+        return node;
+    }
+
+    private expect(from: number, t: Term, n: number[] = []): void {
+        if (this.completing) this.expected.push({ from, term: t, n, search: false });
+    }
+
+    /** The terms read at p, with where each ends and its numbers. */
+    private terms(p: number, terms: readonly Term[], defaults?: number[]): { term: Term; end: number; n: number[] }[] {
+        const s = this.s;
+        const out: { term: Term; end: number; n: number[] }[] = [];
+        if (p >= s.length) {
+            if (p === s.length) for (const t of terms) this.expect(p, t, defaults ?? []);
+            return out;
+        }
+        if (s[p] === HOLE) return out;
+        const words = this.completing ? searchWords(s.slice(p)) : undefined;
+        for (const t of words ? terms : startingWith(terms, s[p]!)) {
+            const m = matchAt(s, p, t.pieces);
+            if (m === null) {
+                if (words && words.every(w => t.label.includes(w))) this.expected.push({ from: p, term: t, n: [], search: true });
+                continue;
+            }
+            if ("partial" in m) { this.expect(p, t, m.n.length > 0 ? m.n : defaults ?? []); continue; }
+            this.furthest = Math.max(this.furthest, m.end);
+            out.push({ term: t, end: m.end, n: m.n });
+        }
+        return out;
+    }
+
+    private memoized<T>(key: string, f: () => Hit<T>[]): Hit<T>[] {
+        const known = this.memo.get(key);
+        if (known) return known as Hit<T>[];
+        this.memo.set(key, []); // a form that starts with itself reads nothing more
+        const hits = f().slice(0, MAX_HITS);
+        this.memo.set(key, hits);
+        return hits;
+    }
+
+    private numbers(t: { term: Term; n: number[] }): { n?: number[] } {
+        return t.term.slots?.length ? { n: t.term.slots.map((_, i) => t.n[i]!) } : {};
+    }
+
+    /** After the ability: its final period (it may be left out), then the end of the text or the quote it is in. */
+    private finish(p: number, stop: Stop): number | null {
+        const s = this.s;
+        let e = p;
+        let dot = p;
+        while (s[dot] === " " || s[dot] === "\t") dot++; // "+1 [ATK] ." as on cards
+        if (s[dot] === ".") e = dot + 1;
+        else if (e === s.length && !/[.)\-:]$/.test(s.slice(0, e).trimEnd())) this.expect(e, END);
+        while (isWs(s[e])) e++;
+        // Read up to there: a text that stops there is unfinished ("…with "+1 [HP]." without its closing quote), not wrong.
+        this.furthest = Math.max(this.furthest, e);
+        if (stop === "end") return e === s.length ? e : null;
+        return s[e] === "\"" || (this.completing && e === s.length) ? e : null;
+    }
+
+    ability(p: number, kind: CardKind, stop: Stop): Hit<AbilityNode>[] {
+        const forms = CARD_ABILITIES[kind];
+        const out: Hit<AbilityNode>[] = [];
+        const push = (node: AbilityNode, end: number | null) => { if (end !== null) out.push({ node: this.span(node, p, end), end }); };
+        if (forms.includes("tap")) for (const tap of this.terms(p, [TAP])) {
+            for (const c of this.terms(tap.end, COST_TERMS)) {
+                const cost = this.span({ id: c.term.id!, ...this.numbers(c) }, tap.end, c.end);
+                for (const e of this.effect(c.end)) push({ kind: "tap", cost, effect: e.node }, this.finish(e.end, stop));
+            }
+            for (const e of this.effect(tap.end)) push({ kind: "tap", effect: e.node }, this.finish(e.end, stop));
+        }
+        if (forms.includes("paid")) for (const paid of this.terms(p, [PAID])) for (const c of this.terms(paid.end, COST_TERMS)) {
+            const cost = this.span({ id: c.term.id!, ...this.numbers(c) }, paid.end, c.end);
+            for (const e of this.effect(c.end)) push({ kind: "paid", cost, effect: e.node }, this.finish(e.end, stop));
+        }
+        if (forms.includes("play") || forms.includes("event"))
+            for (const e of this.effect(p)) push(forms.includes("play") ? { kind: "play", effect: e.node } : { kind: "event", effect: e.node }, this.finish(e.end, stop));
+        this.passive(p, forms, stop, push);
+        if (forms.includes("level")) for (const lv of this.terms(p, [LEVEL]))
+            this.passive(lv.end, ["static", "trigger"], stop, (ability, end) => push({ kind: "level", level: lv.n[0]!, ability }, end));
+        if (forms.includes("soul")) for (const soul of this.terms(p, [SOUL]))
+            this.passive(soul.end, ["static", "trigger"], stop, (ability, end) => push({ kind: "soul", ability }, end));
+        if (forms.includes("entersAsItem")) for (const t of this.terms(p, [ENTERS])) push({ kind: "entersAsItem" }, this.finish(t.end, stop));
+        return out;
+    }
+
+    /** A lasting ability, or a trigger and its effect. */
+    private passive(p: number, forms: readonly AbilityNode["kind"][], stop: Stop, push: (node: Passive, end: number | null) => void): void {
+        const at = (node: Passive, end: number | null) => push(end === null ? node : this.span(node, p, end), end);
+        if (forms.includes("static")) for (const st of this.terms(p, STATIC_TERMS)) at({ kind: "static", id: st.term.id!, ...this.numbers(st) }, this.finish(st.end, stop));
+        if (forms.includes("trigger")) for (const tr of this.terms(p, TRIGGER_TERMS)) {
+            const trigger = TRIGGERS.find(t => t.id === tr.term.id)!;
+            const effects: Hit<EffectNode>[] = [...this.effect(tr.end)];
+            // "They may …", "they must …": "you may …" for that player (Trigger.theyMay).
+            if (trigger.theyMay) {
+                for (const may of this.terms(tr.end, [MAY]))
+                    for (const e of this.effect(may.end)) effects.push({ node: this.span({ kind: "youMay", effect: e.node }, tr.end, e.end), end: e.end });
+                for (const l of this.terms(tr.end, [...MAY_LEAF_TERMS, ...MUST_LEAF_TERMS])) effects.push({ node: this.span({ kind: "leaf", id: l.term.id!, ...this.numbers(l) }, tr.end, l.end), end: l.end });
+            }
+            for (const e of effects) at({ kind: "trigger", id: trigger.id, ...this.numbers(tr), effect: e.node }, this.finish(e.end, stop));
+        }
+    }
+
+    /** An effect: one form, or forms one after the other ("A, then B", "A. B", "A and B"), or "A. If you do, B". */
+    effect(p: number): Hit<EffectNode>[] {
+        return this.memoized(`e${p}`, () => {
+            const out: Hit<EffectNode>[] = [];
+            const singles = this.single(p);
+            out.push(...singles);
+            for (const first of singles) {
+                // "A. B": the period after A is its own, unless A ends with one ("choose one-…").
+                const ended = /[.)\-:]/.test(this.s[first.end - 1] ?? "");
+                for (const sep of this.terms(first.end, [THEN, ended ? SPACE : PERIOD, AND])) {
+                    const link = sep.term.tag as "then" | "period" | "and";
+                    for (const rest of this.effect(sep.end)) {
+                        if (rest.node.kind === "conditional") continue;
+                        const parts = rest.node.kind === "sequence" && rest.node.link === link ? [first.node, ...rest.node.parts] : [first.node, rest.node];
+                        out.push({ node: this.span({ kind: "sequence", link, parts }, p, rest.end), end: rest.end });
+                    }
+                }
+                if (first.node.kind === "leaf" || (first.node.kind === "youMay" && first.node.effect.kind === "leaf"))
+                    for (const sep of this.terms(first.end, ended ? [] : [IF_YOU_DO, OTHERWISE])) for (const second of this.effect(sep.end))
+                        out.push({ node: this.span({ kind: "conditional", link: sep.term.tag as "ifYouDo" | "otherwise", first: first.node, second: second.node }, p, second.end), end: second.end });
+            }
+            return out;
+        });
+    }
+
+    /** One form: a leaf, "you may", "choose one-", a roll, a choice, what happens later, this card becoming an item. */
+    private single(p: number): Hit<EffectNode>[] {
+        return this.memoized(`s${p}`, () => {
+            const out: Hit<EffectNode>[] = [];
+            const add = (node: EffectNode, end: number) => out.push({ node: this.span(node, p, end), end });
+            if (this.s[p] === HOLE) add({ kind: "leaf", id: HOLE_ID }, p + 1);
+            for (const l of this.terms(p, LEAF_TERMS)) add({ kind: "leaf", id: l.term.id!, ...this.numbers(l) }, l.end);
+            for (const may of this.terms(p, [YOU_MAY])) for (const e of this.effect(may.end)) add({ kind: "youMay", effect: e.node }, e.end);
+            for (const c of this.terms(p, [CHOOSE_ONE])) for (const lines of this.lines(c.end)) add({ kind: "chooseOne", options: lines.node }, lines.end);
+            for (const r of this.terms(p, ROLL_HEADS)) for (const results of this.results(r.end, 1)) {
+                const how = r.term.tag === "activePlayer" ? { by: "activePlayer" as const } : r.term.tag === "times" ? { times: r.n[0]! } : {};
+                add({ kind: "roll", ...how, results: results.node }, results.end);
+            }
+            for (const c of this.terms(p, CHOOSE_TERMS)) {
+                const [who, link] = c.term.tag!.split(":") as [Chosen, "then" | "period"];
+                for (const e of this.effect(c.end)) add({ kind: "choose", who, link, effect: e.node }, e.end);
+                for (const they of this.terms(c.end, [THEY])) {
+                    if (this.s[they.end] === HOLE) add({ kind: "choose", who, link, effect: this.span({ kind: "leaf", id: HOLE_ID }, they.end, they.end + 1), they: true }, they.end + 1);
+                    for (const l of this.terms(they.end, THEY_LEAF_TERMS))
+                        add({ kind: "choose", who, link, effect: this.span({ kind: "leaf", id: l.term.id!, ...this.numbers(l) }, they.end, l.end), they: true }, l.end);
+                }
+            }
+            for (const h of this.terms(p, HELD_TERMS)) for (const e of this.effect(h.end)) {
+                const tag = h.term.tag!;
+                add(tag === "end" ? { kind: "atEndOfTurn", effect: e.node }
+                    : tag === "played" ? { kind: "atEndOfTurn", played: true, effect: e.node }
+                    : tag === "till" ? { kind: "tillEndOfTurn", n: [h.n[0]!, h.n[1]!], effect: e.node }
+                    : { kind: "condition", id: tag.slice(3), effect: e.node }, e.end);
+            }
+            for (const b of this.terms(p, BECOMES_TERMS)) for (const a of this.ability(b.end, "item", "quote")) for (const tail of this.terms(a.end, TAIL_TERMS)) {
+                const it = b.term.tag === "it";
+                if (it !== (tail.term.tag === "monster-it")) continue;
+                const card = tail.term.tag === "loot" ? "loot" : tail.term.tag === "event" ? "event" : "monster";
+                add({ kind: "becomesItem", card, ability: a.node, ...(it ? { it: true } : {}) }, tail.end);
+            }
+            return out;
+        });
+    }
+
+    /** At the end of a line: its period, unless it ends with one (it may be left out before a line break or at the end). */
+    private endLine(e: number): number | null {
+        if (/[.)\-:]/.test(this.s[e - 1] ?? "")) return e;
+        const dot = /^[ \t]*\./.exec(this.s.slice(e)); // "2 [HP] ." as on cards
+        if (dot) return e + dot[0].length;
+        if (e === this.s.length) { this.expect(e, END); return e; }
+        // Before a line break, the end, or the quote that closes the ability of a card that becomes an item.
+        return /^[ \t]*(\n|"|$)/.test(this.s.slice(e)) ? e : null;
+    }
+
+    /** A line break (and spaces around it). */
+    private newLine(p: number): number | null {
+        let e = p;
+        let broken = false;
+        while (isWs(this.s[e])) { broken ||= this.s[e] === "\n"; e++; }
+        if (e === this.s.length && !broken) { this.expect(p, NEW_LINE); return null; }
+        return broken ? e : null;
+    }
+
+    /** The options of "choose one-", each on its own line, for each number of lines. */
+    private lines(p: number): Hit<EffectNode[]>[] {
+        return this.memoized(`l${p}`, () => {
+            const out: Hit<EffectNode[]>[] = [];
+            const begin = this.newLine(p);
+            if (begin === null) return out;
+            for (const line of this.effect(begin)) {
+                if (!isLine(line.node)) continue;
+                const e = this.endLine(line.end);
+                if (e === null) continue;
+                out.push({ node: [line.node], end: e });
+                for (const more of this.lines(e)) out.push({ node: [line.node, ...more.node], end: more.end });
+            }
+            return out;
+        });
+    }
+
+    /** The results of a roll, each on its own line ("1-3: …"), the faces from `next` on. */
+    private results(p: number, next: number): Hit<{ from: number; to: number; effect: EffectNode }[]>[] {
+        return this.memoized(`r${p}:${next}`, () => {
+            const out: Hit<{ from: number; to: number; effect: EffectNode }[]>[] = [];
+            const begin = this.newLine(p);
+            if (begin === null || next > 6) return out;
+            for (const face of this.terms(begin, FACE_TERMS, next < 6 ? [next, 6] : [next])) {
+                const from = face.n[0]!;
+                const to = face.n[1] ?? from;
+                for (const line of this.effect(face.end)) {
+                    if (!isLine(line.node)) continue;
+                    const e = this.endLine(line.end);
+                    if (e === null) continue;
+                    const result = { from, to, effect: line.node };
+                    out.push({ node: [result], end: e });
+                    for (const more of this.results(e, to + 1)) out.push({ node: [result, ...more.node], end: more.end });
+                }
+            }
+            return out;
+        });
+    }
+}
+
+/* The text as it is read: lowercase, the same length */
+
+/** Dice faces as on cards ("rolls a ❷"), as numbers. */
+const SAME_LENGTH: Record<string, string> = { "\r": " ", "!": " ", "’": "'", "❶": "1", "➀": "1", "❷": "2", "➁": "2", "❸": "3", "➂": "3", "❹": "4", "➃": "4", "❺": "5", "➄": "5", "❻": "6", "➅": "6" };
+
+/** Lowercase, "!" as a space and dice faces as numbers: the same length, so that positions are the typed text's. */
+function lower(text: string): string {
+    return text.split("").map(c => { const l = SAME_LENGTH[c] ?? c.toLowerCase(); return l.length === 1 ? l : c; }).join("");
+}
+
+/** Where the ability starts: after spaces, and "[Curse Effect]" (a curse's ability, or a cursed monster's, is written as any other). */
+function start(s: string): number {
+    let p = 0;
+    while (isWs(s[p])) p++;
+    if (s.startsWith("[curse effect]", p)) p += "[curse effect]".length;
+    while (isWs(s[p])) p++;
+    return p;
+}
+
+/* Reading a whole ability */
+
+export interface Reading {
+    tree: AbilityNode;
+    /** Empty when the engine runs it as written. */
+    issues: CatalogueIssue[];
+    /** Its canonical text (renderAbility). */
+    text: string;
+}
+
+export interface AbilityReading {
+    /** The valid ones first, the one written as typed first among them. */
+    readings: Reading[];
+    /** Where no tree reads the text: how far it reads. */
+    stop?: number;
+}
+
+/** The same text, layout aside (case, spaces and line breaks, a final period, "+" before a number). */
+const loose = (text: string) => lower(text).replace(/\+(?=\d)/g, "").replace(/\s+/g, " ").replace(/\s*([.,:"])\s*/g, "$1").replace(/\.$/, "").trim();
+
+export function readAbility(text: string, kind: CardKind): AbilityReading {
+    const s = lower(text);
+    const reader = new Reader(s, false);
+    const seen = new Set<string>();
+    const readings: Reading[] = [];
+    for (const hit of reader.ability(start(s), kind, "end")) {
+        const key = JSON.stringify(hit.node);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        readings.push({ tree: hit.node, issues: validateAbility(hit.node, kind), text: renderAbility(hit.node) });
+    }
+    const typed = loose(text);
+    const score = (r: Reading) => (r.issues.length > 0 ? 4 : 0) + (r.text === text.trim() ? 0 : loose(r.text) === typed ? 1 : 2);
+    readings.sort((a, b) => score(a) - score(b) || a.issues.length - b.issues.length);
+    return readings.length > 0 ? { readings } : { readings, stop: reader.furthest };
+}
+
+/* Suggestions */
+
+/** A number for each slot: as typed, else the given default, else the lowest. */
+function filled(t: Term, n: number[]): number[] {
+    return (t.slots ?? []).map(([min], i) => n[i] ?? min);
+}
+
+/** The term's text with its numbers, as written on cards ("+1 [atk]", "the 3rd counter"), and where the numbers are. */
+function written(t: Term, n: number[]): { text: string; numbers: [number, number][] } {
+    let text = "";
+    const numbers: [number, number][] = [];
+    t.pieces.forEach((piece, k) => {
+        if (typeof piece === "string") { text += piece; return; }
+        const value = n[piece] ?? 1;
+        if (k === 0 && typeof t.pieces[1] === "string" && t.pieces[1].startsWith(" [")) text += "+";
+        const next = t.pieces[k + 1];
+        const place = typeof next === "string" && next.startsWith(" counter is put")
+            ? (value % 100 >= 11 && value % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[value % 10] ?? "th") : "";
+        numbers.push([text.length, text.length + String(value).length]);
+        text += `${value}${place}`;
+    });
+    if (t.role === "cost") text = text.replace(/: $/, ":\n");
+    // As on cards: "[Tap Effect]", "[LV4 Effect]" (the same length).
+    text = text.replace("[tap effect]", "[Tap Effect]").replace("[paid effect]", "[Paid Effect]").replace(/\[lv(\d+) effect\]/, "[LV$1 Effect]");
+    return { text, numbers };
+}
+
+/** Whether a sentence starts at p: the text starts with a capital there, as renderAbility writes it. */
+function sentenceStarts(s: string, p: number): boolean {
+    const before = s.slice(0, p);
+    return /^\s*$/.test(before) || /([.:\-\]"]|\n)\s*$/.test(before);
+}
+
+interface Context { tree: AbilityNode; spans: WeakMap<object, [number, number]>; hole?: object }
+
+/** The readings of the text up to `from`, a leaf written there (the hole). */
+function holeReadings(prefix: string, kind: CardKind): Context[] {
+    const s = prefix + HOLE;
+    const reader = new Reader(s, false);
+    const out: Context[] = [];
+    for (const hit of reader.ability(start(s), kind, "end").slice(0, 12)) {
+        let hole: object | undefined;
+        const find = (node: unknown): void => {
+            if (hole || !node || typeof node !== "object") return;
+            if ((node as { id?: string }).id === HOLE_ID) { hole = node; return; }
+            for (const v of Object.values(node)) find(v);
+        };
+        find(hit.node);
+        if (hole) out.push({ tree: hit.node, spans: reader.spans, hole });
+    }
+    return out;
+}
+
+function substitute<T>(node: T, hole: object, by: object): T {
+    if (node === hole) return by as T;
+    if (Array.isArray(node)) return node.map(x => substitute(x, hole, by)) as T;
+    if (node && typeof node === "object") return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, substitute(v, hole, by)])) as T;
+    return node;
+}
+
+/**
+ * Whether an issue is about what is written at `from` or after it: the node it was found on (the deepest node read on its
+ * path) doesn't end before it. An issue about an effect written before stays that effect's, unless it ends right there:
+ * what follows it is what the issue is about ("Can't be followed by another effect").
+ */
+function blames(ctx: Context, path: readonly (string | number)[], from: number): boolean {
+    let node: unknown = ctx.tree;
+    let span = ctx.spans.get(ctx.tree);
+    for (const key of path) {
+        const next = (node as Record<string | number, unknown>)?.[key];
+        if (!next || typeof next !== "object") break;
+        node = next;
+        span = ctx.spans.get(next) ?? span;
+    }
+    return span === undefined || span[1] >= from;
+}
+
+/**
+ * Why it doesn't fit, checked in each context: undefined when one context has no issue about it, or none can tell. After a
+ * text that is a valid ability by itself (`clean`), every issue is what is added's: what was written had none
+ * ("Has several sentences" is about the effect before, but only once something follows it). A reading with an issue about
+ * the text before is no way to read it, unless every reading has one ("Takes all that follows it" where the text goes on).
+ */
+function firstIssue(contexts: Context[], check: (ctx: Context) => CatalogueIssue[], from: number, clean = false): string | undefined {
+    let first: string | undefined;
+    let firstFlawed: string | undefined;
+    let flawedFits = false;
+    for (const ctx of contexts) {
+        const issues = check(ctx);
+        const blamed = issues.filter(i => clean || blames(ctx, i.path, from));
+        if (blamed.length < issues.length) {
+            flawedFits ||= blamed.length === 0;
+            firstFlawed ??= blamed[0]?.message;
+            continue;
+        }
+        if (blamed.length === 0) return undefined;
+        first ??= blamed[0]!.message;
+    }
+    if (first !== undefined) return first;
+    return flawedFits ? undefined : firstFlawed;
+}
+
+/** Checks already made, as the same text is typed on: by card kind, text before it and term. */
+const checked = new Map<string, string | undefined>();
+
+/** What can be written at the cursor, what fits first. */
+export function suggest(text: string, cursor: number, kind: CardKind): Suggestion[] {
+    const s = lower(text.slice(0, cursor));
+    const reader = new Reader(s, true);
+    reader.ability(start(s), kind, "end");
+    const unique = new Map<string, Expected>();
+    for (const x of reader.expected) {
+        const key = `${x.from}|${x.term.label}|${x.term.role}`;
+        const known = unique.get(key);
+        if (!known || (known.search && !x.search)) unique.set(key, x);
+    }
+    const holes = new Map<number, Context[]>();
+    const cleans = new Map<number, boolean>();
+    const isClean = (from: number) => {
+        let clean = cleans.get(from);
+        if (clean === undefined) {
+            const before = s.slice(0, from);
+            clean = before.trim() !== "" && readAbility(before, kind).readings.some(r => r.issues.length === 0);
+            cleans.set(from, clean);
+        }
+        return clean;
+    };
+    const out: Suggestion[] = [];
+    for (const x of unique.values()) {
+        const n = filled(x.term, x.n);
+        const { text: raw, numbers: at } = written(x.term, n);
+        const capital = sentenceStarts(s, x.from) ? raw.replace(/^[a-z]/, c => c.toUpperCase()) : raw;
+        // After "." or "," typed right before: a space, as on cards ("reveal it. Discard a loot card").
+        const spaced = /[.,:;]/.test(s[x.from - 1] ?? "") && /^[a-z0-9[+]/i.test(capital);
+        const insert = spaced ? ` ${capital}` : capital;
+        const numbers = spaced ? at.map(([a, b]) => [a + 1, b + 1] as [number, number]) : at;
+        const prefix = s.slice(0, x.from);
+        const key = `${kind}|${prefix}|${x.term.role}|${x.term.label}|${n.join(",")}`;
+        let issue: string | undefined;
+        if (checked.has(key)) issue = checked.get(key);
+        else {
+            if (x.term.role === "effect") {
+                // Put in the tree where the text so far leaves a leaf to write.
+                let contexts = holes.get(x.from);
+                if (!contexts) { contexts = holeReadings(prefix, kind); holes.set(x.from, contexts); }
+                const leaf = { kind: "leaf" as const, id: x.term.id!, ...(x.term.slots?.length ? { n } : {}) };
+                issue = firstIssue(contexts, ctx => validateAbility(substitute(ctx.tree, ctx.hole!, leaf), kind), x.from, isClean(x.from));
+            } else {
+                // Written there with what it needs after it (a probe effect, a line…), and read whole.
+                let first: string | undefined;
+                let fits = false;
+                let read = false;
+                for (const probe of x.term.probes ?? [""]) {
+                    const whole = prefix + raw + probe;
+                    const r = new Reader(whole, false);
+                    const contexts = r.ability(start(whole), kind, "end").slice(0, 12).map(h => ({ tree: h.node, spans: r.spans }));
+                    if (contexts.length === 0) continue;
+                    read = true;
+                    const why = firstIssue(contexts, ctx => validateAbility(ctx.tree, kind), x.from, isClean(x.from));
+                    if (why === undefined) { fits = true; break; }
+                    first ??= why;
+                }
+                issue = fits || !read ? undefined : first;
+            }
+            checked.set(key, issue);
+            if (checked.size > 20_000) checked.clear();
+        }
+        out.push({
+            from: x.from, insert, label: x.term.label, slots: x.term.slots, role: x.term.role, detail: x.term.detail,
+            official: x.term.official, issue, numbers, search: x.search,
+        });
+    }
+    const rank = (sg: Suggestion) => sg.role === "logic" ? 1000 + (LOGIC_RANK.get(sg.label) ?? 0) : sg.official;
+    out.sort((a, b) => Number(a.issue !== undefined) - Number(b.issue !== undefined) || Number(a.search) - Number(b.search)
+        || b.from - a.from || rank(b) - rank(a) || a.label.length - b.label.length || a.label.localeCompare(b.label));
+    return out;
+}
+
+const LOGIC_RANK = new Map([TAP, PAID, LEVEL, SOUL, ENTERS, YOU_MAY, MAY, CHOOSE_ONE, ...ROLL_HEADS, ...CHOOSE_TERMS, THEY, ...HELD_TERMS, ...BECOMES_TERMS,
+    ...TAIL_TERMS, THEN, PERIOD, SPACE, AND, IF_YOU_DO, OTHERWISE, NEW_LINE, ...FACE_TERMS, END].map(t => [t.label, t.rank ?? 0]));
