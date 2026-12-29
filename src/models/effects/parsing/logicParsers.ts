@@ -503,7 +503,9 @@ export function tillEndTurnOnAttackRoll(game: Game, s: string, values: number[])
 
 export function parseWhileYouControlThisSoulEffect(s: string, game: Game): SyncParsedEffect {
     const restOfEffect = s.replace("while you control this soul, ", "").trim();
-    const restParsed = effectParser(restOfEffect, game, true);
+    // The ability the soul gives is read as a passive ability of a card (attachEffectsToCard): "you may add or subtract …"
+    // is a lasting ability, not "you may" in front of an effect.
+    const restParsed = syncEffectParser(restOfEffect, game) ?? effectParser(restOfEffect, game, true);
     return {
         effectFunction: passive.whileYouControlThisSoulEffect([restParsed.effectFunction], game),
         targetSelectors: restParsed.targetSelectors

@@ -539,7 +539,8 @@ export function whileYouControlThisSoulEffect(effectFunctions: EffectFunction[],
                 {
                 const currentLast = data.it.cleaners.length;
                 let offRemoved: (() => void) | null = null;
-                const newData = new EffectData(data.it, () => game.players.find(p=>p.souls.includes(data.it))!, data.targets, data.visualEffectBox);
+                // The player who gained it, also as what it set up is undone once the soul is lost (they no longer have it).
+                const newData = new EffectData(data.it, () => gainer, data.targets, data.visualEffectBox);
                 for (const func of effectFunctions)
                     await func(newData);
                 const cleanup = () => {
