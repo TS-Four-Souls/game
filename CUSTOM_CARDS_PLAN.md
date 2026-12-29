@@ -590,18 +590,27 @@ maker (M7) will use for abilities.
 - `src/shared/effectEditor.ts` (game, copied to `front-astro/src/shared/`) reads the text as it is
   typed, following `renderAbility`:
   - `readAbility(text, kind)`: the catalogue trees the text reads as, the valid ones first, each with
-    its canonical text and its issues (`validateAbility`). Where no tree reads it, where it stops.
+    its canonical text and its issues (`validateAbility`). Where no tree reads it, where it stops (at
+    the word that doesn't read), and `stopHint` says why: what the effect needs before it ("On an item,
+    an effect needs "[Tap Effect]"…"), a roll's faces, or what could go on there.
   - `suggest(text, cursor, kind)`: what can be written at the cursor. That is the texts that go on from
     there (an effect, a lasting ability, a trigger, a cost, or logic: "you may", ", then", ". if you
     do, ", a roll's next line "4-6: "…), those that start with the word being typed and, failing that,
-    those that contain its words. Each says whether it fits there and, if not, why: the validator's
-    issue once it is in the tree. What fits comes first.
-  - Case, spacing, a final period, "c" for "¢", "!", the dice faces of the cards ("rolls a ❷"),
+    those that contain most of its words (with the numbers typed). Each says whether it fits there and,
+    if not, why: the validator's issue once it is in the tree. What fits comes first, logic first, then
+    what official cards use most; on a monster, the effects that say who does them ("the active player
+    …"). An effect typed where it needs something before it is listed, with what it needs.
+  - Each option of "choose one-" and each result of a roll is a line of its own: effects one after
+    the other never run on to the next line. What can't be a line ("you may", a roll inside an option)
+    is still read, so the validator says why.
+  - Case, spacing, a final period, "c", "cents" or "coins" for "¢", "!", the dice faces of the cards ("rolls a ❷"),
     "[Curse Effect]" and the cards' spacing ("+1 [ATK] .") are read as the cards write them. Free text
     is never taken: an ability counts once it reads as a valid tree.
 - The page (`src/pages/effects.astro`, `src/components/effect-editor/`): the kind of card, the
-  abilities, and the list at the caret (↑ ↓, Enter or Tab, Esc, Ctrl+Space to open it). An inserted
-  text's first number is selected to type over, Tab goes to the next one. Under each ability, whether
+  abilities, and the list at the caret (↑ ↓, Enter or Tab, Esc; Ctrl+Space, Alt+↓ or the ▾ button to
+  open it). An inserted text's first number is selected to type over, Tab goes to the next one, and
+  Ctrl+Z takes an insertion back. The abilities are numbered ("Ability 2"), as the card's messages
+  name them; the field is a combobox for screen readers (listbox, active option, count read out). Under each ability, whether
   it is valid, its card wording ("Use this wording"), its issues, or where it stops being the
   catalogue's. Then `validateCard` across the abilities, and the card's fields to copy (its tags and
   `effectOutcome`). An event that enters play as an item has its other abilities read as an item's.

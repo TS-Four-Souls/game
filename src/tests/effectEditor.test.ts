@@ -3,7 +3,7 @@ import {
     ALL_LEAVES, CARD_ABILITIES, cardKind, CHOICE_LEAVES, COSTS, ENTERS_AS_ITEM, NOT_OFFERED, renderAbility, TRIGGERS, validateAbility,
     type AbilityNode, type CardKind, type EffectNode,
 } from "@/shared/effectCatalogue";
-import { readAbility, suggest, type Suggestion } from "@/shared/effectEditor";
+import { readAbility, stopHint, suggest, type Suggestion } from "@/shared/effectEditor";
 import type { CustomCard } from "@/shared/customCards";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
 import { layoutFree } from "../../scripts/effectCatalogueText";
@@ -120,6 +120,38 @@ describe("Reading", () => {
         expect(r.text).toBe("[Tap Effect] Gain 3¢, then loot 1.");
     });
 
+    it("reads \"cents\" and \"coins\" as ¢, and spaces in faces and bonuses", () => {
+        expect(readAbility("[Tap Effect] Gain 3 cents", "item").readings[0]?.text).toBe("[Tap Effect] Gain 3¢.");
+        expect(readAbility("Gain 2 coins and loot 1", "loot").readings[0]?.text).toBe("Gain 2¢ and loot 1.");
+        const spaced = readAbility("Roll -\n1 - 3 : Loot 1.\n4-6: Gain 1 ¢.", "loot").readings[0]!;
+        expect([spaced.issues, spaced.text]).toEqual([[], "Roll-\n1-3: Loot 1.\n4-6: Gain 1¢."]);
+    });
+
+    it("keeps each option and each result on its line, and reads what can't be one so that the validator says why", () => {
+        const five = readAbility("Choose one-\nGain 1¢.\nLoot 1.\nTake 1 damage.\nGain 2¢.\nLoot 2.", "loot").readings[0]!;
+        expect(five.issues.map(i => i.message)).toContain("\"Choose one\" has 4 options at most.");
+        const nested = readAbility("[Tap Effect] Choose one-\nRoll-\n1-6: Loot 1.\nGain 1¢.", "item").readings[0]!;
+        expect(nested.issues.map(i => i.message)).toContain("Can't be inside an option or a roll's result.");
+        // A line that isn't a result is no longer read as the end of the result before it.
+        const text = "Roll-\n1-3: Gain 3¢.\nGain 1¢";
+        const { readings, stop } = readAbility(text, "loot");
+        expect([readings, stop]).toEqual([[], "Roll-\n1-3: Gain 3¢.\n".length]);
+        expect(stopHint(text, "loot", stop!)).toBe("Doesn't read from here: each result of a roll starts with its faces (\"4-6:\").");
+    });
+
+    it("says why a text stops: what it needs first, or what could go on there", () => {
+        const bare = readAbility("Gain 3¢", "item");
+        expect(stopHint("Gain 3¢", "item", bare.stop!)).toBe("On an item, an effect needs \"[Tap Effect]\", \"[Paid Effect]\" and a cost, or a trigger (\"At the start of your turn, \") before it.");
+        expect(stopHint("Deal 2 damage to a monster", "monster", readAbility("Deal 2 damage to a monster", "monster").stop!)).toBe("On a monster, an effect needs a trigger (\"When this dies, \") before it.");
+        // It stops at the word that doesn't read, not before the effect.
+        const cards = "[Tap Effect] gain 3 cards";
+        const { stop } = readAbility(cards, "item");
+        expect(stop).toBe("[Tap Effect] gain 3 ".length);
+        expect(stopHint(cards, "item", stop!)).toContain("\"Gain 3¢\"");
+        // Unfinished: nothing to say.
+        expect(stopHint("[Tap Effect] Loot 1, then", "item", readAbility("[Tap Effect] Loot 1, then", "item").stop!)).toBeUndefined();
+    });
+
     it("gives the issues of a text the catalogue reads but the engine wouldn't run", () => {
         const r = readAbility("When this dies, you may loot 1.", "monster").readings[0]!;
         expect(r.issues.map(i => i.message)[0]).toContain("A monster doesn't roll, decide or pick an option");
@@ -140,7 +172,7 @@ describe("Suggestions", () => {
         expect(find(monster, "While you control this soul, ")?.issue).toBeUndefined();
         expect(find(monster, "[Tap Effect] ")).toBeUndefined();
         // A trigger a monster can't have is there, with why.
-        expect(find(monster, "At the start of your turn, ")?.issue).toBe("This trigger doesn't fit this kind of card.");
+        expect(find(monster, "At the start of your turn, ")?.issue).toBe("A trigger about the player who controls the card: it doesn't fit a monster.");
         // A loot card: its effect.
         expect(find(at("", "loot"), "Loot 1")?.issue).toBeUndefined();
     });
@@ -199,6 +231,37 @@ describe("Suggestions", () => {
     it("writes \"they …\" after \"choose another player.\" with \"you\" as \"they\"", () => {
         const list = at("[Tap Effect] Choose another player. They ", "item");
         expect(find(list, "recharge an item they control")?.issue).toBeUndefined();
+    });
+
+    it("checks what is written in an option or a roll's result where it is", () => {
+        const options = at("[Tap Effect] Choose one-\n", "item");
+        expect(find(options, "Gain 1¢")?.issue).toBeUndefined();
+        expect(find(options, "Roll-")?.issue).toContain("no \"you may\", roll or choice");
+        expect(find(options, "You may ")?.issue).toContain("no \"you may\", roll or choice");
+        // The line break after "choose one-" fits: the second option isn't written yet.
+        expect(find(at("[Tap Effect] Choose one-", "item"), "\n")?.issue).toBeUndefined();
+        // After a result, the next line starts with its faces: an effect there would end the result before.
+        const next = at("[Tap Effect] Roll-\n1-3: Gain 3¢.\n", "item");
+        expect(find(next, "Gain 1¢")).toBeUndefined();
+        expect(find(next, "4-6: ")?.issue).toBeUndefined();
+    });
+
+    it("offers an effect where it needs something before it, with what", () => {
+        expect(find(at("Gain 3", "item"), "Gain 3¢")?.issue).toBe("On an item, an effect needs \"[Tap Effect]\", \"[Paid Effect]\" and a cost, or a trigger (\"At the start of your turn, \") before it.");
+        expect(find(at("[Tap Effect] Gain 3", "item"), "Gain 3¢")?.issue).toBeUndefined();
+    });
+
+    it("finds a text by its words, with the numbers typed, and ¢ typed as cents", () => {
+        const found = at("Each time you roll a 6, ", "item").find(s => s.label === "each time a player rolls a {0}, ");
+        expect([found?.insert, found?.search, found?.issue]).toEqual(["Each time a player rolls a 6, ", true, undefined]);
+        expect(at("gain 3 ce", "loot")[0]?.insert).toBe("Gain 3¢");
+        // A text typed whole isn't searched for.
+        expect(at("When this dies, ", "monster").some(s => s.search && s.from === 0)).toBe(false);
+    });
+
+    it("puts first, on a monster, the effects that say who does them", () => {
+        const effects = at("When this dies, ", "monster").filter(s => s.role === "effect" && !s.issue);
+        expect(effects.slice(0, 5).map(s => s.label).filter(l => !/^(the active player|each player)\b/.test(l))).toEqual([]);
     });
 
     it("every kind of card can start an ability", () => {

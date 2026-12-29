@@ -523,45 +523,53 @@ export function randomDeathPenaltyItemEffect(game: Game): SyncEffectFunction {
     }
 }            
 
-export function whileYouControlThisSoulEffect(effectFunctions: EffectFunction[], game: Game): SyncEffectFunction {
+/**
+ * "While you control this soul, …": the soul gives the player who controls it a lasting ability or a trigger. It is a
+ * lasting ability (rules, static abilities don't use the stack): it starts as the soul is gained, as the abilities of a
+ * card entering play do, so nothing can cancel it (a cancelled one left the player with the soul but not its ability).
+ * What it sets up is in the card's cleaners: it ends as the soul is lost (removeSoul cleans the card up). A soul stolen
+ * or given is lost, then gained: its new controller has the ability.
+ * @param lasting false for an ability read by effectParser only (no lasting ability or trigger, e.g. "loot 1"): it
+ * is put on the stack each time the soul is gained.
+ */
+export function whileYouControlThisSoulEffect(effectFunctions: EffectFunction[], game: Game, lasting: boolean = true): SyncEffectFunction {
     // The listener of the previous subscription: it is kept when the monster dies (its soul is gained afterwards),
     // so it must go when the card is subscribed again (e.g. drawn again), or the ability would apply twice.
     let stopPrevious: (() => void) | null = null;
     return (data: EffectData) => {
       if(data.it instanceof MonsterCard === false) return false;
+        const soul = data.it;
         stopPrevious?.();
         let offGained: (() => void) | null = null;
         stopPrevious = () => { offGained?.(); offGained = null; };
+        // The player who gained it, also as what it set up is undone once the soul is lost (they no longer have it).
+        const dataFor = (gainer: Player) => new EffectData(soul, () => gainer, data.targets, data.visualEffectBox);
+        const setUp = (gainer: Player): void => {
+            // Pushed before what the ability sets up: cleanup() runs it once that is undone. removeSoul takes the soul
+            // from the player before it cleans the card up: if they still have it, the card was cleaned up for another
+            // reason, its monster's slot being refilled after its soul was gained (rules, Monster Death). They keep it.
+            soul.cleaners.push(() => {
+                if(gainer.souls.includes(soul)) setUp(gainer);
+            });
+            const newData = dataFor(gainer);
+            for (const func of effectFunctions)
+                void func(newData); // a lasting ability or a trigger: read by syncEffectParser
+        };
         offGained = game.emitter.on("on:soul:gained", (eventData: OnSoulGainedOrRemovedData) => {
-            if(eventData.soul !== data.it) return;
+            if(eventData.soul !== soul) return;
             const gainer = eventData.eventIssuer;
-            const effect:EffectFunction = async (effectData: EffectData) =>
-                {
+            if(lasting) {
+                setUp(gainer);
+                return;
+            }
+            addPassiveEffectToStack(game, async () => {
                 // Lost before this resolved (stolen, destroyed): the ability is no longer theirs.
-                if(!gainer.souls.includes(data.it)) return false;
-                const currentLast = data.it.cleaners.length;
-                let offRemoved: (() => void) | null = null;
-                // The player who gained it, also as what it set up is undone once the soul is lost (they no longer have it).
-                const newData = new EffectData(data.it, () => gainer, data.targets, data.visualEffectBox);
+                if(!gainer.souls.includes(soul)) return false;
+                const newData = dataFor(gainer);
                 for (const func of effectFunctions)
                     await func(newData);
-                const cleanup = () => {
-                    const removed = data.it.cleaners.splice(currentLast, data.it.cleaners.length - currentLast);
-                    for (const cleaner of removed.toReversed())
-                        cleaner();
-                };
-                offRemoved = game.emitter.on("on:soul:removed", (eventData: OnSoulGainedOrRemovedData) => {
-                    if(eventData.eventIssuer !== gainer) return;
-                    if(eventData.soul !== data.it) return;
-                    cleanup();
-                    offRemoved?.();
-                    offRemoved = null;
-                    // Keep listening for gains: a soul stolen or given (removed, then gained by another
-                    // player) gives its ability to its new controller.
-                });
                 return true;
-            };
-            addPassiveEffectToStack(game, effect, data, "", data.visualEffectBox);
+            }, data, "", data.visualEffectBox);
         });
 
         data.it.cleaners.push(() => {

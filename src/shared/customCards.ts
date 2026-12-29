@@ -90,23 +90,23 @@ export const CUSTOM_CARD_LIMITS = {
 /* Card fields */
 
 /** Languages a custom card can provide. "en" is required and is the fallback for the others. */
-export const customLanguageSchema = z.enum(["en", "fr", "es", "pt"]);
+export const customLanguageSchema = z.enum(["en", "fr", "es", "pt"], { error: "Unknown language: use en, fr, es or pt." });
 export type CustomLanguage = z.infer<typeof customLanguageSchema>;
 
 const L = CUSTOM_CARD_LIMITS;
 
-const statValueSchema = z.number().int().min(L.statValue.min).max(L.statValue.max);
-const evasionSchema = z.number().int().min(L.evasion.min).max(L.evasion.max);
+/** A whole number from `min` to `max`, with `message` for anything else. */
+const wholeNumber = (min: number, max: number, message: string) =>
+  z.number({ error: message }).int(message).min(min, message).max(max, message);
 
+const statValueSchema = wholeNumber(L.statValue.min, L.statValue.max, `Must be a whole number from ${L.statValue.min} to ${L.statValue.max}.`);
+const evasionSchema = wholeNumber(L.evasion.min, L.evasion.max, `Evasion is a whole number from ${L.evasion.min} to ${L.evasion.max}: it is compared with a die roll.`);
+
+const fraction = z.number({ error: "Must be a fraction of the card, from 0 to 1." }).min(0, "Must be a fraction of the card, from 0 to 1.").max(1, "Must be a fraction of the card, from 0 to 1.");
 /** Same coordinates as data/boxes/*.json: each side is the distance from that edge, as a fraction of the card. */
 const normalizedBoundsSchema = z
-  .object({
-    top: z.number().min(0).max(1),
-    bottom: z.number().min(0).max(1),
-    left: z.number().min(0).max(1),
-    right: z.number().min(0).max(1),
-  })
-  .refine((b) => b.top + b.bottom < 1 && b.left + b.right < 1, "A box must have a positive width and height.");
+  .object({ top: fraction, bottom: fraction, left: fraction, right: fraction })
+  .refine((b) => b.top + b.bottom < 1 && b.left + b.right < 1, "A box must have a width and a height above zero.");
 
 /** Same as data/number-boxes/*.json. */
 const numberBoxSchema = normalizedBoundsSchema.and(
@@ -117,12 +117,17 @@ const numberBoxSchema = normalizedBoundsSchema.and(
 );
 
 /** Mirrors `Reward` in game/src/types/cardTypes.ts. */
-const rewardSchema = z.union([
-  statValueSchema,
-  z.literal("roll"),
-  z.literal("counters"),
-  z.object({ all: z.literal(true), count: z.union([statValueSchema, z.literal("roll")]) }),
-]);
+const rewardSchema = z.union(
+  [
+    statValueSchema,
+    z.literal("roll"),
+    z.literal("counters"),
+    z.object({ all: z.literal(true), count: z.union([statValueSchema, z.literal("roll")]) }),
+  ],
+  {
+    error: `A reward is a whole number from ${L.statValue.min} to ${L.statValue.max}, "roll", "counters", or { "all": true, "count": … } to give it to every player.`,
+  },
+);
 
 const rewardsSchema = z
   .object({
@@ -144,8 +149,8 @@ const statsSchema = z
 
 const textSchema = z
   .object({
-    name: z.string().trim().min(1).max(L.nameLength),
-    quote: z.string().max(L.quoteLength).optional(),
+    name: z.string({ error: "A card needs a name." }).trim().min(1, "A card needs a name.").max(L.nameLength, `A name has at most ${L.nameLength} characters.`),
+    quote: z.string().max(L.quoteLength, `A quote has at most ${L.quoteLength} characters.`).optional(),
   })
   .strict();
 
@@ -155,20 +160,27 @@ const textSchema = z
  * renders them from the effect tree. Either way the server dry-runs the parser on them (M3).
  */
 const effectOutcomeSchema = z
-  .array(z.string().trim().min(1).max(L.charactersPerAbility))
-  .max(L.abilitiesPerCard)
-  .refine((lines) => lines.join(" ").length <= L.charactersPerCard, `At most ${L.charactersPerCard} characters of effect text per card.`);
+  .array(
+    z.string()
+      .trim()
+      .min(1, "An ability can't be empty: remove it or write it.")
+      .max(L.charactersPerAbility, `An ability has at most ${L.charactersPerAbility} characters.`),
+  )
+  .max(L.abilitiesPerCard, `A card has at most ${L.abilitiesPerCard} abilities.`)
+  .refine((lines) => lines.join(" ").length <= L.charactersPerCard, `A card has at most ${L.charactersPerCard} characters of ability text.`);
 
 const baseCardSchema = z.object({
   id: customCardIdSchema,
   effectOutcome: effectOutcomeSchema.default([]),
   /** Ability boxes for each declared language. Their count is checked against the engine's text regions (M3). */
-  boxes: z.partialRecord(customLanguageSchema, z.array(normalizedBoundsSchema).max(L.boxesPerCard)),
-  numberBoxes: z.partialRecord(customLanguageSchema, z.array(numberBoxSchema).max(L.numberBoxesPerCard)).optional(),
+  boxes: z.partialRecord(customLanguageSchema, z.array(normalizedBoundsSchema).max(L.boxesPerCard, `A card has at most ${L.boxesPerCard} boxes per language.`)),
+  numberBoxes: z
+    .partialRecord(customLanguageSchema, z.array(numberBoxSchema).max(L.numberBoxesPerCard, `A card has at most ${L.numberBoxesPerCard} number boxes per language.`))
+    .optional(),
   i18n: z.partialRecord(customLanguageSchema, textSchema),
   /** Default number of copies in its deck on the parameters screen. */
-  count: z.number().int().min(L.defaultCountPerCard.min).max(L.defaultCountPerCard.max).default(1),
-  minimumPlayers: z.number().int().min(1).max(4).default(1),
+  count: wholeNumber(L.defaultCountPerCard.min, L.defaultCountPerCard.max, `The number of copies is a whole number from ${L.defaultCountPerCard.min} to ${L.defaultCountPerCard.max}.`).default(1),
+  minimumPlayers: wholeNumber(1, 4, "The minimum number of players is a whole number from 1 to 4.").default(1),
 });
 
 const guppy = { guppy: z.boolean().optional() };
@@ -182,9 +194,10 @@ const eternal = { eternal: z.boolean().optional() };
 const hasAmbush = (lines: readonly string[]) => lines.some((line) => /^\s*ambush\s*\.?\s*$/i.test(line));
 /** "While you control this soul" anywhere in an ability (the parser looks for it so): only a monster's soul runs it. */
 const hasSoulAbility = (lines: readonly string[]) => lines.some((line) => /\bwhile you control this soul\b/i.test(line));
+const SOUL_ABILITY_ONLY = "Only a monster that can be attacked and gives a soul can have \"While you control this soul\".";
 function noSoulAbility(card: { effectOutcome: string[] }, ctx: z.RefinementCtx): void {
   if (hasSoulAbility(card.effectOutcome))
-    ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: "\"While you control this soul\" is only for a monster that gives a soul." });
+    ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: SOUL_ABILITY_ONLY });
 }
 /** The engine looks for "Ambush" as written (selectors, "non-ambush loot" effects). */
 const exactAmbush = (lines: readonly string[]) => lines.every((line) => !/^\s*ambush\s*\.?\s*$/i.test(line) || line === "Ambush");
@@ -207,7 +220,11 @@ function attackableByAbility(what: "item" | "room") {
     if (attackable && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
       ctx.addIssue({ code: "custom", path: ["stats"], message: `"This ${what} can be attacked." needs HP, attack and evasion.` });
     if (!attackable && s !== undefined)
-      ctx.addIssue({ code: "custom", path: ["stats"], message: `Only ${what === "item" ? "an item" : "a room"} that can be attacked has stats ("This ${what} can be attacked." as an ability of its own).` });
+      ctx.addIssue({
+        code: "custom",
+        path: ["stats"],
+        message: `Only ${what === "item" ? "an item" : "a room"} that can be attacked has stats: add the ability "This ${what} can be attacked." or remove the stats.`,
+      });
   };
 }
 
@@ -227,7 +244,9 @@ const eternalCardSchema = baseCardSchema.extend({ type: z.literal("eternal"), ..
 const treasureCardSchema = baseCardSchema
   .extend({
     type: z.literal("treasure"),
-    subtype: z.enum(["ptreasure", "atreasure", "paidtreasure", "otreasure", "streasure"]),
+    subtype: z.enum(["ptreasure", "atreasure", "paidtreasure", "otreasure", "streasure"], {
+      error: "A treasure's subtype is ptreasure (passive), atreasure (active), paidtreasure (paid), otreasure (one-use) or streasure (soul).",
+    }),
     ...guppy,
     ...eternal,
     stats: statsSchema.optional(),
@@ -254,19 +273,27 @@ const lootCardSchema = baseCardSchema
     if (ambush && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
       ctx.addIssue({ code: "custom", path: ["stats"], message: "\"Ambush\" needs HP, attack and evasion: the card becomes a monster." });
     if (!ambush && s !== undefined)
-      ctx.addIssue({ code: "custom", path: ["stats"], message: "Only a loot card with \"Ambush\" has stats." });
+      ctx.addIssue({ code: "custom", path: ["stats"], message: "Only a loot card with \"Ambush\" has stats: those of the monster it becomes." });
     if (!ambush && card.rewards !== undefined)
-      ctx.addIssue({ code: "custom", path: ["rewards"], message: "Only a loot card with \"Ambush\" has rewards." });
+      ctx.addIssue({ code: "custom", path: ["rewards"], message: "Only a loot card with \"Ambush\" has rewards: those of the monster it becomes." });
     if (ambush && card.trinket)
       ctx.addIssue({ code: "custom", path: ["trinket"], message: "A trinket stays in play: it can't also go into a monster slot (\"Ambush\")." });
     if (ambush && !exactAmbush(card.effectOutcome))
-      ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: "Write \"Ambush\" exactly so, as the engine looks for it." });
+      ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: "Write \"Ambush\" exactly like this, alone in its ability: a capital A and no period." });
     if (card.eternal && !card.trinket && !becomesItem(card.effectOutcome, true))
-      ctx.addIssue({ code: "custom", path: ["eternal"], message: "Only a trinket, or a loot card that becomes an item (\"This becomes an item with …\"), is eternal." });
+      ctx.addIssue({
+        code: "custom",
+        path: ["eternal"],
+        message: "A loot card can be eternal only as a trinket, or if it becomes an item (\"This becomes an item with …\").",
+      });
     if (card.guppy && !card.trinket && !becomesItem(card.effectOutcome, true))
-      ctx.addIssue({ code: "custom", path: ["guppy"], message: "Guppy counts the items a player has in play: only a trinket, or a loot card that becomes an item." });
+      ctx.addIssue({
+        code: "custom",
+        path: ["guppy"],
+        message: "Guppy counts the items a player has in play: a loot card can be a guppy item only as a trinket, or if it becomes an item.",
+      });
     if (card.effectOutcome.some((line) => /^\s*this item can be attacked\s*\.?\s*$/i.test(line)))
-      ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: "Only a treasure can be attacked (\"This item can be attacked.\")." });
+      ctx.addIssue({ code: "custom", path: ["effectOutcome"], message: "Only a treasure can have \"This item can be attacked.\"" });
   });
 
 const attackableMonsterSubtypes = ["bmonster", "cmonster", "hmonster", "boss", "epic"] as const;
@@ -274,7 +301,9 @@ const attackableMonsterSubtypes = ["bmonster", "cmonster", "hmonster", "boss", "
 const monsterCardSchema = baseCardSchema
   .extend({
     type: z.literal("monster"),
-    subtype: z.enum([...attackableMonsterSubtypes, "gevent", "bevent", "curse"]),
+    subtype: z.enum([...attackableMonsterSubtypes, "gevent", "bevent", "curse"], {
+      error: "A monster's subtype is bmonster (basic), cmonster (cursed), hmonster (holy), boss, epic (epic boss), gevent (good event), bevent (bad event) or curse.",
+    }),
     stats: statsSchema.optional(),
     rewards: rewardsSchema.optional(),
     /** Never covers a monster: it goes into a new monster slot. */
@@ -285,18 +314,28 @@ const monsterCardSchema = baseCardSchema
   .strict()
   .superRefine((card, ctx) => {
     const attackable = (attackableMonsterSubtypes as readonly string[]).includes(card.subtype);
+    const event = card.subtype === "gevent" || card.subtype === "bevent";
     if (card.indomitable && !attackable)
-      ctx.addIssue({ code: "custom", path: ["indomitable"], message: "Only a monster that can be attacked is indomitable." });
-    if (card.eternal && !((card.subtype === "gevent" || card.subtype === "bevent") && becomesItem(card.effectOutcome)))
-      ctx.addIssue({ code: "custom", path: ["eternal"], message: "Only an event that becomes an item is eternal." });
+      ctx.addIssue({ code: "custom", path: ["indomitable"], message: "Only a monster that can be attacked can be indomitable: an event or a curse doesn't stay in a monster slot." });
+    if (card.eternal && !(event && becomesItem(card.effectOutcome)))
+      ctx.addIssue({
+        code: "custom",
+        path: ["eternal"],
+        message: event
+          ? "An event can be eternal only if it becomes an item (\"When this enters play, it becomes an item. …\" or \"This becomes an item with …\")."
+          : `Only an event that becomes an item can be eternal, not ${card.subtype === "curse" ? "a curse" : "a monster that can be attacked"}.`,
+      });
     const s = card.stats;
     if (attackable && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
-      ctx.addIssue({ code: "custom", path: ["stats"], message: "An attackable monster needs HP, attack and evasion." });
+      ctx.addIssue({ code: "custom", path: ["stats"], message: "A monster that can be attacked needs HP, attack and evasion." });
     if (!attackable && s !== undefined)
-      ctx.addIssue({ code: "custom", path: ["stats"], message: "Only attackable monsters have stats." });
+      ctx.addIssue({ code: "custom", path: ["stats"], message: "Only a monster that can be attacked has stats: an event or a curse has none." });
     // "While you control this soul, …" (effectCatalogue.ts, a "soul" ability): the soul of a monster that is killed.
-    if (hasSoulAbility(card.effectOutcome) && (!attackable || !card.rewards?.soul))
-      ctx.addIssue({ code: "custom", path: ["rewards", "soul"], message: "An ability \"while you control this soul\" needs an attackable monster that gives a soul." });
+    // The cause is the subtype for an event or a curse (no soul to gain), the rewards for a monster without a soul.
+    if (hasSoulAbility(card.effectOutcome) && !attackable)
+      ctx.addIssue({ code: "custom", path: ["subtype"], message: SOUL_ABILITY_ONLY.replace(/\.$/, ": an event or a curse gives no soul.") });
+    else if (hasSoulAbility(card.effectOutcome) && !card.rewards?.soul)
+      ctx.addIssue({ code: "custom", path: ["rewards", "soul"], message: "\"While you control this soul\" needs a soul in the rewards: the player who kills the monster gains it, and the ability with it." });
   });
 
 const roomCardSchema = baseCardSchema
@@ -305,16 +344,113 @@ const roomCardSchema = baseCardSchema
   .superRefine(attackableByAbility("room"));
 
 /** Every type except bonus souls, whose rules are too specific for custom cards. */
-export const customCardSchema = z.discriminatedUnion("type", [
-  characterCardSchema,
-  eternalCardSchema,
-  treasureCardSchema,
-  lootCardSchema,
-  monsterCardSchema,
-  roomCardSchema,
-]);
+export const customCardSchema = z.discriminatedUnion(
+  "type",
+  [characterCardSchema, eternalCardSchema, treasureCardSchema, lootCardSchema, monsterCardSchema, roomCardSchema],
+  { error: "A card's type is character, eternal, treasure, loot, monster or room (bonus souls can't be custom cards)." },
+);
 export type CustomCard = z.infer<typeof customCardSchema>;
 export type CustomCardType = CustomCard["type"];
+
+/* Fields a card type doesn't have */
+
+const CARD_SCHEMAS = {
+  character: characterCardSchema,
+  eternal: eternalCardSchema,
+  treasure: treasureCardSchema,
+  loot: lootCardSchema,
+  monster: monsterCardSchema,
+  room: roomCardSchema,
+} as const satisfies Record<CustomCardType, unknown>;
+const isCardType = (type: unknown): type is CustomCardType => typeof type === "string" && Object.hasOwn(CARD_SCHEMAS, type);
+const A_CARD: Record<CustomCardType, string> = {
+  character: "A character",
+  eternal: "An eternal card",
+  treasure: "A treasure",
+  loot: "A loot card",
+  monster: "A monster",
+  room: "A room",
+};
+const CARDS: Record<CustomCardType, string> = {
+  character: "characters",
+  eternal: "eternal cards",
+  treasure: "treasures",
+  loot: "loot cards",
+  monster: "monsters",
+  room: "rooms",
+};
+/** "a, b and c", or "a, b or c". */
+const list = (words: readonly string[], last: "and" | "or" = "and") =>
+  words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} ${last} ${words.at(-1)}`;
+/** The card types that have `field`, from their schemas. */
+const typesWith = (field: string) => (Object.keys(CARD_SCHEMAS) as CustomCardType[]).filter((type) => Object.hasOwn(CARD_SCHEMAS[type].shape, field));
+
+/**
+ * Why a card of `type` doesn't have `field`, for the fields some types have: what the field is for, or a generic message
+ * listing the types that have it. A field no type has is reported by unknownFieldMessage.
+ */
+const MISSING_FIELD: Partial<Record<string, (type: CustomCardType, types: string) => string>> = {
+  guppy: (_, types) => `Guppy is only for ${types}: it counts the items a player has in play.`,
+  eternal: (type) =>
+    type === "eternal"
+      ? "An eternal card is eternal by its type: remove \"eternal\"."
+      : type === "character"
+        ? "A character is never eternal: remove \"eternal\". Its starting item, an eternal card, is eternal by its type."
+        : "Only a treasure, a loot card or an event that becomes an item can be eternal.",
+  trinket: () => "Only a loot card can be a trinket.",
+  indomitable: () => "Only a monster can be indomitable: it never covers another monster.",
+  subtype: (type, types) => `${A_CARD[type]} has no subtype: only ${types} have one.`,
+  stats: (type, types) => `${A_CARD[type]} has no stats: only ${types} have them.`,
+  rewards: (type, types) => `${A_CARD[type]} has no rewards: only ${types} have them.`,
+  eternalCard: () => "Only a character has an eternal card (its starting item).",
+};
+
+/**
+ * The message for a field the schema doesn't know (zod's "unrecognized_keys", reported at the field itself).
+ * @param at where the object with that field is: the set, a card, its stats, rewards or text.
+ * @param cardType the type of the card it is on, if it is on a card.
+ */
+function unknownFieldMessage(at: readonly PropertyKey[], field: string, cardType: unknown): string {
+  const [head, , part] = at;
+  if (head === "cards" && at.length === 2 && isCardType(cardType)) {
+    const types = typesWith(field);
+    if (types.length > 0)
+      return MISSING_FIELD[field]?.(cardType, list(types.map((t) => CARDS[t])))
+        ?? `${A_CARD[cardType]} has no "${field}": only ${list(types.map((t) => CARDS[t]))} have it.`;
+  }
+  if (head === "cards" && at.length === 3 && part === "stats")
+    return `"${field}" is not a stat: use ${list(Object.keys(statsSchema.shape), "or")}.`;
+  if (head === "cards" && at.length === 3 && part === "rewards")
+    return `"${field}" is not a reward: use ${list(Object.keys(rewardsSchema.shape), "or")}.`;
+  if (head === "cards" && at.length === 4 && part === "i18n")
+    return `"${field}" is not part of a card's text: use ${list(Object.keys(textSchema.shape), "or")}.`;
+  return `Unknown field "${field}": remove it.`;
+}
+
+/** Plain English for zod's own messages: the schemas' messages, when they have one, come first. */
+const plainMessages: z.core.$ZodErrorMap = (issue) => {
+  switch (issue.code) {
+    case "invalid_type": {
+      if (issue.input === undefined) return "Required.";
+      const expected: Partial<Record<string, string>> = { number: "a number", int: "a whole number", string: "text", boolean: "true or false", array: "a list", object: "an object" };
+      return `Must be ${expected[issue.expected] ?? issue.expected}.`;
+    }
+    case "too_big":
+      if (issue.origin === "string") return `At most ${issue.maximum} characters.`;
+      if (issue.origin === "number" || issue.origin === "int") return `Must be ${issue.maximum} or less.`;
+      return `At most ${issue.maximum}.`;
+    case "too_small":
+      if (issue.origin === "string") return Number(issue.minimum) <= 1 ? "Can't be empty." : `At least ${issue.minimum} characters.`;
+      if (issue.origin === "number" || issue.origin === "int") return `Must be ${issue.minimum} or more.`;
+      return `At least ${issue.minimum}.`;
+    case "invalid_value":
+      return `Must be ${list(issue.values.map((value) => JSON.stringify(value)), "or")}.`;
+    case "invalid_key":
+      return issue.issues[0]?.message;
+    default:
+      return undefined;
+  }
+};
 
 /** Room cards are the only landscape custom cards. */
 export function customCardOrientation(card: Pick<CustomCard, "type">): "portrait" | "landscape" {
@@ -325,17 +461,19 @@ export function customCardOrientation(card: Pick<CustomCard, "type">): "portrait
 
 export const customSetManifestSchema = z
   .object({
-    formatVersion: z.literal(CUSTOM_SET_FORMAT_VERSION),
+    formatVersion: z.literal(CUSTOM_SET_FORMAT_VERSION, {
+      error: `This file has another format version: this game reads version ${CUSTOM_SET_FORMAT_VERSION}.`,
+    }),
     id: customSetIdSchema,
-    name: z.string().trim().min(1).max(L.setNameLength),
-    author: z.string().trim().max(L.authorLength).optional(),
+    name: z.string({ error: "A set needs a name." }).trim().min(1, "A set needs a name.").max(L.setNameLength, `A set's name has at most ${L.setNameLength} characters.`),
+    author: z.string().trim().max(L.authorLength, `The author's name has at most ${L.authorLength} characters.`).optional(),
     /** "en" is required. If an author provides a single language, it is entered as "en". */
     languages: z
       .array(customLanguageSchema)
-      .min(1)
-      .refine((langs) => langs.includes("en"), "English (en) is required: it is the fallback language.")
+      .min(1, "English (en) is required: it is shown when a player's language is missing.")
+      .refine((langs) => langs.includes("en"), "English (en) is required: it is shown when a player's language is missing.")
       .refine((langs) => new Set(langs).size === langs.length, "A language is declared twice."),
-    cards: z.array(customCardSchema).min(1).max(L.cardsPerSet),
+    cards: z.array(customCardSchema).min(1, "A set needs at least one card.").max(L.cardsPerSet, `A set has at most ${L.cardsPerSet} cards.`),
   })
   .strict()
   .superRefine((set, ctx) => {
@@ -352,7 +490,7 @@ export const customSetManifestSchema = z
         const parts = { i18n: card.i18n[lang], boxes: card.boxes[lang], numberBoxes: card.numberBoxes?.[lang] };
         for (const [part, value] of Object.entries(parts)) {
           if (!declared && value !== undefined)
-            ctx.addIssue({ code: "custom", path: at(part, lang), message: `Language "${lang}" is not declared by the set.` });
+            ctx.addIssue({ code: "custom", path: at(part, lang), message: `Language "${lang}" isn't one of the set's languages: add it to the set or remove this.` });
         }
         if (declared && parts.i18n === undefined)
           ctx.addIssue({ code: "custom", path: at("i18n", lang), message: `Missing name for language "${lang}".` });
@@ -380,22 +518,39 @@ export interface CustomSetIssue {
   message: string;
 }
 
-/** Validates a manifest and groups zod issues by card, for the card maker and the upload response. */
+/**
+ * Validates a manifest and groups zod issues by card, for the card maker and the upload response. Messages are plain
+ * English (plainMessages), and a field the schema doesn't know is reported at that field, with why it isn't there.
+ */
 export function validateCustomSetManifest(
   input: unknown,
 ): { success: true; manifest: CustomSetManifest } | { success: false; issues: CustomSetIssue[] } {
-  const result = customSetManifestSchema.safeParse(input);
+  const result = customSetManifestSchema.safeParse(input, { error: plainMessages });
   if (result.success) return { success: true, manifest: result.data };
   const cards = (input as { cards?: unknown[] } | null)?.cards;
-  const issues = result.error.issues.map((issue): CustomSetIssue => {
-    const [head, index, ...rest] = issue.path;
-    if (head === "cards" && typeof index === "number") {
-      const raw = Array.isArray(cards) ? (cards[index] as { id?: unknown } | undefined) : undefined;
-      const cardId = typeof raw?.id === "string" ? raw.id : `#${index + 1}`;
-      return { cardId, path: rest.join("."), message: issue.message };
-    }
-    return { path: issue.path.join("."), message: issue.message };
-  });
+  const rawCard = (index: number) => (Array.isArray(cards) ? (cards[index] as { id?: unknown; type?: unknown } | undefined) : undefined);
+  // A value of the wrong type is only said to be so (zod still checks a text's length against a list's limit).
+  const wrongType = new Set(result.error.issues.filter((issue) => issue.code === "invalid_type").map((issue) => issue.path.join(".")));
+  const issues = result.error.issues
+    .filter((issue) => issue.code === "invalid_type" || !wrongType.has(issue.path.join(".")))
+    .flatMap((issue) =>
+      issue.code === "unrecognized_keys"
+        ? issue.keys.map((key) => ({
+            path: [...issue.path, key],
+            message: unknownFieldMessage(issue.path, key, typeof issue.path[1] === "number" ? rawCard(issue.path[1])?.type : undefined),
+          }))
+        : [{ path: issue.path, message: issue.message }],
+    )
+    .map(({ path, message }): CustomSetIssue => {
+      const [head, index, ...rest] = path;
+      if (head === "cards" && typeof index === "number") {
+        const id = rawCard(index)?.id;
+        return { cardId: typeof id === "string" ? id : `#${index + 1}`, path: rest.join("."), message };
+      }
+      return { path: path.join("."), message };
+    })
+    // Once each (e.g. no language at all: none declared, and English missing).
+    .filter((issue, i, all) => all.findIndex((other) => other.cardId === issue.cardId && other.path === issue.path && other.message === issue.message) === i);
   return { success: false, issues };
 }
 

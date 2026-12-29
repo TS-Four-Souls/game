@@ -253,9 +253,11 @@ describe("copy interactions", () => {
         game.entityHandler.kill(player1, game.monsters[0]!, { card: mob, visualEffectBox: undefined });
         await drain();
         expect(player1.souls).toContain(mob);
-        const removedListeners = listenerCount("on:soul:removed");
+        const held = listenerCount();
         game.cardHandler.removeSoul(player1, mob);
-        expect(listenerCount("on:soul:removed")).toBe(removedListeners - 1);
+        expect(listenerCount()).toBeLessThan(held); // its ability ends with the soul
+        game.cardHandler.addSoul(player1, mob);
+        expect(listenerCount()).toBe(held);
     });
 });
 

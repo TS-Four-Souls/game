@@ -505,9 +505,11 @@ export function parseWhileYouControlThisSoulEffect(s: string, game: Game): SyncP
     const restOfEffect = s.replace("while you control this soul, ", "").trim();
     // The ability the soul gives is read as a passive ability of a card (attachEffectsToCard): "you may add or subtract …"
     // is a lasting ability, not "you may" in front of an effect.
-    const restParsed = syncEffectParser(restOfEffect, game) ?? effectParser(restOfEffect, game, true);
+    const lasting = syncEffectParser(restOfEffect, game);
+    const restParsed = lasting ?? effectParser(restOfEffect, game, true);
     return {
-        effectFunction: passive.whileYouControlThisSoulEffect([restParsed.effectFunction], game),
+        // A lasting ability or a trigger starts as the soul is gained, without the stack.
+        effectFunction: passive.whileYouControlThisSoulEffect([restParsed.effectFunction], game, lasting !== null),
         targetSelectors: restParsed.targetSelectors
     };
 }

@@ -9,13 +9,14 @@
  *
  * The reader follows renderAbility: what the catalogue writes reads back as its tree (src/tests/effectEditor.test.ts).
  * Case is ignored, a run of spaces and line breaks is one space (or none next to punctuation), the final period may be
- * left out, and "c" after a number is "¢". The options of "choose one-" and the results of a roll start on a new line.
+ * left out, and "c", "cents" or "coins" after a number is "¢". The options of "choose one-" and the results of a roll are
+ * each on a line of their own. `stopHint` says why a text stops being read.
  *
  * Shared with the client: copy it to front-astro/src/shared/ with effectCatalogue.ts and effectCatalogueLeaves.ts.
  */
 import {
-    ALL_LEAVES, asThey, BECOMES_ITEM_TAIL, CARD_ABILITIES, CHOICE_LEAVES, CHOSEN_TEXT, CONDITIONS, COSTS, ENTERS_AS_ITEM, MAX_LEVEL,
-    NOT_OFFERED, renderAbility, SOUL_TEXT, TILL_END_OF_TURN, TILL_END_OF_TURN_SLOTS, TRIGGERS, validateAbility,
+    A_CARD, ALL_LEAVES, asThey, BECOMES_ITEM_TAIL, CARD_ABILITIES, CHOICE_LEAVES, CHOSEN_TEXT, CONDITIONS, COSTS, ENTERS_AS_ITEM, MAX_LEVEL,
+    NOT_OFFERED, renderAbility, SOUL_TEXT, TILL_END_OF_TURN, TILL_END_OF_TURN_SLOTS, TOO_FEW_OPTIONS, TRIGGERS, validateAbility,
     type AbilityNode, type CardKind, type CatalogueIssue, type Chosen, type EffectNode, type Slot,
 } from "./effectCatalogue";
 
@@ -142,7 +143,8 @@ const SPACE = term(" ", "logic", "a new sentence", { rank: 6, tag: "period", pro
 const AND = term(" and ", "logic", "and: when the first one happened", { rank: 5, tag: "and", probes: PROBE_EFFECTS });
 const IF_YOU_DO = term(". if you do, ", "logic", "only if the first one happened", { rank: 5, tag: "ifYouDo", probes: PROBE_EFFECTS });
 const OTHERWISE = term(". otherwise, ", "logic", "if the player chose not to", { rank: 5, tag: "otherwise", probes: PROBE_EFFECTS });
-const NEW_LINE = term("\n", "logic", "the next line", { rank: 7, probes: PROBE_LINES });
+/** An option, two of them ("choose one-" has 2 at least), or a roll's result. */
+const NEW_LINE = term("\n", "logic", "the next line", { rank: 7, probes: [...PROBE_LINES, `${PROBE_LINES[0]}\n${PROBE_LINES[3]}`, `1-6: ${PROBE_LINES[0]}`, `6: ${PROBE_LINES[0]}`] });
 const FACE_TERMS: readonly Term[] = [
     term("{0}: ", "logic", "the result of one face", { rank: 6, slots: [[1, 6, "dice"]], probes: PROBE_LINES }),
     term("{0}-{1}: ", "logic", "the result of several faces", { rank: 6, slots: [[1, 6, "dice"], [1, 6, "dice"]], probes: PROBE_LINES }),
@@ -157,10 +159,16 @@ const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "
 
 type Match = { end: number; n: number[] } | { partial: true; n: number[] } | null;
 
+/** "¢" as it may be typed after a number: "3¢", "3c", "3 cents", "3 coins". */
+const COIN_WORDS = ["¢", "cents", "cent", "coins", "coin", "c"];
+/** Where the last match that failed stopped: what is typed there is what doesn't read. */
+let failedAt = 0;
+const fail = (i: number): null => { failedAt = i; return null; };
+
 /**
  * Matches the pieces at p: the end and the numbers; `partial` when the text ends inside them (what is being typed). A space
  * of the pieces matches any run of spaces and line breaks, or none next to punctuation; "+" may come before a number, a
- * place (3rd) after it, and "c" for "¢" right after it.
+ * place (3rd) after it, and "c", "cents" or "coins" for "¢" after it.
  */
 function matchAt(s: string, p: number, pieces: readonly Piece[]): Match {
     let i = p;
@@ -171,11 +179,14 @@ function matchAt(s: string, p: number, pieces: readonly Piece[]): Match {
     for (let k = 0; k < pieces.length; k++) {
         const piece = pieces[k]!;
         if (typeof piece === "number") {
+            // "1 - 3:", "+ 1 [atk]"
+            const before = pieces[k - 1];
+            if (typeof before === "string" && before.endsWith("-")) while (s[i] === " ") i++;
             if (i >= s.length) return { partial: true, n };
-            if (s[i] === "+") i++;
+            if (s[i] === "+") { i++; while (s[i] === " ") i++; }
             let j = i;
             while (isDigit(s[j])) j++;
-            if (j === i) return i >= s.length ? { partial: true, n } : null;
+            if (j === i) return i >= s.length ? { partial: true, n } : fail(i);
             n[piece] = Number(s.slice(i, j));
             i = j;
             const next = pieces[k + 1];
@@ -194,15 +205,24 @@ function matchAt(s: string, p: number, pieces: readonly Piece[]): Match {
                 const optional = !isWord(before) || !isWord(after);
                 let j = i;
                 while (isWs(s[j])) j++;
-                if (j === i && !optional) return i >= s.length ? { partial: true, n } : null;
+                if (j === i && !optional) return i >= s.length ? { partial: true, n } : fail(i);
                 i = j;
                 continue;
+            }
+            if (pc === "¢" && afterNumber && c === 0) {
+                let j = i;
+                while (s[j] === " ") j++;
+                const word = COIN_WORDS.find(w => s.startsWith(w, j) && (w === "¢" || !/[a-z]/.test(s[j + w.length] ?? "")));
+                if (word) { i = j + word.length; continue; }
+                // Being typed: "gain 3 ", "gain 3 ce"
+                if (COIN_WORDS.some(w => w.startsWith(s.slice(j)))) return { partial: true, n };
+                return fail(i);
             }
             // "1 [HP] :", "1 [HP] ," as on cards: a space before punctuation.
             if (/[,.:\-]/.test(pc)) while (isWs(s[i]) && s[i] !== "\n") i++;
             if (i >= s.length) return { partial: true, n };
-            if (s[i] === pc || (pc === "¢" && s[i] === "c" && afterNumber && c === 0)) { i++; continue; }
-            return null;
+            if (s[i] === pc) { i++; continue; }
+            return fail(i);
         }
     }
     return { end: i, n };
@@ -230,12 +250,32 @@ function startingWith(terms: readonly Term[], c: string): readonly Term[] {
     return [...(index.get(key) ?? []), ...digits];
 }
 
-/** What is typed, when it can be looked for in the texts (a few words, no punctuation): its words. */
+/** Words too common to look for. */
+const STOP_WORDS = new Set(["a", "an", "the", "of", "to", "is", "it"]);
+
+/**
+ * What is typed, when it can be looked for in the texts (a few words, no punctuation but at the end): its words, "cents"
+ * and "coins" as "¢", a plural as its singular ("rolls": "roll").
+ */
 function searchWords(rest: string): string[] | undefined {
-    const t = rest.trim();
+    const t = rest.trim().replace(/[,.:]+$/, "").trim();
     if (t.length < 2 || /[,.:"\n[\]]/.test(t)) return undefined;
-    const words = t.split(/\s+/).filter(w => !/^\+?\d+$/.test(w));
-    return words.length > 0 && words.length <= 3 ? words : undefined;
+    const words = t.split(/\s+/).filter(w => !/^\+?\d+$/.test(w) && !STOP_WORDS.has(w))
+        .map(w => /^(\d*)(cents?|coins?)$/.test(w) ? "¢" : w.length > 4 && w.endsWith("s") && !/(ss|is|us)$/.test(w) ? w.slice(0, -1) : w);
+    return words.length > 0 && words.length <= 6 ? words : undefined;
+}
+
+/** The numbers typed, for a text found by its words ("each time you roll a 6": "rolls a 6"), where they fit its slots. */
+function typedNumbers(rest: string, t: Term): number[] {
+    const typed = [...rest.matchAll(/\d+/g)].map(m => Number(m[0]));
+    // A number that doesn't fit its slot is left out: the slot gets one that reads well (filled).
+    return (t.slots ?? []).map(([min, max], i) => typed[i] !== undefined && typed[i]! >= min && typed[i]! <= max ? typed[i]! : undefined) as number[];
+}
+
+/** How many of the words the text has, when it has enough of them: all of one or two words, all but one of more. */
+function searchScore(label: string, words: readonly string[]): number | undefined {
+    const found = words.filter(w => label.includes(w)).length;
+    return found >= (words.length <= 2 ? words.length : words.length - 1) ? found : undefined;
 }
 
 /* Reading */
@@ -245,14 +285,15 @@ const HOLE_ID = "\u0001hole";
 const MAX_HITS = 160;
 
 interface Hit<T> { node: T; end: number }
-interface Expected { from: number; term: Term; n: number[]; search: boolean }
+interface Expected {
+    from: number; term: Term; n: number[]; search: boolean;
+    /** Why it doesn't fit, known as it is read (an effect with nothing before it on an item). */
+    issue?: string;
+    /** For a search: how many of the words typed it has. */
+    score?: number;
+}
 type Stop = "end" | "quote";
 type Passive = Extract<AbilityNode, { kind: "static" | "trigger" }>;
-
-/** A line of "choose one-" or a roll: an effect, effects one after the other, or this card becoming an item. */
-function isLine(node: EffectNode): boolean {
-    return node.kind === "leaf" || node.kind === "becomesItem" || (node.kind === "sequence" && node.parts.every((p, i) => p.kind === "leaf" || (i === node.parts.length - 1 && isLine(p))));
-}
 
 /** The forms the renderer writes, read from the text: every reading, a few hundred at most at each place. */
 class Reader {
@@ -261,6 +302,8 @@ class Reader {
     readonly spans = new WeakMap<object, [number, number]>();
     /** The furthest a term was read to. */
     furthest = 0;
+    /** Where a term starts that is read up to the end of the text: what is typed there is complete, not searched. */
+    readonly complete = new Set<number>();
     private readonly memo = new Map<string, Hit<unknown>[]>();
 
     /** @param completing the text ends at the cursor: what could go on there is kept (`expected`). */
@@ -271,16 +314,19 @@ class Reader {
         return node;
     }
 
-    private expect(from: number, t: Term, n: number[] = []): void {
-        if (this.completing) this.expected.push({ from, term: t, n, search: false });
+    private expect(from: number, t: Term, n: number[] = [], issue?: string): void {
+        if (this.completing) this.expected.push({ from, term: t, n, search: false, ...(issue ? { issue } : {}) });
     }
 
-    /** The terms read at p, with where each ends and its numbers. */
-    private terms(p: number, terms: readonly Term[], defaults?: number[]): { term: Term; end: number; n: number[] }[] {
+    /**
+     * The terms read at p, with where each ends and its numbers. `issue`: why they don't fit there, for those offered
+     * (what is read isn't returned).
+     */
+    private terms(p: number, terms: readonly Term[], defaults?: number[], issue?: string): { term: Term; end: number; n: number[] }[] {
         const s = this.s;
         const out: { term: Term; end: number; n: number[] }[] = [];
         if (p >= s.length) {
-            if (p === s.length) for (const t of terms) this.expect(p, t, defaults ?? []);
+            if (p === s.length) for (const t of terms) this.expect(p, t, defaults ?? [], issue);
             return out;
         }
         if (s[p] === HOLE) return out;
@@ -288,10 +334,19 @@ class Reader {
         for (const t of words ? terms : startingWith(terms, s[p]!)) {
             const m = matchAt(s, p, t.pieces);
             if (m === null) {
-                if (words && words.every(w => t.label.includes(w))) this.expected.push({ from: p, term: t, n: [], search: true });
+                const score = words && searchScore(t.label, words);
+                if (score) this.expected.push({ from: p, term: t, n: typedNumbers(s.slice(p), t), search: true, score, ...(issue ? { issue } : {}) });
+                // How far it read before what doesn't: from the start of the word it stopped in ("gain 3 |cards").
+                else if (!issue && failedAt > p) {
+                    let at = failedAt;
+                    if (isWord(s[at])) while (at > p && isWord(s[at - 1])) at--;
+                    this.furthest = Math.max(this.furthest, at);
+                }
                 continue;
             }
-            if ("partial" in m) { this.expect(p, t, m.n.length > 0 ? m.n : defaults ?? []); continue; }
+            if ("partial" in m) { this.expect(p, t, m.n.length > 0 ? m.n : defaults ?? [], issue); continue; }
+            if (issue) continue;
+            if (m.end >= s.trimEnd().length) this.complete.add(p);
             this.furthest = Math.max(this.furthest, m.end);
             out.push({ term: t, end: m.end, n: m.n });
         }
@@ -343,6 +398,8 @@ class Reader {
         }
         if (forms.includes("play") || forms.includes("event"))
             for (const e of this.effect(p)) push(forms.includes("play") ? { kind: "play", effect: e.node } : { kind: "event", effect: e.node }, this.finish(e.end, stop));
+        // An effect with nothing before it, where one is needed ("gain 3¢" on an item): offered, with what it needs.
+        else if (this.completing) this.terms(p, LEAF_TERMS, undefined, needsHead(kind));
         this.passive(p, forms, stop, push);
         if (forms.includes("level")) for (const lv of this.terms(p, [LEVEL]))
             this.passive(lv.end, ["static", "trigger"], stop, (ability, end) => push({ kind: "level", level: lv.n[0]!, ability }, end));
@@ -379,6 +436,8 @@ class Reader {
                 // "A. B": the period after A is its own, unless A ends with one ("choose one-…").
                 const ended = /[.)\-:]/.test(this.s[first.end - 1] ?? "");
                 for (const sep of this.terms(first.end, [THEN, ended ? SPACE : PERIOD, AND])) {
+                    // Effects one after the other are on one line: the next line is another option or result.
+                    if (this.s.slice(first.end, sep.end).includes("\n")) continue;
                     const link = sep.term.tag as "then" | "period" | "and";
                     for (const rest of this.effect(sep.end)) {
                         if (rest.node.kind === "conditional") continue;
@@ -387,7 +446,7 @@ class Reader {
                     }
                 }
                 if (first.node.kind === "leaf" || (first.node.kind === "youMay" && first.node.effect.kind === "leaf"))
-                    for (const sep of this.terms(first.end, ended ? [] : [IF_YOU_DO, OTHERWISE])) for (const second of this.effect(sep.end))
+                    for (const sep of this.terms(first.end, ended ? [] : [IF_YOU_DO, OTHERWISE])) if (!this.s.slice(first.end, sep.end).includes("\n")) for (const second of this.effect(sep.end))
                         out.push({ node: this.span({ kind: "conditional", link: sep.term.tag as "ifYouDo" | "otherwise", first: first.node, second: second.node }, p, second.end), end: second.end });
             }
             return out;
@@ -458,8 +517,8 @@ class Reader {
             const out: Hit<EffectNode[]>[] = [];
             const begin = this.newLine(p);
             if (begin === null) return out;
+            // Any effect, even one that isn't a line ("you may …", a roll): the validator says why it can't be one.
             for (const line of this.effect(begin)) {
-                if (!isLine(line.node)) continue;
                 const e = this.endLine(line.end);
                 if (e === null) continue;
                 out.push({ node: [line.node], end: e });
@@ -479,7 +538,6 @@ class Reader {
                 const from = face.n[0]!;
                 const to = face.n[1] ?? from;
                 for (const line of this.effect(face.end)) {
-                    if (!isLine(line.node)) continue;
                     const e = this.endLine(line.end);
                     if (e === null) continue;
                     const result = { from, to, effect: line.node };
@@ -509,6 +567,19 @@ function start(s: string): number {
     if (s.startsWith("[curse effect]", p)) p += "[curse effect]".length;
     while (isWs(s[p])) p++;
     return p;
+}
+
+/** What an effect needs before it on a card where an effect can't stand alone ("gain 3¢" on an item). */
+function needsHead(kind: CardKind): string {
+    const forms = CARD_ABILITIES[kind];
+    const heads = [
+        ...(forms.includes("tap") ? ["\"[Tap Effect]\""] : []),
+        ...(forms.includes("paid") ? ["\"[Paid Effect]\" and a cost"] : []),
+        ...(forms.includes("trigger") ? [`a trigger ("${kind === "monster" ? "When this dies" : "At the start of your turn"}, ")`] : []),
+    ];
+    const list = heads.length < 2 ? heads.join("") : `${heads.slice(0, -1).join(", ")}${heads.length > 2 ? "," : ""} or ${heads.at(-1)}`;
+    const card = A_CARD[kind];
+    return `On ${card}, an effect needs ${list} before it.`;
 }
 
 /* Reading a whole ability */
@@ -546,6 +617,25 @@ export function readAbility(text: string, kind: CardKind): AbilityReading {
     const score = (r: Reading) => (r.issues.length > 0 ? 4 : 0) + (r.text === text.trim() ? 0 : loose(r.text) === typed ? 1 : 2);
     readings.sort((a, b) => score(a) - score(b) || a.issues.length - b.issues.length);
     return readings.length > 0 ? { readings } : { readings, stop: reader.furthest };
+}
+
+/**
+ * Why the text doesn't read from `stop` on (readAbility's), in words: what it needs first, or what could be written there.
+ * Undefined when the text only stops at its end (it is unfinished).
+ */
+export function stopHint(text: string, kind: CardKind, stop: number): string | undefined {
+    const s = lower(text);
+    const from = start(s);
+    const forms = CARD_ABILITIES[kind];
+    // "Gain 3¢" on an item: an effect, where one needs "[Tap Effect]" or a trigger before it.
+    if (!forms.includes("play") && !forms.includes("event") && new Reader(s, false).effect(from).some(e => e.end >= stop)) return needsHead(kind);
+    if (s.slice(stop).trim() === "") return undefined;
+    const next = suggest(text.slice(0, stop), stop, kind).filter(x => !x.issue && !x.search && x.insert.trim() !== "").slice(0, 3)
+        .map(x => x.insert === "\n" || x.insert.startsWith("\n") ? "a new line" : `"${x.insert.trim()}"`);
+    if (next.length === 0) return "Doesn't read from here.";
+    // A roll's result starts with its faces: say so when that is what is missing.
+    if (/^\d/.test(next[0]!.slice(1)) && /^\s*\D/.test(s.slice(stop))) return `Doesn't read from here: each result of a roll starts with its faces (${next.find(x => /^"\d+-\d+:/.test(x)) ?? next[0]}).`;
+    return `Doesn't read from here: it could go on with ${next.length < 2 ? next[0] : `${next.slice(0, -1).join(", ")} or ${next.at(-1)}`}.`;
 }
 
 /* Suggestions */
@@ -678,6 +768,9 @@ function firstIssue(contexts: Context[], check: (ctx: Context) => CatalogueIssue
     return flawedFits ? undefined : firstFlawed;
 }
 
+/** The issues of an ability being typed: a "choose one-" with one option so far gets more. */
+const checkTyped = (tree: AbilityNode, kind: CardKind) => validateAbility(tree, kind).filter(i => i.message !== TOO_FEW_OPTIONS);
+
 /** Checks already made, as the same text is typed on: by card kind, text before it and term. */
 const checked = new Map<string, string | undefined>();
 
@@ -689,9 +782,10 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
     reader.ability(start(s), kind, "end");
     const unique = new Map<string, Expected>();
     for (const x of reader.expected) {
+        if (x.search && reader.complete.has(x.from)) continue;
         const key = `${x.from}|${x.term.label}|${x.term.role}`;
         const known = unique.get(key);
-        if (!known || (known.search && !x.search)) unique.set(key, x);
+        if (!known || (known.search && !x.search) || (known.issue !== undefined && x.issue === undefined)) unique.set(key, x);
     }
     const holes = new Map<number, Context[]>();
     const cleans = new Map<number, boolean>();
@@ -705,6 +799,7 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
         return clean;
     };
     const out: Suggestion[] = [];
+    const scores = new Map<Suggestion, number>();
     for (const x of unique.values()) {
         const n = filled(x.term, x.n);
         const { text: raw, numbers: at } = written(x.term, n);
@@ -714,16 +809,17 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
         const insert = spaced ? ` ${capital}` : capital;
         const numbers = spaced ? at.map(([a, b]) => [a + 1, b + 1] as [number, number]) : at;
         const prefix = s.slice(0, x.from);
-        const key = `${kind}|${prefix}|${x.term.role}|${x.term.label}|${n.join(",")}`;
+        const key = `${kind}|${prefix}|${x.term.role}|${x.term.id ?? x.term.label}|${n.join(",")}`;
         let issue: string | undefined;
-        if (checked.has(key)) issue = checked.get(key);
+        if (x.issue !== undefined) issue = x.issue;
+        else if (checked.has(key)) issue = checked.get(key);
         else {
             if (x.term.role === "effect") {
                 // Put in the tree where the text so far leaves a leaf to write.
                 let contexts = holes.get(x.from);
                 if (!contexts) { contexts = holeReadings(prefix, kind); holes.set(x.from, contexts); }
                 const leaf = { kind: "leaf" as const, id: x.term.id!, ...(x.term.slots?.length ? { n } : {}) };
-                issue = firstIssue(contexts, ctx => validateAbility(substitute(ctx.tree, ctx.hole!, leaf), kind), x.from, isClean(x.from));
+                issue = firstIssue(contexts, ctx => checkTyped(substitute(ctx.tree, ctx.hole!, leaf), kind), x.from, isClean(x.from));
             } else {
                 // Written there with what it needs after it (a probe effect, a line…), and read whole.
                 let first: string | undefined;
@@ -736,7 +832,7 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
                     const contexts = r.ability(start(whole), kind, "end").slice(0, 12).map(h => ({ tree: h.node, spans: r.spans }));
                     if (contexts.length === 0) continue;
                     read = true;
-                    const why = firstIssue(contexts, ctx => validateAbility(ctx.tree, kind), x.from, isClean(x.from));
+                    const why = firstIssue(contexts, ctx => checkTyped(ctx.tree, kind), x.from, isClean(x.from));
                     if (why === undefined) { fits = true; break; }
                     first ??= why;
                 }
@@ -745,14 +841,22 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
             checked.set(key, issue);
             if (checked.size > 20_000) checked.clear();
         }
-        out.push({
+        const suggestion: Suggestion = {
             from: x.from, insert, label: x.term.label, slots: x.term.slots, role: x.term.role, detail: x.term.detail,
             official: x.term.official, issue, numbers, search: x.search,
-        });
+        };
+        if (x.score) scores.set(suggestion, x.score);
+        out.push(suggestion);
     }
-    const rank = (sg: Suggestion) => sg.role === "logic" ? 1000 + (LOGIC_RANK.get(sg.label) ?? 0) : sg.official;
+    // Words of logic first, then what official cards use most. On a monster, the effects that say who does them first
+    // ("the active player gains 3¢"): a monster's effect is rarely its own.
+    const who = /^(the active player|each player|the attacking player|the player)\b/;
+    const rank = (sg: Suggestion) => sg.role === "logic" ? 100_000 + (LOGIC_RANK.get(sg.label) ?? 0)
+        : sg.official + (kind === "monster" && sg.role === "effect" && who.test(sg.label) ? 10_000 : 0);
+    // A search: the texts with the most words typed first, a long text after the short ones.
+    const found = (sg: Suggestion) => (scores.get(sg) ?? 0) * 10 - (sg.label.length > 100 ? 5 : 0);
     out.sort((a, b) => Number(a.issue !== undefined) - Number(b.issue !== undefined) || Number(a.search) - Number(b.search)
-        || b.from - a.from || rank(b) - rank(a) || a.label.length - b.label.length || a.label.localeCompare(b.label));
+        || b.from - a.from || found(b) - found(a) || rank(b) - rank(a) || a.label.length - b.label.length || a.label.localeCompare(b.label));
     return out;
 }
 

@@ -716,14 +716,18 @@ describe("Validation", () => {
 
     it("refuses what the engine would run wrong", () => {
         const statics = LEAVES.find(l => l.kind === "static" && l.works.includes("p"))!;
-        expect(issues({ kind: "tap", effect: leaf(statics.id, statics.slots?.map(s => s[0])) })).toContain("A lasting ability: only a passive ability on its own.");
+        expect(issues({ kind: "tap", effect: leaf(statics.id, statics.slots?.map(s => s[0])) })).toContain("A passive ability (always on): write it alone, without \"[Tap Effect]\", a trigger or another effect before it.");
         expect(issues({ kind: "tap", effect: leaf("steal-xc-from-them", [1]) })[0]).toContain("Needs to know who");
         expect(issues({ kind: "tap", effect: leaf("gain-xc", [99]) })).toContain("Must be between 1 and 30.");
         expect(issues({ kind: "tap", effect: { kind: "sequence", link: "then", parts: [{ kind: "youMay", effect: leaf("loot-x", [1]) }, leaf("gain-xc", [1])] } })[0]).toContain("You may");
         expect(issues({ kind: "tap", effect: { kind: "sequence", link: "then", parts: [{ kind: "roll", results: [{ from: 1, to: 6, effect: leaf("loot-x", [1]) }] }, leaf("gain-xc", [1])] } })[0]).toContain("put it last");
-        expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("loot-x", [1]) })).toContain("This trigger doesn't fit this kind of card.");
+        expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("loot-x", [1]) })).toContain("Only a monster dies: this trigger doesn't fit an item.");
         expect(issues({ kind: "tap", effect: leaf("loot-x", [1]) }, "monster")).toContain("A monster card can't have this kind of ability.");
-        expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("gain-xc", [1]) }, "monster")).toContain("Doesn't work on a monster, or here: a monster's effect says who does it (\"the active player gains 3¢\").");
+        // Passive abilities say what "this" does, or who "you" is: on a card where it fits.
+        expect(issues({ kind: "static", id: "when-this-dies-the-player-that-killed-it-discards-their-hand" }, "item")).toEqual(["Says what \"this\" does, which only fits a monster."]);
+        expect(issues({ kind: "static", id: "when-this-dies-the-player-that-killed-it-discards-their-hand" }, "monster")).toEqual([]);
+        expect(issues({ kind: "static", id: "you-may-attack-an-additional-time-on-your-turn" }, "monster")).toEqual(["On a monster, \"you\" would be the monster: say who it is about (\"the active player …\")."]);
+        expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("gain-xc", [1]) }, "monster")).toContain("On a monster, an effect says who does it (\"the active player gains 3¢\"): the monster itself doesn't.");
     });
 
     it("says who \"them\" is with a choice, as official cards do", () => {
@@ -797,7 +801,7 @@ describe("Validation", () => {
         expect(issues(beggar, "room")).toEqual([]);
         expect(renderAbility(beggar)).toBe("[Paid Effect] Pay 3¢:\nRoll-\n1-5: Gain 2¢.\n6: Gain 1 treasure. Put this into discard.");
         // An item is destroyed, not put into discard.
-        expect(issues(beggar, "item")).toContain("Doesn't work on this kind of card, or here.");
+        expect(issues(beggar, "item")).toContain("Doesn't work on an item.");
         const discard: AbilityNode = { kind: "paid", cost: { id: "pay-coins", n: [3] }, effect: { kind: "sequence", link: "period", parts: [leaf("gain-x-treasure", [1]), leaf("put-this-into-discard")] } };
         expect(issues(discard, "room")).toEqual([]);
         const run = await runAbility("room", discard);
@@ -875,7 +879,7 @@ describe("Validation", () => {
         const attackable: AbilityNode = { kind: "static", id: "this-room-can-be-attacked" };
         const declared: AbilityNode = { kind: "trigger", id: "attack-declared-on-this", effect: leaf("gain-xc", [1]) };
         expect(issues(attackable, "room")).toEqual([]);
-        expect(issues(attackable, "item")[0]).toContain("this");
+        expect(issues(attackable, "item")[0]).toBe("Doesn't work on an item.");
         expect(validateCard([declared], "room").map(i => i.message)[0]).toContain("This room can be attacked.");
         expect(validateCard([attackable, declared], "room")).toEqual([]);
         // With its stats, the engine makes it attackable as it enters play.
@@ -899,7 +903,7 @@ describe("Validation", () => {
         const quote: AbilityNode = { kind: "tap", effect: { kind: "sequence", link: "then", parts: [leaf("flip-an-eternal-item-you-control-if-able"), leaf("recharge-it")] } };
         expect(issues(quote)).toEqual([]);
         expect(renderAbility(quote)).toBe("[Tap Effect] Flip an eternal item you control if able, then recharge it.");
-        expect(issues({ kind: "tap", effect: leaf("recharge-it") })[0]).toContain("only right after");
+        expect(issues({ kind: "tap", effect: leaf("recharge-it") })[0]).toContain("write it right after \"flip an eternal item you control if able\", joined with \", then\"");
         const admiration: AbilityNode = { kind: "tap", effect: { kind: "choose", who: "anotherPlayer", link: "period", effect: { kind: "sequence", link: "then", parts: [
             leaf("they-give-you-a-loot-card-reveal-it"), leaf("you-must-play-that-loot-card-if-able-this-doesn-t-use-a-loot-pla")] } } };
         expect(issues(admiration)).toEqual([]);
@@ -911,7 +915,7 @@ describe("Validation", () => {
         // "Loot 1. If 3+ counters were removed, …" reads its cost.
         const jar: AbilityNode = { kind: "tap", cost: { id: "remove-counters-or-more", n: [1] }, effect: leaf("loot-x-if-x-counters-were-removed-deal-x-damage-to-a-monster-ins", [1, 3, 1]) };
         expect(issues(jar)).toEqual([]);
-        expect(issues({ ...jar, cost: { id: "pay-coins", n: [1] } })[0]).toContain("Reads what its cost did");
+        expect(issues({ ...jar, cost: { id: "pay-coins", n: [1] } })[0]).toContain("Uses what its cost did");
         // "This becomes a soul" on an item: once destroyed.
         const pandora: AbilityNode = { kind: "tap", effect: { kind: "conditional", link: "ifYouDo", first: leaf("destroy-this"), second: { kind: "roll", results: [{ from: 1, to: 6, effect: leaf("this-becomes-a-soul-gain-it") }] } } };
         expect(issues(pandora)).toEqual([]);
@@ -1150,7 +1154,7 @@ describe("Validation", () => {
         expect(issues(delirium, "item")).toContain("An item card can't have this kind of ability.");
         const aboutThis = "Says \"this\": a soul's ability is about the player who controls it, not the card.";
         expect(issues({ kind: "soul", ability: { kind: "trigger", id: "start-of-your-turn", effect: leaf("put-a-counter-on-this") } }, "monster")).toContain(aboutThis);
-        expect(issues({ kind: "soul", ability: { kind: "trigger", id: "this-takes-damage", effect: leaf("gain-xc", [1]) } }, "monster")).toContain("This trigger doesn't fit this kind of card.");
+        expect(issues({ kind: "soul", ability: { kind: "trigger", id: "this-takes-damage", effect: leaf("gain-xc", [1]) } }, "monster")).toContain("A monster's trigger: it doesn't fit a soul's ability.");
         expect(issues({ kind: "soul", ability: { kind: "static", id: "when-you-start-the-game-look-at-the-top-x-cards-of-the-treasure", n: [3] } }, "monster"))
             .toContain("Not from a soul: it happens as the game starts, before anyone has a soul.");
         // Played: the player who kills it loots at the start of their turns, until the soul is lost.

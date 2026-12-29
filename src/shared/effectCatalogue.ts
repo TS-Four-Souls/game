@@ -363,7 +363,7 @@ export const REFERS_BACK: Readonly<Record<string, "this" | "thisCard" | "them">>
  */
 const THIS_IS: readonly [RegExp, readonly CardKind[]][] = [
     [/\bthis item\b|\brecharge this\b|\bswap this with\b|\bthis becomes a copy\b|\bthis copies a ↷|\bthis levels\b|\bthis starts at level\b|\bthis is higher than level\b|\bthis gains (all of )?(the abilities|that item's abilities)\b|\bthis loses eternal\b|\bgive this (card )?to another player\b/, ["item"]],
-    [/^this (dies|heals|takes|gains \{0\} \[)|\bthis has -?\{0\} \[|\bif this would die\b|\bthis would (take|die)\b|^while this is at\b|^combat damage this deals\b|\bcounters on it, it dies\b/, ["monster"]],
+    [/\bthis dies\b|^this (heals|takes|gains \{0\} \[)|\bthis has -?\{0\} \[|\bif this would die\b|\bthis would (take|die)\b|^while this is at\b|^combat damage this deals\b|\bcounters on it, it dies\b/, ["monster"]],
     // Attacked: a monster, or a room or item that can be attacked (validateCard).
     [/\bagainst this\b/, ["monster", "room", "item"]],
     [/\bthis room\b/, ["room"]],
@@ -427,7 +427,21 @@ function thisFits(text: string, kind: CardKind): boolean {
     return THIS_IS.every(([pattern, kinds]) => !pattern.test(text) || kinds.includes(kind));
 }
 
+/** "an item", "a loot card": a kind of card, in messages. */
+export const A_CARD: Readonly<Record<CardKind, string>> = { item: "an item", trinket: "a trinket", loot: "a loot card", room: "a room", monster: "a monster", event: "an event", curse: "a curse" };
+
+const orList = (words: readonly string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`;
+
+/** Why "this" doesn't fit: the kinds of card it is said of. */
+function thisMessage(text: string, kind: CardKind): string {
+    const kinds = THIS_IS.find(([pattern, kinds]) => pattern.test(text) && !kinds.includes(kind))?.[1] ?? [];
+    return `Says what "this" does, which only fits ${orList(kinds.map(k => A_CARD[k]))}.`;
+}
+
 /** A monster's own ability: "you" is the monster, which doesn't roll, answer "you may" or pick an option. */
+/** Until a second option is written (the editor doesn't say it of what is being typed). */
+export const TOO_FEW_OPTIONS = "\"Choose one\" needs 2 options at least, each on its own line.";
+
 const MONSTER_DOESNT_DECIDE = "A monster doesn't roll, decide or pick an option: have the active player roll (\"the active player rolls-\"), or use a trigger that is about a player.";
 
 export type AbilityNode =
@@ -672,6 +686,19 @@ function leafWorks(leaf: Leaf, ctx: Context): boolean {
     return usesReferent(leaf, ctx) || ctx.modes.every(mode => where.some(w => works.includes(w + mode)));
 }
 
+/** Why a leaf doesn't work where it is (leafWorks): on this kind of card, or in this place of the ability. */
+function notHere(leaf: Leaf, ctx: Context): string {
+    const works = leaf.works.split(" ");
+    const where = ctx.kind === "room" && ctx.family === "p" ? ["o"] : ctx.kind === "trinket" && ctx.family === "p" ? ["p", "t"] : [ctx.family];
+    if (ctx.kind === "monster" && !/^(the active player|each player|the attacking player|the player)\b/.test(leaf.text))
+        return "On a monster, an effect says who does it (\"the active player gains 3¢\"): the monster itself doesn't.";
+    if (!works.some(w => where.includes(w[0]!))) return `Doesn't work on ${A_CARD[ctx.kind]}.`;
+    // It works on this kind of card, where its targets are chosen at another time.
+    return works.some(w => where.includes(w[0]!) && w[1] === "s")
+        ? "Doesn't work here: only as what a ↷ or $ ability (or a loot card) does right away, not under a trigger, after \"you may\" or in a roll's result."
+        : "Doesn't work here: only under a trigger, after \"you may\" or in a roll's result.";
+}
+
 /** Whether a roll's result rolls again (ONLY_RESULT). */
 function rollsAgain(node: EffectNode): boolean {
     return node.kind === "leaf" ? ONLY_RESULT.has(node.id) : node.kind === "sequence" && node.parts.some(rollsAgain);
@@ -727,15 +754,15 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
             // "Recharge it" after "flip an eternal item you control if able, then": audited as one text with it (AUDITED_IN).
             const onlyAfter = ONLY_AFTER[leaf.id];
             const cost = COST_OF_LEAF.get(leaf.id);
-            if (leaf.kind === "static") issues.push({ path, message: "A lasting ability: only a passive ability on its own." });
+            if (leaf.kind === "static") issues.push({ path, message: "A passive ability (always on): write it alone, without \"[Tap Effect]\", a trigger or another effect before it." });
             else if (NOT_OFFERED[leaf.id]) issues.push({ path, message: `Not offered: ${NOT_OFFERED[leaf.id]}.` });
             else if (CHOICE_LEAVES.has(leaf.id)) issues.push({ path, message: "Say what happens to the chosen one: use \"choose a player, then …\"." });
             else if (onlyAfter) {
                 if (!ctx.after || !onlyAfter.includes(ctx.after))
-                    issues.push({ path, message: `Is about what the effect before it gave: only right after "${onlyAfter.map(id => leafById.get(id)?.text ?? id).join("\" or \"")}", joined with ", then".` });
-            } else if (!leafWorks(leaf, ctx)) issues.push({ path, message: ctx.gives === undefined && leaf.needs ? "Needs to know who or what it is about (\"them\", \"it\"): choose a player first, or use a trigger that tells." : ctx.kind === "monster" && !/^(the active player|each player|the attacking player|the player)/.test(leaf.text) ? "Doesn't work on a monster, or here: a monster's effect says who does it (\"the active player gains 3¢\")." : "Doesn't work on this kind of card, or here." });
+                    issues.push({ path, message: `Uses what the effect before it did: write it right after "${onlyAfter.map(id => leafById.get(id)?.text ?? id).join("\" or \"")}", joined with ", then".` });
+            } else if (!leafWorks(leaf, ctx)) issues.push({ path, message: ctx.gives === undefined && leaf.needs ? "Needs to know who or what it is about (\"them\", \"it\"): choose a player first, or use a trigger that tells." : notHere(leaf, ctx) });
             if (cost && (ctx.cost !== cost || ctx.depth !== 1))
-                issues.push({ path, message: `Reads what its cost did: only as the whole effect, after "${(costById.get(cost)?.text ?? cost).replace(/\{\d+\}/g, "X")}".` });
+                issues.push({ path, message: `Uses what its cost did: write it as the whole effect, after the cost "${(costById.get(cost)?.text ?? cost).replace(/\{\d+\}/g, "X")}:".` });
             if (ONLY_RESULT.has(leaf.id) && !ctx.result) issues.push({ path, message: "Only as a roll's result." });
             if (AFTER_DESTROY_THIS.has(leaf.id) && (ctx.kind === "item" || ctx.kind === "trinket") && !ctx.destroyed)
                 issues.push({ path, message: "On a card in play, only once it is destroyed: after \"destroy this\" (as the cost, or \"Destroy this. If you do, …\")." });
@@ -753,7 +780,7 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
             if (refersBack === "thisCard" && !ctx.aboutThis) issues.push({ path, message: "Says \"it\": only after a trigger about this card (\"when this enters play, \")." });
             if (refersBack === "them" && ctx.gives === undefined && !ctx.they) issues.push({ path, message: "Says who it is about as if it were known: choose a player first, or use a trigger that tells who." });
             if (/^then\b/.test(t) && !ctx.continues) issues.push({ path, message: "Starts with \"then\": put it after another effect and a period." });
-            if (!thisFits(t, ctx.kind)) issues.push({ path, message: "Says what \"this\" does, which doesn't fit this kind of card." });
+            if (!thisFits(t, ctx.kind)) issues.push({ path, message: thisMessage(t, ctx.kind) });
             if (ctx.inTrigger && /^(when|each time|the first time)\b/.test(t)) issues.push({ path, message: "A trigger inside a trigger: make it an ability of its own." });
             if (ctx.chosen && ctx.gives === "p" && /\bthat player or monster\b/.test(t)) issues.push({ path, message: "Says \"or monster\": choose a player or monster." });
             if (ctx.line && t.includes("\n")) issues.push({ path, message: "Takes several lines: can't be an option or a roll's result." });
@@ -781,7 +808,8 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
         case "chooseOne": {
             if (ctx.followed) issues.push({ path, message: "\"Choose one\" takes the lines after it: put it last." });
             if (ctx.line) issues.push({ path, message: "Can't be inside an option or a roll's result." });
-            if (node.options.length < 2 || node.options.length > 4) issues.push({ path, message: "2 to 4 options." });
+            if (node.options.length < 2) issues.push({ path, message: TOO_FEW_OPTIONS });
+            if (node.options.length > 4) issues.push({ path, message: "\"Choose one\" has 4 options at most." });
             const texts = node.options.map(renderEffect);
             if (new Set(texts).size !== texts.length) issues.push({ path, message: "Two options are the same." });
             if (ctx.family === "m") issues.push({ path, message: MONSTER_DOESNT_DECIDE });
@@ -792,7 +820,7 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
             // Options are parsed with their targets chosen on activation, and chosen on resolve when the choice is.
             const modes: Mode[] = ctx.modes.includes("r") ? ["s", "r"] : ["s"];
             node.options.forEach((o, i) => {
-                if (!isLine(o)) issues.push({ path: [...path, "options", i], message: "An option is an effect, or effects one after the other." });
+                if (!isLine(o)) issues.push({ path: [...path, "options", i], message: "An option is one effect, or effects one after the other on its line: no \"you may\", roll or choice." });
                 checkEffect(o, inner({ modes, line: true, lineAfterPeriod: ctx.periodBefore, inComposite: ctx.inComposite }), [...path, "options", i], issues);
             });
             return;
@@ -818,7 +846,7 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
                     issues.push({ path: [...path, "results", i], message: "Faces from 1 to 6, in order, each at most once." });
                 next = Math.max(next, r.to + 1);
                 if (!isLine(r.effect) || (byActivePlayer && r.effect.kind !== "leaf"))
-                    issues.push({ path: [...path, "results", i], message: byActivePlayer ? "A result of the active player's roll is a single effect." : "A result is an effect, or effects one after the other." });
+                    issues.push({ path: [...path, "results", i], message: byActivePlayer ? "A result of the active player's roll is a single effect." : "A result is one effect, or effects one after the other on its line: no \"you may\", roll or choice." });
                 checkEffect(r.effect, inner({ modes: [byActivePlayer && ctx.family === "m" ? "a" : "r"], line: true, lineAfterPeriod: ctx.periodBefore, inComposite: ctx.inComposite, result: true }), [...path, "results", i, "effect"], issues);
             });
             return;
@@ -835,8 +863,9 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
                 // After "A. ", B's targets are chosen as it happens: B is always parsed as chosen on activation (whatever the
                 // mode of A), its targets then chosen as it resolves (parseSequence, selectTargetsOnResolveEffect).
                 const modes: Mode[] = node.link === "period" && i > 0 ? ["s"] : ctx.modes;
-                if (part.kind === "conditional" || (part.kind === "sequence" && (!last || part.link === node.link)))
-                    issues.push({ path: [...path, "parts", i], message: "Effects one after the other go in the last effect only, joined the other way." });
+                // A conditional says it itself ("must be the whole effect").
+                if (part.kind === "sequence" && (!last || part.link === node.link))
+                    issues.push({ path: [...path, "parts", i], message: "Only the last effect can be several effects, joined another way (\"Loot 1. Gain 1¢, then take 1 damage.\")." });
                 // "A and B" is read as "A if you do, B" once the text has no ", then", period or "if you do" left to split at
                 // (parseSplittedEffect): each side a single effect in one sentence, and "and" only between them.
                 if (node.link === "and") {
@@ -984,8 +1013,10 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
             if (NOT_OFFERED[leaf.id]) issues.push({ path: [], message: `Not offered: ${NOT_OFFERED[leaf.id]}.` });
             if (leaf.kind !== "static") issues.push({ path: [], message: "Not a lasting ability: put it under a trigger, or in a ↷ ability." });
             // A room's were run from a room ("o"), a trinket's from an item or a trinket ("t").
-            else if (!leaf.works.split(" ").some(w => (kind === "room" ? ["o"] : kind === "trinket" ? ["p", "t"] : [family]).includes(w[0]!))) issues.push({ path: [], message: "Doesn't work on this kind of card." });
-            else if (!thisFits(leaf.text, kind)) issues.push({ path: [], message: "Says what \"this\" does, which doesn't fit this kind of card." });
+            else if (!leaf.works.split(" ").some(w => (kind === "room" ? ["o"] : kind === "trinket" ? ["p", "t"] : [family]).includes(w[0]!))) issues.push({ path: [], message: `Doesn't work on ${A_CARD[kind]}.` });
+            else if (!thisFits(leaf.text, kind)) issues.push({ path: [], message: thisMessage(leaf.text, kind) });
+            // On a monster, "you" is the monster: a monster has no turn and doesn't decide.
+            else if (kind === "monster" && /^you\b|\byour turn\b/.test(leaf.text)) issues.push({ path: [], message: "On a monster, \"you\" would be the monster: say who it is about (\"the active player …\")." });
             break;
         }
         case "trigger": {
@@ -993,7 +1024,10 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
             if (!trigger) { issues.push({ path: [], message: `Unknown trigger "${node.id}".` }); break; }
             checkNumbers(trigger.slots, node.n, [], issues);
             if (!trigger.on.includes(family === "m" ? "m" : "p") || (trigger.cards && !trigger.cards.includes(kind)))
-                issues.push({ path: [], message: "This trigger doesn't fit this kind of card." });
+                issues.push({ path: [], message: DIES.has(trigger.id) ? `Only a monster dies: this trigger doesn't fit ${A_CARD[kind]}.`
+                    : trigger.cards ? `This trigger only fits ${orList(trigger.cards.map(k => A_CARD[k]))}.`
+                    : trigger.on === "m" ? `A monster's trigger: it doesn't fit ${A_CARD[kind]}.`
+                    : `A trigger about the player who controls the card: it doesn't fit ${A_CARD[kind]}.` });
             if (trigger.noOr && renderEffect(node.effect).includes(" or "))
                 issues.push({ path: ["effect"], message: "Says \"or\": would be read as another trigger (\"would roll a 1 or 2\")." });
             if (trigger.theyAsYou && renderEffect(node.effect).includes("they"))
@@ -1014,7 +1048,7 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
             const inner = node.ability;
             if (inner.kind !== "static" && inner.kind !== "trigger") { issues.push({ path: ["ability"], message: "A lasting ability or a trigger." }); break; }
             // Its controller's, as a card they control: "you" is the player, and "this" would be the soul.
-            for (const issue of validateAbility(inner, "item")) issues.push({ ...issue, path: ["ability", ...issue.path] });
+            for (const issue of validateAbility(inner, "item")) issues.push({ ...issue, path: ["ability", ...issue.path], message: asSoul(issue.message) });
             if (/\bthis\b(?! (turn|way)\b)/.test(renderAbility(inner).toLowerCase())) issues.push({ path: ["ability"], message: "Says \"this\": a soul's ability is about the player who controls it, not the card." });
             if (SOUL_UNSUPPORTED[inner.id]) issues.push({ path: ["ability"], message: `Not from a soul: ${SOUL_UNSUPPORTED[inner.id]}.` });
             break;
@@ -1023,6 +1057,11 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
     const text = renderAbility(node);
     if (text.length > CUSTOM_CARD_LIMITS.charactersPerAbility) issues.push({ path: [], message: `At most ${CUSTOM_CARD_LIMITS.charactersPerAbility} characters.` });
     return issues;
+}
+
+/** A message about a soul's ability, checked as an item's: it says "a soul's ability". */
+function asSoul(message: string): string {
+    return message.replace(/doesn't fit an item\b/, "doesn't fit a soul's ability").replace(/^Doesn't work on an item\./, "Doesn't work in a soul's ability.");
 }
 
 /** The highest level a "[LVn Effect]" ability can have (official cards go up to 25). */

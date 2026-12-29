@@ -119,8 +119,15 @@ describe("Custom set manifest", () => {
     const delirium = (extra: Record<string, unknown>) =>
       set([loot("d", { type: "monster", subtype: "boss", effectOutcome: ["While you control this soul, your death penalty item is chosen at random."], stats, ...extra })]);
     expect(validateCustomSetManifest(delirium({ rewards: { soul: 1, coin: 3 } })).success).toBe(true);
-    expect(issues(delirium({ rewards: { coin: 3 } }))[0]).toMatchObject({ cardId: "d", path: "rewards.soul" });
+    expect(issues(delirium({ rewards: { coin: 3 } }))[0]).toMatchObject({ cardId: "d", path: "rewards.soul", message: expect.stringContaining("needs a soul in the rewards") });
     expect(issues(delirium({}))[0]).toMatchObject({ cardId: "d", path: "rewards.soul" });
+    // An event or a curse: the subtype is the cause, not its rewards.
+    for (const subtype of ["gevent", "curse"])
+      expect(issues(delirium({ subtype, stats: undefined }))).toEqual([{
+        cardId: "d",
+        path: "subtype",
+        message: "Only a monster that can be attacked and gives a soul can have \"While you control this soul\": an event or a curse gives no soul.",
+      }]);
   });
 
   it("tags eternal a treasure, a trinket, or a loot card or an event that becomes an item", () => {
@@ -130,12 +137,23 @@ describe("Custom set manifest", () => {
     ok(loot("pill", { eternal: true, effectOutcome: ["This becomes an item with \"+1 [ATK] .\"\nGain it."] }));
     const idol = ["When this enters play, it becomes an item. The active player gains it.", "[Tap Effect] Gain 1¢."];
     ok(loot("idol", { type: "monster", subtype: "gevent", eternal: true, effectOutcome: idol, boxes: { en: [box, box] } })); // Golden Idol
-    expect(issues(set([loot("coin", { eternal: true })]))[0]).toMatchObject({ cardId: "coin", path: "eternal" });
+    expect(issues(set([loot("coin", { eternal: true })]))[0]).toMatchObject({ cardId: "coin", path: "eternal", message: expect.stringContaining("only as a trinket") });
     expect(issues(set([loot("ev", { type: "monster", subtype: "bevent", eternal: true, effectOutcome: ["Each player takes 1 damage."] })]))[0])
-      .toMatchObject({ cardId: "ev", path: "eternal" });
+      .toMatchObject({ cardId: "ev", path: "eternal", message: expect.stringContaining("An event can be eternal only if it becomes an item") });
     const stats = { healthPoints: 3, attackPoints: 1, evasionPoints: 3 };
-    expect(issues(set([loot("fly", { type: "monster", subtype: "bmonster", eternal: true, stats })]))[0]).toMatchObject({ cardId: "fly", path: "eternal" });
-    expect(issues(set([loot("r", { type: "room", eternal: true })]))[0]).toMatchObject({ cardId: "r" });
+    expect(issues(set([loot("fly", { type: "monster", subtype: "bmonster", eternal: true, stats })]))[0])
+      .toMatchObject({ cardId: "fly", path: "eternal", message: "Only an event that becomes an item can be eternal, not a monster that can be attacked." });
+    expect(issues(set([loot("c", { type: "monster", subtype: "curse", eternal: true })]))[0])
+      .toMatchObject({ cardId: "c", path: "eternal", message: "Only an event that becomes an item can be eternal, not a curse." });
+    // On a card type without the tag: at the tag, with why.
+    expect(issues(set([loot("r", { type: "room", eternal: true })]))).toEqual([
+      { cardId: "r", path: "eternal", message: "Only a treasure, a loot card or an event that becomes an item can be eternal." },
+    ]);
+    expect(issues(set([loot("relic", { type: "eternal", eternal: true })]))).toEqual([
+      { cardId: "relic", path: "eternal", message: "An eternal card is eternal by its type: remove \"eternal\"." },
+    ]);
+    expect(issues(set([loot("hero", { type: "character", stats: { healthPoints: 2, attackPoints: 1 }, eternal: true })]))[0])
+      .toMatchObject({ cardId: "hero", path: "eternal", message: expect.stringContaining("A character is never eternal") });
   });
 
   it("refuses what the engine wouldn't run: \"ambush\" written otherwise, guppy that can't count, a soul's ability off a monster", () => {
@@ -220,8 +238,73 @@ describe("Custom set manifest", () => {
     expect(issues(set(cards)).some((i) => i.cardId === undefined && i.path === "cards")).toBe(true);
   });
 
-  it("refuses unknown fields", () => {
-    expect(issues(set([loot("a", { slug: "b2-bomb" })])).length).toBeGreaterThan(0);
-    expect(issues(set([loot("a")], { extra: true })).length).toBeGreaterThan(0);
+  it("refuses unknown fields, each at its own path", () => {
+    expect(issues(set([loot("a", { slug: "b2-bomb", extra: 1 })]))).toEqual([
+      { cardId: "a", path: "slug", message: "Unknown field \"slug\": remove it." },
+      { cardId: "a", path: "extra", message: "Unknown field \"extra\": remove it." },
+    ]);
+    expect(issues(set([loot("a")], { extra: true }))).toEqual([{ path: "extra", message: "Unknown field \"extra\": remove it." }]);
+    const stats = { healthPoints: 3, attackPoints: 1, evasionPoints: 3 };
+    expect(issues(set([loot("m", { type: "monster", subtype: "boss", stats: { ...stats, speed: 2 }, rewards: { soul: 1, gold: 2 } })]))).toEqual([
+      { cardId: "m", path: "stats.speed", message: "\"speed\" is not a stat: use healthPoints, attackPoints or evasionPoints." },
+      { cardId: "m", path: "rewards.gold", message: "\"gold\" is not a reward: use soul, coin, loot, treasure or shopItem." },
+    ]);
+    expect(issues(set([loot("a", { i18n: { en: { name: "A", flavor: "x" } } })]))).toEqual([
+      { cardId: "a", path: "i18n.en.flavor", message: "\"flavor\" is not part of a card's text: use name or quote." },
+    ]);
+  });
+
+  it("says which card types have a field another type doesn't", () => {
+    const stats = { healthPoints: 3, attackPoints: 1, evasionPoints: 3 };
+    const guppy = "Guppy is only for characters, eternal cards, treasures and loot cards: it counts the items a player has in play.";
+    expect(issues(set([loot("r", { type: "room", guppy: true })]))).toEqual([{ cardId: "r", path: "guppy", message: guppy }]);
+    expect(issues(set([loot("m", { type: "monster", subtype: "boss", stats, rewards: { soul: 1 }, guppy: true })]))).toEqual([{ cardId: "m", path: "guppy", message: guppy }]);
+    expect(issues(set([loot("t", { type: "treasure", subtype: "ptreasure", trinket: true, indomitable: true })]))).toEqual([
+      { cardId: "t", path: "trinket", message: "Only a loot card can be a trinket." },
+      { cardId: "t", path: "indomitable", message: "Only a monster can be indomitable: it never covers another monster." },
+    ]);
+    expect(issues(set([loot("relic", { type: "eternal", stats })]))).toEqual([
+      { cardId: "relic", path: "stats", message: "An eternal card has no stats: only characters, treasures, loot cards, monsters and rooms have them." },
+    ]);
+    expect(issues(set([loot("hero", { type: "character", stats: { healthPoints: 2, attackPoints: 1 }, rewards: { coin: 1 }, subtype: "ptreasure" })]))).toEqual([
+      { cardId: "hero", path: "rewards", message: "A character has no rewards: only treasures, loot cards, monsters and rooms have them." },
+      { cardId: "hero", path: "subtype", message: "A character has no subtype: only treasures and monsters have one." },
+    ]);
+    expect(issues(set([loot("coin", { eternalCard: "relic" })]))).toEqual([
+      { cardId: "coin", path: "eternalCard", message: "Only a character has an eternal card (its starting item)." },
+    ]);
+  });
+
+  it("explains bad values in plain English", () => {
+    const monster = (extra: Record<string, unknown>) => set([loot("m", { type: "monster", subtype: "bmonster", effectOutcome: [], ...extra })]);
+    expect(issues(monster({ stats: { healthPoints: 1000, attackPoints: 1.5, evasionPoints: 7 } }))).toEqual([
+      { cardId: "m", path: "stats.healthPoints", message: "Must be a whole number from 0 to 999." },
+      { cardId: "m", path: "stats.attackPoints", message: "Must be a whole number from 0 to 999." },
+      { cardId: "m", path: "stats.evasionPoints", message: "Evasion is a whole number from 1 to 6: it is compared with a die roll." },
+    ]);
+    expect(issues(monster({ subtype: "dragon" }))[0]).toMatchObject({ cardId: "m", path: "subtype", message: expect.stringContaining("bmonster (basic)") });
+    expect(issues(monster({ stats: { healthPoints: 1, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: "lots" } }))[0])
+      .toMatchObject({ cardId: "m", path: "rewards.coin", message: expect.stringContaining("A reward is a whole number from 0 to 999") });
+    expect(issues(set([loot("s", { type: "bsoul" })]))).toEqual([
+      { cardId: "s", path: "type", message: "A card's type is character, eternal, treasure, loot, monster or room (bonus souls can't be custom cards)." },
+    ]);
+    expect(issues(set([loot("a", { i18n: { en: {} }, count: 21 })]))).toEqual([
+      { cardId: "a", path: "i18n.en.name", message: "A card needs a name." },
+      { cardId: "a", path: "count", message: "The number of copies is a whole number from 0 to 20." },
+    ]);
+    expect(issues(set([loot("c", { type: "character" })]))).toEqual([{ cardId: "c", path: "stats", message: "Required." }]);
+    // A wrong type only: not also a list's limit checked against a text's length.
+    expect(issues(set([loot("a", { effectOutcome: "Gain 3¢.", guppy: "yes", trinket: true })]))).toEqual([
+      { cardId: "a", path: "effectOutcome", message: "Must be a list." },
+      { cardId: "a", path: "guppy", message: "Must be true or false." },
+    ]);
+    expect(issues(set([loot("a")], { languages: ["en", "de"] }))).toEqual([{ path: "languages.1", message: "Unknown language: use en, fr, es or pt." }]);
+    expect(issues(set([loot("a", { i18n: { en: { name: "A" }, de: { name: "A" } } })]))).toEqual([
+      { cardId: "a", path: "i18n.de", message: "Unknown language: use en, fr, es or pt." },
+    ]);
+    // Once, though two rules find it: no language declared, and English missing.
+    expect(issues(set([loot("a", { i18n: {}, boxes: {} })], { languages: [] }))).toEqual([
+      { path: "languages", message: "English (en) is required: it is shown when a player's language is missing." },
+    ]);
   });
 });
