@@ -306,19 +306,32 @@ interface EffectTemplate {
 `src/shared/effectCatalogueLeaves.ts` (generated, see §4.3). An ability is a tree:
 
 - **Ability**: ↷ (cost optional), $ (with a cost), loot play, event, static (a lasting ability on its
-  own), trigger + effect, or "[LVn Effect]" + a static or a trigger (from that level on).
+  own), trigger + effect, "[LVn Effect]" + a static or a trigger (from that level on), or, on an event,
+  "When this enters play, it becomes an item. The active player gains it." (Golden Idol): its other
+  abilities are then the item's, and are checked as an item's (`abilityKind`).
   `CARD_ABILITIES` says what each kind of card may have: item ↷ $ static trigger level; trinket static
-  trigger; loot play $; room $ static trigger; monster and curse static trigger; event event.
+  trigger; loot play $; room $ static trigger; monster and curse static trigger; event event, or
+  becoming an item.
 - **Effect**: a leaf; "you may" + effect; "choose one-" and its lines; a roll ("roll-", "roll 2/3
   times-", or "the active player rolls-" on a monster) with 1 to 6 results; 2 to 4 effects joined by
   ", then", ". " or " and "; "A. If you do, B" or "You may A. Otherwise, B"; "choose a player /
   another player / a player or monster", then the effect about them (", then …" or ". …"), or "Choose
   another player. They …" (the chosen player does it). An option or a roll's result may be two
   effects, the second itself two joined another way ("Take 2 damage. Search …, then shuffle …").
+- **Effects that take all that follows them**, read where their text starts: "At the end of the turn, …"
+  (on an item's ↷ or $ ability or a loot card's effect: once, at the end of this turn; Plan C), "At the
+  end of the turn this was played, …" (a loot card; Murder), "Till end of turn, each time a player rolls
+  an attack roll of X or Y, …" (Lemon Mishap), "If a non-active player died, …" (Murder).
+- **"This becomes an item with "…""**: a loot card as it is played (Pills!), an event (Brea in
+  Distress) or a monster as it dies (Balrog, Peeper), the whole effect or a roll's result. The item's
+  ability is a lasting ability or a trigger (a loot card becomes a trinket), or a ↷ ability without a
+  cost or a $ ability (an event or a monster becomes an item), written on one line. The words after it
+  are the card's: "\nGain it." (loot), " and loses all other abilities. Gain it." (event), " … The
+  active player gains it." (monster).
 - **Leaves (686)**: 651 parser `case` labels and 35 texts it reads by a pattern (`PATTERN_LABELS` in
   `scripts/effectAudit.ts`: "expand monster slots by {0}", "shuffle the loot deck" and the other deck
   texts, "kill a monster", "this takes no combat damage on attack rolls of {0}", "while this is at
-  {0} [hp] , it has +{1} [atk]"…), their numbers turned into slots. 487 are effects, 199 lasting
+  {0} [hp] , it has +{1} [atk]"…), their numbers turned into slots. 486 are effects, 200 lasting
   abilities. Each leaf has:
   - `works`: where it works on its own, as family + mode. Families: `p` a card a player controls,
     `l` a loot card, `e` an event, `m` a monster in a slot, `o` a room (run from a room in play),
@@ -369,6 +382,22 @@ these messages and only saves a valid tree. The rules are of two kinds.
     one that gives the card levels ("this levels up"); on a room or an item, an ability about being
     attacked needs "This room can be attacked." ("This item …"). `customCards.ts` then requires the
     card's HP, attack and evasion (and allows rewards), and refuses stats otherwise.
+  - What takes all that follows it ("at the end of the turn, …") is last in its text, not after "you
+    may", nor an option or a roll's result. "At the end of the turn" and "till end of turn, each time"
+    are delayed effects: not in a trigger's effect, and "at the end of the turn" only on an item or a
+    loot card (on a room or an event, the parser reads it as each turn's). After a period, what it holds
+    can't say ", then": the parser would cut the whole text there first.
+  - "This becomes an item with" is the whole effect or a roll's result, on a loot card's play ability,
+    an event, or a monster's "when this dies" trigger, with the wording of that kind of card. A card
+    becomes an item once; an event that becomes an item with "…" has no other ability (the engine runs
+    only that one), and one that becomes an item as it enters play has one at least, which can't be
+    about being attacked (an event has no stats).
+  - "Kill …" can be followed by ", then" or a period, but not by "and": "kill a monster and loot 1" is
+    read as one kill.
+  - What chooses up to a number of targets on activation ("deal 1 damage to up to 2 monsters or
+    players", `TAKES_TARGETS_LEFT`) is last in its sentence: the targets are one list, and it would
+    take those chosen for what follows ", then" or "and". After a period, what follows chooses as it
+    resolves.
 - **It is realistic**:
   - "it", "them" and "that player" only once the text says who or what they are (a trigger, a
     choice; `REFERS_BACK`).
@@ -376,8 +405,9 @@ these messages and only saves a valid tree. The rules are of two kinds.
     "put this into discard" on a monster, event, curse or room.
   - A monster doesn't roll, answer "you may" or pick an option: the active player rolls.
   - No trigger inside a trigger; "Then, …" only after another effect.
-  - Leaves that the rules leave nowhere to go would not be offered (`NOT_OFFERED`): none at the
-    moment.
+  - Leaves not offered (`NOT_OFFERED`): "it becomes an item. the active player gains it" is the event's
+    ability of its own above (a monster in a slot would stay there as its copy becomes an item).
+  - A stat bonus is written "+1 [atk]", as on cards.
 
 Engine bugs the catalogue found, now fixed:
 
@@ -395,6 +425,15 @@ Engine bugs the catalogue found, now fixed:
 - "Roll X times-" put back `[undefined]` as the targets of an ability that had none, and only
   QWOP's "times!-" counted as a roll for the ability boxes.
 - "Kill the player to your left/right" was read as "kill" + a chosen player; its own `case` reads it now.
+- "Kill a monster. At the end of the turn, …" and "kill a player, then …" lost what followed the kill: the
+  text is now cut first. Plan C only worked because it also says "kill all".
+- "This becomes an item with "…"" gave the item's targets to the ability that makes it, and didn't parse a
+  $ ability inside the quotes (the parser takes out the text's first "[Paid Effect] "). A loot card whose
+  whole effect makes it an item entered play twice (its ability applied twice).
+- "Till end of turn, each time …" kept the targets chosen the first time for the next times.
+- "Reroll any number of items you control" and "destroy a soul you control" choose as they resolve, but
+  took a target chosen on activation first: "reroll any number of items you control, then add 2 to a
+  dice roll" lost its dice roll.
 
 ### 4.2 Selection-mode audit (required)
 `effectParser` has a `selectionOnResolve` flag. Targets are picked either when the effect goes
@@ -477,40 +516,45 @@ No effect still breaks in a mode where it should work. The composite run gives t
   player's roll (about ten minutes). Then it writes `effectCatalogueLeaves.ts`
   (`scripts/effectCatalogueGenerate.ts`). Run it again when the parser changes: the catalogue test
   fails when a parser text is neither a leaf nor left out.
-- `src/tests/effectCatalogue.test.ts` (142 tests):
+- `src/tests/effectCatalogue.test.ts` (153 tests):
   - every leaf renders and parses where it says it works;
   - every trigger fires, on a player's card and on a monster where it fits, and gives its referent;
   - every "them" leaf runs after each kind of choice;
   - 80 random abilities per kind of card, built by the rules, parse strictly and run in a test game
     without error and change it (another seed: `CATALOGUE_FUZZ_SEED=n`; seeds 0 to 45 pass);
-  - unit tests for each rule.
-- `bun scripts/effectCatalogueCoverage.ts [--list]` reads every official ability (bonus souls
-  aside) back into a tree, validates it for its kind of card and compares the texts.
-  **1056 of the 1103 official abilities (95.7%) can be built**, with the same text but for layout
-  (96.6% of the 1093 without a typo):
+  - unit tests for each rule, and games that play the timed effects and the cards that become items;
+  - the official cards rebuilt below: each tree is valid on its card and renders the official text.
+- `bun scripts/effectCatalogueCoverage.ts [--list] [--trees=slug,…]` reads every official ability (bonus
+  souls aside) back into a tree, validates it for its kind of card and compares the texts.
+  **1072 of the 1103 official abilities (97.2%) can be built**, with the same text but for layout
+  (98.1% of the 1093 without a typo, 99.4% of the 1079 without the abilities dropped by decision either):
 
   | Kind | Built |
   |---|---|
-  | item | 501 / 516 |
-  | loot | 197 / 202 |
-  | monster | 205 / 214 |
+  | item | 503 / 516 |
+  | loot | 200 / 202 |
+  | monster | 207 / 214 |
   | room | 68 / 74 |
-  | event | 44 / 54 |
+  | event | 53 / 54 |
   | trinket | 26 / 28 |
   | curse | 15 / 15 |
 
-  The other 47 (each one is to be decided on its own, see the list given with M6):
-  - 10 differ by a typo or punctuation on the card ("expand monsters slots", "3. Loot 3", a missing
-    comma after the trigger, "A, B, then C"). They are counted apart (`WORDING_VARIANTS`).
-  - 9 name an official card (Cube of Meat, The Bloat, Pills!, Mom!…).
-  - 15 are a card's own construction: souls with abilities (Delirium), "this becomes an item with
-    "…"" (Pills, Balrog, Peeper…), events that become items (Golden Idol, Grubfather), a word in a
-    discarded card's name (Bomb Bum, Key Master, Spewer, Bobby Bomb), a loot card in a monster slot
-    (Greed Butt), Social Goals, Shopkeeper.
-  - 9 nest what the blocks don't: a delayed effect inside an effect (Murder, Plan C, Lemon Mishap),
-    "they" in a roll the active player makes from a room (Challenge Room), "the player who killed it"
-    (Conjoined Twin), "do all of the above" (I Am Error), "give this to another player and roll-"
-    (Football)…
+  The other 31:
+  - 10 differ by a typo or punctuation on the card. They are counted apart (`WORDING_VARIANTS`): a comma
+    for a period (Golden Horseshoe), "expand monsters slots" (Mom), "expands monster slots" (Christian
+    Broadcasts), "3. Loot 3." and "4. Lose 4¢." (X Wheel of Fortune), "4-5;" (Three Dollar Bill), no comma
+    after the trigger (Blood Puppy, Golden Trinket, Rusty Spoons, I Am Error), "A, B, then C" (Magic Skin).
+  - 14 are dropped by decision, counted apart too (`DROPPED`): 11 name an official card (Cube of Meat,
+    The Bloat, Pills!, Mom!…), 3 a word in a card's name (Bomb Bum, Key Master, Bobby Bomb).
+  - 7 are left: souls with an ability ("while you control this soul", Delirium ×2), "they" in a roll the
+    active player makes from a room (Challenge Room: not needed), and rules of one card (Conjoined Twin,
+    Social Goals, Greed Butt, Shopkeeper).
+- **Official cards rebuilt** (`src/tests/catalogueRebuilt.ts`): 26 official cards whose abilities are built
+  from catalogue trees. These are the cards of the 18 leaves the audit first saw do nothing, and the cards
+  built with the timed effects and the cards that become items. With `CATALOGUE_REBUILT=1` (preloaded by
+  `setupEnv.ts`) these cards get the catalogue's text instead of the official one, and their own tests run
+  on it: `CATALOGUE_REBUILT=1 bun test $(bun scripts/catalogueRebuiltTests.ts)`, 735 tests in 22 files,
+  all passing. Three Dollar Bill runs with "4-5:", the canonical text.
 - To do with the card maker (M7): copy `effectCatalogue.ts` and `effectCatalogueLeaves.ts` to
   `front-astro/src/shared/`, as `customCards.ts` was. Effect text in other languages is M8.
 
@@ -633,7 +677,7 @@ Option A in detail:
 | M3 ✅ | Validation | Conversion to engine JSON, dry-run parse in a throwaway game, box count, official names (§3.2) | M2 |
 | M4 ✅ | Upload flow | HTTP upload, socket messages, room service, image relay, lobby panel, catalogue viewer, `custom-set` tool (§2.3) | M2, M3 |
 | M5 | Reload | Hash and card JSON in logs, ask for the set on reload, or play without images (§2.4) | M4 |
-| M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 95.7% of official abilities can be built (§4) | M3 |
+| M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 97.2% of official abilities can be built, 26 official cards rebuilt and tested (§4) | M3 |
 | M7 | Card maker | Form, effect builder, boxes editor, import/export, validation | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
 | M9 | Bots + fuzzing | | M4, M6 |

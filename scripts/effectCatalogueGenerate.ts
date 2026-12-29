@@ -36,6 +36,8 @@ const KIND_OVERRIDES: Record<string, "static" | "action"> = {
     "this item can be attacked": "static",
     "x [atk]": "static",
     "x [hp]": "static",
+    // The ability of the item Pills! becomes ("This becomes an item with "…""): its only use is in a loot card's text.
+    "prevent the first x damage you would take each turn": "static",
 };
 
 /**

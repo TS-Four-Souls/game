@@ -4,32 +4,15 @@
  * official text (case, dice symbols, "+" before numbers, spacing and layout aside: a line break after a cost, a period
  * at the end of a line).
  *
- *   bun scripts/effectCatalogueCoverage.ts [--list]     --list: print each ability that can't be built, with why
+ *   bun scripts/effectCatalogueCoverage.ts [--list] [--trees=slug,…]
+ *     --list: print each ability that can't be built, with why; --trees: the tree that builds each ability of these cards
  */
 import { readdirSync, readFileSync } from "fs";
+import { layoutFree, normalize } from "./effectCatalogueText";
 import {
-    ALL_LEAVES as LEAVES, cardKind, COSTS, renderAbility, TRIGGERS, validateAbility, validateCard,
+    ALL_LEAVES as LEAVES, cardKind, CONDITIONS, COSTS, renderAbility, TRIGGERS, validateAbility, validateCard,
     type AbilityNode, type CardKind, type Chosen, type EffectNode, type Leaf,
 } from "../src/shared/effectCatalogue";
-
-function normalize(text: string): string {
-    return text.toLowerCase()
-        .replace(/\[(tap|paid|curse) effect\] /g, "")
-        .replaceAll("!", "")
-        .replace(/[❶➀]/g, "1").replace(/[❷➁]/g, "2").replace(/[❸➂]/g, "3").replace(/[❹➃]/g, "4").replace(/[❺➄]/g, "5").replace(/[❻➅]/g, "6")
-        .replace(/\+(?=\d)/g, "")
-        .replace(/[’]/g, "'")
-        .replace(/[ \t]+/g, " ")
-        .replace(/ *\n */g, "\n")
-        .replace(/ +([.,:])/g, "$1")
-        .trim()
-        .replace(/\.$/, "");
-}
-
-/** The same text but for layout: a line break after a cost's ":", a period at the end of a roll's or option's line. */
-function layoutFree(text: string): string {
-    return normalize(text).replace(/:\n/g, ": ").replace(/\.(?=\n)/g, "");
-}
 
 /* Matching texts with numbers */
 
@@ -67,7 +50,7 @@ function matchStatics(text: string): AbilityNode[] {
 const LIMIT = 40;
 
 /** A leaf, or leaves one after the other, the last maybe two joined another way (as the validator allows). */
-const isLine = (n: EffectNode): boolean => n.kind === "leaf" || (n.kind === "sequence" && n.parts.every((p, i) => p.kind === "leaf" || (i === n.parts.length - 1 && isLine(p))));
+const isLine = (n: EffectNode): boolean => n.kind === "leaf" || n.kind === "becomesItem" || (n.kind === "sequence" && n.parts.every((p, i) => p.kind === "leaf" || (i === n.parts.length - 1 && isLine(p))));
 
 /** The readings of an option or a roll's result: a leaf, or leaves one after the other (what the validator allows there). */
 function readLine(text: string, depth: number): EffectNode[] {
@@ -95,7 +78,12 @@ function readEffect(text: string, depth = 0): EffectNode[] {
     for (const [prefix, by] of [["roll-\n", undefined], ["the active player rolls-\n", "activePlayer"], [times?.[0] ?? "-", undefined]] as const) {
         if (!t.startsWith(prefix)) continue;
         const n = prefix === times?.[0] ? num(times[1]!) : undefined;
-        const lines = t.slice(prefix.length).split("\n").map(line => /^(\d)(?:-(\d))?: (.*)$/.exec(line.trim()));
+        // "5-6: This becomes an item with "…"\nGain it.": the last line is the result's (Pills!).
+        const texts: string[] = [];
+        for (const line of t.slice(prefix.length).split("\n"))
+            if (texts.length > 0 && /becomes an item with "[^"]*"$/.test(texts.at(-1)!) && /^gain it\.?$/.test(line.trim())) texts[texts.length - 1] += `\n${line}`;
+            else texts.push(line);
+        const lines = texts.map(line => /^(\d)(?:-(\d))?: ([\s\S]*)$/.exec(line.trim()));
         if (!lines.every(Boolean)) continue;
         const readings = lines.map(m => readLine(m![3]!.replace(/\.$/, ""), depth));
         for (const picked of product(readings))
@@ -110,6 +98,25 @@ function readEffect(text: string, depth = 0): EffectNode[] {
         const rest = t.slice(prefix.length);
         more(readEffect(rest, depth + 1).map(effect => ({ kind: "choose", who, link, effect })));
         if (rest.startsWith("they ")) more(matchLeaves(rest.slice(5).replace(/\bthey\b/g, "you")).map(effect => ({ kind: "choose", who, link, effect, they: true })));
+    }
+    // Texts that take all that follows them.
+    for (const [prefix, played] of [["at the end of the turn, ", false], ["at the end of the turn this was played, ", true]] as const)
+        if (t.startsWith(prefix)) more(readEffect(t.slice(prefix.length), depth + 1).map(effect => ({ kind: "atEndOfTurn", ...(played ? { played } : {}), effect })));
+    const till = /^till end of turn, each time a player rolls an attack roll of (\d) or (\d), /.exec(t);
+    if (till) more(readEffect(t.slice(till[0].length), depth + 1).map(effect => ({ kind: "tillEndOfTurn", n: [num(till[1]!), num(till[2]!)], effect })));
+    for (const c of CONDITIONS)
+        if (t.startsWith(c.text)) more(readEffect(t.slice(c.text.length), depth + 1).map(effect => ({ kind: "condition", id: c.id, effect })));
+    // "This becomes an item with "…"", worded for a loot card, an event or a monster.
+    const item = /^(this|it) becomes an item with "([^"]*)"([\s\S]*)$/.exec(t);
+    if (item) {
+        const [, pronoun, ability, tail] = item;
+        const tails: [string, "loot" | "event" | "monster", boolean][] = [
+            ["\ngain it", "loot", false], [" and loses all other abilities. gain it", "event", false],
+            [" and loses all other abilities. the active player gains it", "monster", false], [" and loses all other abilities. the active player gains this", "monster", true],
+        ];
+        for (const [wording, card, it] of tails)
+            if (tail === wording && (pronoun === "it") === it)
+                more(readAbility(ability!, card === "loot" ? "trinket" : "item").map(a => ({ kind: "becomesItem", card, ability: a, ...(it ? { it } : {}) })));
     }
     for (const [sep, link] of [[". if you do, ", "ifYouDo"], [". otherwise, ", "otherwise"]] as const) {
         const i = t.indexOf(sep);
@@ -194,9 +201,16 @@ const WORDING_VARIANTS: [string, string][] = [
 ];
 const wordingVariant = (text: string): string | undefined => WORDING_VARIANTS.find(([part]) => normalize(text).includes(part))?.[1];
 
+/** Official abilities the catalogue leaves out by decision (CUSTOM_CARDS_PLAN.md §4.3): counted apart. */
+const DROPPED: [string, string][] = [
+    ["named ", "names an official card"],
+    ["in its name", "a word in a card's name"],
+];
+const dropped = (text: string): string | undefined => DROPPED.find(([part]) => normalize(text).includes(part))?.[1];
 
-interface Row { slug: string; kind: CardKind; text: string; built: boolean; why?: string }
+interface Row { slug: string; kind: CardKind; text: string; built: boolean; why?: string; tree?: AbilityNode }
 
+const ENTERS_AS_ITEM = normalize(renderAbility({ kind: "entersAsItem" }));
 const dir = "data/cards";
 const rows: Row[] = [];
 for (const file of readdirSync(dir).filter(f => f.endsWith(".json"))) {
@@ -204,14 +218,17 @@ for (const file of readdirSync(dir).filter(f => f.endsWith(".json"))) {
     if (card.type === "bsoul") continue; // custom cards don't have bonus souls
     const kind = cardKind({ type: card.type === "eternal" || card.type === "character" ? "treasure" : card.type, subtype: card.subtype, trinket: card.trinket });
     const abilities: string[] = card.effectOutcome ?? [];
-    const cardRows = abilities.map((text): Row & { tree?: AbilityNode } => {
+    // An event that becomes an item as it enters play (Golden Idol): its other abilities are the item's (abilityKind).
+    const entersAsItem = kind === "event" && abilities.some(text => normalize(text) === ENTERS_AS_ITEM);
+    const cardRows = abilities.map((text): Row => {
         // A curse's first line is its curse, read as a passive ability of the player it curses.
-        const trees = readAbility(text, kind);
-        const valid = trees.filter(tree => validateAbility(tree, kind).length === 0);
+        const own = entersAsItem && normalize(text) !== ENTERS_AS_ITEM ? "item" : kind;
+        const trees = entersAsItem && own === kind ? [{ kind: "entersAsItem" } as AbilityNode] : readAbility(text, own);
+        const valid = trees.filter(tree => validateAbility(tree, own).length === 0);
         const exact = valid.find(tree => layoutFree(renderAbility(tree)) === layoutFree(text));
         const why = exact ? undefined
             : trees.length === 0 ? "no reading in catalogue blocks"
-            : valid.length === 0 ? `refused: ${[...new Set(trees.flatMap(t => validateAbility(t, kind).map(x => x.message)))].slice(0, 2).join(" / ")}`
+            : valid.length === 0 ? `refused: ${[...new Set(trees.flatMap(t => validateAbility(t, own).map(x => x.message)))].slice(0, 2).join(" / ")}`
             : `renders differently: ${JSON.stringify(renderAbility(valid[0]!)).slice(0, 120)}`;
         return { slug: card.slug, kind, text, built: exact !== undefined, why, tree: exact };
     });
@@ -222,7 +239,7 @@ for (const file of readdirSync(dir).filter(f => f.endsWith(".json"))) {
         row.built = false;
         row.why = `refused by the card: ${issue.message}`;
     }
-    for (const { tree, ...row } of cardRows) { void tree; rows.push(row); }
+    rows.push(...cardRows);
 }
 
 const byKind = new Map<CardKind, [number, number]>();
@@ -234,9 +251,16 @@ const built = rows.filter(r => r.built).length;
 console.log(`${built} of ${rows.length} official abilities can be built (the same text but for layout, ${(100 * built / rows.length).toFixed(1)}%)`);
 for (const [kind, [b, t]] of [...byKind].sort()) console.log(`  ${kind.padEnd(8)} ${b}/${t}`);
 const reasons = new Map<string, number>();
-for (const r of rows) if (!r.built) { const k = wordingVariant(r.text) ? "official typo or punctuation" : r.why!.replace(/:.*/, ""); reasons.set(k, (reasons.get(k) ?? 0) + 1); }
+const apart = (r: Row): string | undefined => wordingVariant(r.text) ? "official typo or punctuation" : dropped(r.text) ? "dropped by decision" : undefined;
+for (const r of rows) if (!r.built) { const k = apart(r) ?? r.why!.replace(/:.*/, ""); reasons.set(k, (reasons.get(k) ?? 0) + 1); }
 console.log("Not built:", Object.fromEntries(reasons));
 const variants = rows.filter(r => !r.built && wordingVariant(r.text)).length;
 console.log(`Without the official typos and punctuation variants: ${built} of ${rows.length - variants} (${(100 * built / (rows.length - variants)).toFixed(1)}%)`);
+const decided = rows.filter(r => !r.built && apart(r)).length;
+console.log(`Without them and the abilities dropped by decision: ${built} of ${rows.length - decided} (${(100 * built / (rows.length - decided)).toFixed(1)}%)`);
 if (process.argv.includes("--list"))
-    for (const r of rows.filter(r => !r.built)) console.log(`${r.slug} [${r.kind}] ${JSON.stringify(r.text).slice(0, 140)}\n    ${wordingVariant(r.text) ?? r.why}`);
+    for (const r of rows.filter(r => !r.built)) console.log(`${r.slug} [${r.kind}] ${JSON.stringify(r.text).slice(0, 140)}\n    ${wordingVariant(r.text) ?? (dropped(r.text) ? `dropped: ${dropped(r.text)}` : r.why)}`);
+// --trees=slug,slug: the tree that builds each ability of these cards (null where none does).
+const treesOf = process.argv.find(a => a.startsWith("--trees="))?.slice("--trees=".length).split(",");
+if (treesOf)
+    for (const slug of treesOf) console.log(slug, JSON.stringify(rows.filter(r => r.slug === slug).map(r => r.built ? r.tree : null)));

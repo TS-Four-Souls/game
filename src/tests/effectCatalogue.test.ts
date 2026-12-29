@@ -7,13 +7,16 @@ import type { Game } from "@/models/game";
 import { DiceRoll, EffectOnStack } from "@/models/stackElement";
 import type { CustomCard } from "@/shared/customCards";
 import {
-    CARD_ABILITIES, CARD_FAMILY, ALL_LEAVES, CHOICE_LEAVES, COSTS, getLeaf, NOT_OFFERED, REFERS_BACK, getTrigger, LEAVES, ONLY_AFTER, renderAbility, renderEffect, TRIGGERS, validateAbility, validateCard,
+    abilityKind, CARD_ABILITIES, CARD_FAMILY, cardKind, ALL_LEAVES, CHOICE_LEAVES, COSTS, getLeaf, NOT_OFFERED, REFERS_BACK, getTrigger, LEAVES, ONLY_AFTER, renderAbility, renderEffect, TRIGGERS, validateAbility, validateCard,
     type AbilityNode, type CardKind, type Chosen, type EffectNode, type Leaf, type Referent,
 } from "@/shared/effectCatalogue";
 import { LEFT_OUT } from "@/shared/effectCatalogueLeaves";
 import { catalogueLabels } from "../../scripts/effectAudit";
 import { chooseTargets, makeWorld, runEffect, VARIANTS, type RunResult, type Variant, type World } from "../../scripts/effectAuditWorld";
 import { playUntilTurnOf } from "./testHelpers";
+import { REBUILT } from "./catalogueRebuilt";
+import { layoutFree } from "../../scripts/effectCatalogueText";
+import { BASE_CARDS } from "@/models/handlers/cardHandler";
 
 // The effect catalogue (CUSTOM_CARDS_PLAN.md §4, src/shared/effectCatalogue.ts): what the card maker offers must parse
 // and run. The leaves themselves were run from each kind of card by scripts/effectCatalogue.ts (audit); here, the
@@ -380,7 +383,8 @@ function runnerOf(kind: CardKind, ability: AbilityNode): { text: string; mode: "
         case "paid": return { text: effectText(ability.effect), mode: "select", variant: named(kind === "loot" ? "loot" : kind === "room" ? "room" : "item") };
         case "play": return { text: effectText(ability.effect), mode: "select", variant: named("loot") };
         case "event": return { text: effectText(ability.effect), mode: "resolve", variant: named("event") };
-        case "static": return null;
+        case "static":
+        case "entersAsItem": return null;
         case "level": return runnerOf(kind, ability.ability);
         case "trigger": {
             const t = getTrigger(ability.id)!;
@@ -482,15 +486,35 @@ describe("Random abilities", () => {
     const rolledByActivePlayer = actions.filter(l => l.works.split(" ").includes("ma"));
     const leafOf = (r: () => number, pool = actions): EffectNode => { const l = pick(r, pool); return { kind: "leaf", id: l.id, n: numbers(r, l.slots) }; };
     const linkOf = (r: () => number) => r() < 0.5 ? "then" as const : "period" as const;
-    /** A line of "choose one-" or a roll: an effect, sometimes two one after the other. */
-    /** A line of "choose one-" or a roll: an effect, sometimes two or three one after the other. */
-    const lineOf = (r: () => number): EffectNode => r() < 0.75 ? leafOf(r) : sequenceOf(r);
+    /** A line of "choose one-" or a roll: an effect, sometimes two or three one after the other, or this card becoming an item. */
+    const lineOf = (r: () => number): EffectNode => { const x = r(); return x < 0.72 ? leafOf(r) : x < 0.97 ? sequenceOf(r) : becomesItemOf(r); };
+    /** "At the end of the turn, A", "till end of turn, each time …, A", "if a non-active player died, A": all that follows. */
+    function heldOf(r: () => number): EffectNode {
+        const effect = r() < 0.7 ? leafOf(r) : sequenceOf(r);
+        const x = r();
+        if (x < 0.4) return { kind: "atEndOfTurn", ...(r() < 0.3 ? { played: true } : {}), effect };
+        if (x < 0.7) { const a = 1 + Math.floor(r() * 5); return { kind: "tillEndOfTurn", n: [a, a + 1 + Math.floor(r() * (6 - a))], effect }; }
+        return { kind: "condition", id: "a-non-active-player-died", effect };
+    }
+    /** "This becomes an item with "…"", with a lasting ability, a trigger, a ↷ or a $ ability. */
+    function becomesItemOf(r: () => number): EffectNode {
+        const s = pick(r, statics);
+        const ability: AbilityNode = pick(r, [
+            { kind: "static", id: s.id, n: numbers(r, s.slots) },
+            { kind: "trigger", id: pick(r, TRIGGERS).id, effect: leafOf(r) },
+            { kind: "tap", effect: leafOf(r) },
+            { kind: "paid", cost: { id: "pay-coins", n: [1] }, effect: leafOf(r) },
+        ] as AbilityNode[]);
+        if (ability.kind === "trigger") ability.n = getTrigger(ability.id)!.slots?.map(([min]) => min);
+        const card = pick(r, ["loot", "event", "monster"] as const);
+        return { kind: "becomesItem", card, ability, ...(card === "monster" && r() < 0.3 ? { it: true } : {}) };
+    }
     /** Effects one after the other: "A, then B", "A. B", "A and B"; the last sometimes two joined another way ("A. B, then C"). */
     function sequenceOf(r: () => number): EffectNode {
         const outer = r() < 0.2 ? "and" as const : linkOf(r);
         if (outer === "and") return { kind: "sequence", link: "and", parts: [leafOf(r), leafOf(r)] };
         const inner = r() < 0.3 ? "and" as const : outer === "then" ? "period" as const : "then" as const;
-        const last: EffectNode = r() < 0.3 ? { kind: "sequence", link: inner, parts: [leafOf(r), leafOf(r)] } : leafOf(r);
+        const last: EffectNode = r() < 0.3 ? { kind: "sequence", link: inner, parts: [leafOf(r), leafOf(r)] } : r() < 0.15 ? heldOf(r) : leafOf(r);
         return { kind: "sequence", link: outer, parts: [leafOf(r), last] };
     }
     function effectOf(r: () => number): EffectNode {
@@ -513,6 +537,8 @@ describe("Random abilities", () => {
                 ? { kind: "conditional", link: "ifYouDo", first: leafOf(r), second }
                 : { kind: "conditional", link: "otherwise", first: { kind: "youMay", effect: leafOf(r) }, second };
         }
+        if (x < 0.9) return heldOf(r);
+        if (x < 0.93) return becomesItemOf(r);
         const who = pick(r, ["player", "anotherPlayer", "playerOrMonster"] as const);
         const link = who === "anotherPlayer" ? "period" : pick(r, ["then", "period"] as const);
         // Sometimes done by the chosen player: "Choose another player. They gain 5¢."
@@ -538,6 +564,7 @@ describe("Random abilities", () => {
                 const ability = abilityOf(r, kind);
                 return ability.kind === "static" || ability.kind === "trigger" ? { kind: "level", level: 1 + Math.floor(r() * 10), ability } : ability;
             }
+            case "entersAsItem": return { kind: "entersAsItem" };
         }
     }
 
@@ -801,10 +828,252 @@ describe("Validation", () => {
         expect(issues({ kind: "trigger", id: "enters-play", effect: leaf("expand-monster-slots-by-x", [1]) }, "monster")).toEqual([]);
     });
 
+    /** Puts a custom item with `text` in p1's play area and activates its ↷ ability. */
+    async function activated(w: World, text: string): Promise<{ item: ItemCard; t: Trace }> {
+        const item = makeCard(w.game, "item", [text]) as ItemCard;
+        const t = trace(w.game, item);
+        w.game.cardHandler.addInPlay(w.p1, item);
+        // Its targets chosen on activation: the first of each.
+        await w.game.actions.activateItemAtIndex(w.p1, w.p1.inPlay.indexOf(item), chooseTargets(item.getEffectTarget("tap"), w.p1, item) ?? []);
+        await drain(w.game);
+        return { item, t };
+    }
+    const gain = (n: number) => leaf("gain-xc", [n]);
+
+    it("has an item's ↷ ability make something happen at the end of the turn, once (Plan C)", async () => {
+        const ability: AbilityNode = { kind: "tap", effect: { kind: "atEndOfTurn", effect: gain(3) } };
+        expect(issues(ability)).toEqual([]);
+        expect(renderAbility(ability)).toBe("[Tap Effect] At the end of the turn, gain 3¢.");
+        const w = await makeWorld();
+        const { t } = await activated(w, renderAbility(ability));
+        expect(t.gained.get(w.p1) ?? 0).toBe(0);
+        await playUntilTurnOf(w.game, w.p2);
+        expect(t.gained.get(w.p1)).toBe(3);
+        await playUntilTurnOf(w.game, w.p3);
+        expect(t.gained.get(w.p1)).toBe(3);
+    });
+
+    it("has a loot card make something happen at the end of the turn it was played (Murder)", async () => {
+        const ability: AbilityNode = { kind: "play", effect: { kind: "atEndOfTurn", played: true, effect: gain(3) } };
+        expect(issues(ability, "loot")).toEqual([]);
+        expect(renderAbility(ability)).toBe("At the end of the turn this was played, gain 3¢.");
+        const w = await makeWorld();
+        const loot = makeCard(w.game, "loot", [renderAbility(ability)]) as LootCard;
+        const t = trace(w.game, loot);
+        w.game.cardHandler.addCardToHand(w.p1, loot);
+        await w.game.actions.playCard(w.p1, w.p1.hand.cards.indexOf(loot), []);
+        await drain(w.game);
+        expect(t.gained.get(w.p1) ?? 0).toBe(0);
+        await playUntilTurnOf(w.game, w.p2);
+        expect(t.gained.get(w.p1)).toBe(3);
+    });
+
+    it("has an effect happen each time a player rolls an attack roll of two results, till end of turn (Lemon Mishap)", async () => {
+        const ability: AbilityNode = { kind: "tap", effect: { kind: "tillEndOfTurn", n: [3, 4], effect: gain(1) } };
+        expect(issues(ability)).toEqual([]);
+        expect(renderAbility(ability)).toBe("[Tap Effect] Till end of turn, each time a player rolls an attack roll of 3 or 4, gain 1¢.");
+        const w = await makeWorld();
+        const { t } = await activated(w, renderAbility(ability));
+        await attack(w, w.game.monsters[0]!, 4);
+        expect(t.gained.get(w.p1)).toBe(1);
+        w.game.entityHandler.endCombat();
+        await playUntilTurnOf(w.game, w.p2);
+        await playUntilTurnOf(w.game, w.p1);
+        await attack(w, w.game.monsters[0]!, 4);
+        expect(t.gained.get(w.p1)).toBe(1);
+    });
+
+    it("has an effect happen only if a non-active player died (Murder)", async () => {
+        const ability: AbilityNode = { kind: "tap", effect: { kind: "condition", id: "a-non-active-player-died", effect: gain(2) } };
+        expect(issues(ability)).toEqual([]);
+        expect(renderAbility(ability)).toBe("[Tap Effect] If a non-active player died, gain 2¢.");
+        const w = await makeWorld();
+        const { item, t } = await activated(w, renderAbility(ability));
+        expect(t.gained.get(w.p1) ?? 0).toBe(0);
+        w.game.entityHandler.kill(w.p1, w.p2, src(w.p1));
+        await drain(w.game);
+        item.charged = true;
+        await w.game.actions.activateItemAtIndex(w.p1, w.p1.inPlay.indexOf(item));
+        await drain(w.game);
+        expect(t.gained.get(w.p1)).toBe(2);
+    });
+
+    it("reads \"kill …\" followed by another effect, as Plan C has it", async () => {
+        const planC: AbilityNode = { kind: "tap", effect: { kind: "conditional", link: "ifYouDo", first: leaf("destroy-this"), second: { kind: "sequence", link: "period", parts: [
+            leaf("kill-a-monster"), { kind: "atEndOfTurn", effect: leaf("kill-all-players") }] } } };
+        await builds("item", planC, "[Tap Effect] Destroy this. If you do, kill a monster. At the end of the turn, kill all players.");
+        const killThen: AbilityNode = { kind: "tap", effect: { kind: "sequence", link: "then", parts: [leaf("kill-a-monster"), gain(1)] } };
+        await builds("item", killThen, "[Tap Effect] Kill a monster, then gain 1¢.");
+        // Both happen: the monster dies and 1¢ is gained.
+        const w = await makeWorld();
+        const before = [...w.game.monsters];
+        const { t } = await activated(w, renderAbility(killThen));
+        expect(before.some(m => m.isDead || !w.game.monsters.includes(m))).toBe(true);
+        expect(t.gained.get(w.p1)).toBe(1);
+        // "Kill a monster and gain 1¢" is read as one kill.
+        expect(issues({ kind: "tap", effect: { kind: "sequence", link: "and", parts: [leaf("kill-a-monster"), gain(1)] } })).toContain("Can't be followed by \"and\": join with \", then\" or a period.");
+    });
+
+    it("puts what chooses up to a number of targets last in its sentence", async () => {
+        const upTo: EffectNode = { kind: "leaf", id: "deal-x-damage-to-up-to-x-monsters-or-players", n: [1, 2] };
+        const message = "Its number of targets is up to you, so it would take those of what follows: put it last, or join with a period.";
+        for (const link of ["then", "and"] as const)
+            expect(issues({ kind: "tap", effect: { kind: "sequence", link, parts: [upTo, leaf("kill-a-monster")] } })).toContain(message);
+        // After a period, what follows chooses its targets as it resolves; before it, the earlier target is read first.
+        const period: AbilityNode = { kind: "tap", effect: { kind: "sequence", link: "period", parts: [upTo, leaf("kill-a-monster")] } };
+        await builds("item", period, "[Tap Effect] Deal 1 damage to up to 2 monsters or players. Kill a monster.");
+        const after: AbilityNode = { kind: "tap", effect: { kind: "sequence", link: "then", parts: [leaf("kill-a-monster"), upTo] } };
+        await builds("item", after, "[Tap Effect] Kill a monster, then deal 1 damage to up to 2 monsters or players.");
+    });
+
+    it("leaves the targets chosen on activation to what follows an effect that chooses as it resolves", async () => {
+        // "Reroll any number of items you control" took the dice roll chosen for "add 2 to a dice roll" (rerollItemEffect).
+        await builds("item", { kind: "tap", effect: { kind: "sequence", link: "then", parts: [leaf("reroll-any-number-of-items-you-control"), leaf("add-x-to-a-dice-roll", [2])] } },
+            "[Tap Effect] Reroll any number of items you control, then add 2 to a dice roll.");
+        await builds("item", { kind: "tap", effect: { kind: "sequence", link: "and", parts: [leaf("reroll-any-number-of-items-you-control"), leaf("kill-a-monster")] } },
+            "[Tap Effect] Reroll any number of items you control and kill a monster.");
+    });
+
+    it("refuses what happens later where the parser wouldn't read it", async () => {
+        const later = (effect: EffectNode): EffectNode => ({ kind: "atEndOfTurn", effect });
+        expect(issues({ kind: "tap", effect: { kind: "sequence", link: "period", parts: [later(gain(1)), gain(2)] } })).toContain("Takes all that follows it: put it last.");
+        expect(issues({ kind: "trigger", id: "end-of-your-turn", effect: later(gain(1)) })).toContain("A delayed effect: only in an ability that is activated or played.");
+        expect(issues({ kind: "event", effect: later(gain(1)) }, "event")).toContain("Only on an item or a loot card.");
+        expect(issues({ kind: "tap", effect: { kind: "atEndOfTurn", played: true, effect: gain(1) } })).toContain("\"The turn this was played\": only on a loot card.");
+        expect(issues({ kind: "tap", effect: { kind: "tillEndOfTurn", n: [4, 2], effect: gain(1) } })).toContain("Two results, the lower first.");
+        expect(issues({ kind: "tap", effect: { kind: "youMay", effect: later(gain(1)) } })).toContain("Doesn't read after \"you may\" or \"they\".");
+        expect(issues({ kind: "tap", effect: { kind: "roll", results: [{ from: 1, to: 6, effect: later(gain(1)) }] } })).toContain("Can't be an option or a roll's result.");
+        // "A. At the end of the turn, B, then C": the parser splits at ", then" first, C would happen now. After ", then" or
+        // "if you do", the rest is read as a text of its own.
+        const thenInside = later({ kind: "sequence", link: "then", parts: [leaf("loot-x", [1]), gain(1)] });
+        expect(issues({ kind: "tap", effect: { kind: "sequence", link: "period", parts: [gain(2), thenInside] } })).toContain("After a period, what happens at the end of the turn can't say \", then\": use a period.");
+        await builds("item", { kind: "tap", effect: { kind: "sequence", link: "then", parts: [gain(2), thenInside] } }, "[Tap Effect] Gain 2¢, then at the end of the turn, loot 1, then gain 1¢.");
+        await builds("item", { kind: "tap", effect: { kind: "conditional", link: "ifYouDo", first: leaf("destroy-this"), second: thenInside } },
+            "[Tap Effect] Destroy this. If you do, at the end of the turn, loot 1, then gain 1¢.");
+        // "If a non-active player died" fits a trigger too.
+        await builds("item", { kind: "trigger", id: "end-of-your-turn", effect: { kind: "condition", id: "a-non-active-player-died", effect: gain(1) } },
+            "At the end of your turn, if a non-active player died, gain 1¢.");
+    });
+
+    it("has a card become an item with an ability, as Pills!, Brea in Distress and Balrog do", async () => {
+        const plus: AbilityNode = { kind: "static", id: "x-atk", n: [1] };
+        const tap: AbilityNode = { kind: "tap", effect: gain(2) };
+        const paid: AbilityNode = { kind: "paid", cost: { id: "pay-coins", n: [1] }, effect: leaf("loot-x", [1]) };
+        const pills: AbilityNode = { kind: "play", effect: { kind: "becomesItem", card: "loot", ability: plus } };
+        const balrog: AbilityNode = { kind: "trigger", id: "this-dies", effect: { kind: "becomesItem", card: "monster", ability: tap } };
+        const brea: AbilityNode = { kind: "event", effect: { kind: "roll", results: [{ from: 1, to: 3, effect: gain(1) }, { from: 4, to: 6, effect: { kind: "becomesItem", card: "event", ability: paid } }] } };
+        await builds("loot", pills, "This becomes an item with \"+1 [atk].\"\nGain it.");
+        await builds("monster", balrog, "When this dies, this becomes an item with \"[Tap Effect] Gain 2¢.\" and loses all other abilities. The active player gains it.");
+        await builds("event", brea, "Roll-\n1-3: Gain 1¢.\n4-6: This becomes an item with \"[Paid Effect] Pay 1¢: Loot 1.\" and loses all other abilities. Gain it.");
+        const itemOf = (w: World, card: Card) => w.p1.inPlay.find(c => c.standsFor === card) as ItemCard;
+        // The loot card is a trinket of the player who played it.
+        {
+            const w = await makeWorld();
+            const card = makeCard(w.game, "loot", [renderAbility(pills)]) as LootCard;
+            w.game.cardHandler.addCardToHand(w.p1, card);
+            const atk = w.p1.attackPoints;
+            await w.game.actions.playCard(w.p1, w.p1.hand.cards.indexOf(card), []);
+            await drain(w.game);
+            expect(w.p1.inPlay).toContain(card);
+            expect(w.p1.attackPoints).toBe(atk + 1);
+        }
+        // The monster, as it dies, is an item of the active player, with its ↷ ability.
+        {
+            const w = await makeWorld();
+            const card = makeCard(w.game, "monster", [renderAbility(balrog)]) as MonsterCard;
+            w.game.encounters.forceSetMonsterAtSlot(0, card);
+            w.game.entityHandler.kill(w.p1, w.game.monsters.find(m => m.card === card)!, src(w.p1));
+            await drain(w.game);
+            const item = itemOf(w, card);
+            expect(item).toBeDefined();
+            const coins = w.p1.coins;
+            await w.game.actions.activateItemAtIndex(w.p1, w.p1.inPlay.indexOf(item));
+            await drain(w.game);
+            expect(w.p1.coins).toBe(coins + 2);
+        }
+        // The event, on a 4-6, is an item of the active player, with its $ ability.
+        {
+            const w = await makeWorld();
+            const card = makeCard(w.game, "event", [renderAbility(brea)]) as MonsterCard;
+            rolls(w.game, 5);
+            w.game.encounters.forceSetMonsterAtSlot(0, card);
+            await drain(w.game);
+            const item = itemOf(w, card);
+            expect(item).toBeDefined();
+            const hand = w.p1.hand.cards.length;
+            const id = item.activeEffectList.find(e => e.index !== "tap")!.index;
+            await w.game.actions.activateItemAtIndex(w.p1, w.p1.inPlay.indexOf(item), chooseTargets(item.getEffectTarget(id as number), w.p1, item)!, id);
+            await drain(w.game);
+            expect(w.p1.hand.cards.length).toBe(hand + 1);
+        }
+        // Where it can't be, or not written so.
+        expect(issues({ kind: "tap", effect: { kind: "becomesItem", card: "loot", ability: plus } })[0]).toContain("Only a loot card as it is played");
+        expect(issues({ kind: "trigger", id: "this-takes-damage", effect: { kind: "becomesItem", card: "monster", ability: plus } }, "monster")[0]).toContain("as it dies");
+        expect(issues({ kind: "play", effect: { kind: "becomesItem", card: "event", ability: plus } }, "loot")[0]).toContain("Written for another kind of card");
+        expect(issues({ kind: "play", effect: { kind: "becomesItem", card: "loot", ability: tap } }, "loot")).toContain("A loot card becomes an item with a lasting ability or a trigger.");
+        expect(issues({ kind: "event", effect: { kind: "becomesItem", card: "event", ability: { kind: "tap", cost: { id: "pay-coins", n: [1] }, effect: gain(1) } } }, "event")[0]).toContain("Written on one line");
+        expect(issues({ kind: "event", effect: { kind: "becomesItem", card: "event", ability: { kind: "tap", effect: { kind: "roll", results: [{ from: 1, to: 6, effect: gain(1) }] } } } }, "event"))
+            .toContain("Takes several lines: the item's ability is written on one line.");
+        expect(issues({ kind: "event", effect: { kind: "sequence", link: "period", parts: [gain(1), { kind: "becomesItem", card: "event", ability: plus }] } }, "event")).toContain("The whole effect, or a roll's result.");
+        // An event that becomes an item with an ability has no other: the engine runs only that one.
+        expect(validateCard([{ kind: "event", effect: { kind: "becomesItem", card: "event", ability: plus } }, { kind: "event", effect: gain(1) }], "event").map(i => i.message))
+            .toContain("An event that becomes an item with an ability has no other ability.");
+    });
+
+    it("has an event become an item as it enters play, with the item's abilities, as Golden Idol does", async () => {
+        const idol: AbilityNode[] = [{ kind: "entersAsItem" }, { kind: "tap", effect: gain(2) }, { kind: "static", id: "x-hp", n: [1] }];
+        expect(validateCard(idol, "event")).toEqual([]);
+        for (const a of idol) expect(validateAbility(a, abilityKind(idol, "event", a))).toEqual([]);
+        expect(abilityKind(idol, "event", idol[1]!)).toBe("item");
+        expect(renderAbility(idol[0]!)).toBe("When this enters play, it becomes an item. The active player gains it.");
+        const w = await makeWorld();
+        const card = makeCard(w.game, "event", idol.map(renderAbility)) as MonsterCard;
+        const hp = w.p1.healthPoints;
+        w.game.encounters.forceSetMonsterAtSlot(0, card);
+        await drain(w.game);
+        const item = w.p1.inPlay.find(c => c.standsFor === card) as ItemCard;
+        expect(item).toBeDefined();
+        expect(w.p1.healthPoints).toBe(hp + 1);
+        const coins = w.p1.coins;
+        await w.game.actions.activateItemAtIndex(w.p1, w.p1.inPlay.indexOf(item));
+        await drain(w.game);
+        expect(w.p1.coins).toBe(coins + 2);
+        // Its other abilities are an item's: not an event's effect; and it has one at least.
+        const withEvent: AbilityNode[] = [{ kind: "entersAsItem" }, { kind: "event", effect: gain(1) }];
+        expect(validateAbility(withEvent[1]!, abilityKind(withEvent, "event", withEvent[1]!)).map(i => i.message)).toContain("An item card can't have this kind of ability.");
+        expect(validateCard([{ kind: "entersAsItem" }], "event").map(i => i.message)).toContain("Give the item it becomes an ability.");
+        expect(validateCard([{ kind: "entersAsItem" }, { kind: "entersAsItem" }, idol[1]!], "event").map(i => i.message)).toContain("The card becomes an item once.");
+        // A monster in a slot would stay there: only an event's.
+        expect(issues({ kind: "trigger", id: "enters-play", effect: leaf("it-becomes-an-item-the-active-player-gains-it") }, "monster")[0]).toContain("Not offered");
+    });
+
     it("every kind of card has the abilities its family allows", () => {
         for (const [kind, abilities] of Object.entries(CARD_ABILITIES))
             expect(abilities.length).toBeGreaterThan(0);
         expect(getLeaf("gain-xc")).toBeDefined();
         expect(getTrigger("this-dies")).toBeDefined();
+    });
+});
+
+describe("Official cards rebuilt with the catalogue (catalogueRebuilt.ts)", () => {
+    // Their own tests run on these texts with CATALOGUE_REBUILT=1 (see catalogueRebuilt.ts).
+    it("each tree is valid on its card, renders the official ability and parses", async () => {
+        const { game } = await makeWorld();
+        const failures: string[] = [];
+        for (const { slug, abilities, typo } of REBUILT) {
+            const json = BASE_CARDS.find(c => c.slug === slug) as unknown as { type: string; subtype?: string; trinket?: boolean; effectOutcome: string[] };
+            const kind = cardKind({ type: (json.type === "eternal" || json.type === "character" ? "treasure" : json.type) as CustomCard["type"], subtype: json.subtype, trinket: json.trinket });
+            const nodes = abilities.filter((a): a is AbilityNode => a !== null);
+            for (const issue of validateCard(nodes, kind)) failures.push(`${slug}: ${issue.message}`);
+            abilities.forEach((a, i) => {
+                if (!a) return;
+                for (const issue of validateAbility(a, abilityKind(nodes, kind, a))) failures.push(`${slug} ${i}: ${issue.message}`);
+                const official = typo ? json.effectOutcome[i]!.replace(typo[0], typo[1]) : json.effectOutcome[i]!;
+                if (layoutFree(renderAbility(a)) !== layoutFree(official)) failures.push(`${slug} ${i}: renders ${JSON.stringify(renderAbility(a))}`);
+            });
+            const error = quiet(() => parseError(game, kind, abilities.map((a, i) => a ? renderAbility(a) : json.effectOutcome[i]!)));
+            if (error) failures.push(`${slug}: ${error.slice(0, 120)}`);
+        }
+        expect(failures).toEqual([]);
     });
 });
