@@ -33,8 +33,8 @@ function heldOf(r: () => number): EffectNode {
     if (x < 0.7) { const a = 1 + Math.floor(r() * 5); return { kind: "tillEndOfTurn", n: [a, a + 1 + Math.floor(r() * (6 - a))], effect }; }
     return { kind: "condition", id: "a-non-active-player-died", effect };
 }
-/** "This becomes an item with "…"", with a lasting ability, a trigger, a ↷ or a $ ability. */
-function becomesItemOf(r: () => number): EffectNode {
+/** "This becomes an item with "…"", with a lasting ability, a trigger, a ↷ or a $ ability: said by that kind of card, or any. */
+export function becomesItemOf(r: () => number, said?: "loot" | "event" | "monster"): EffectNode {
     const s = pick(r, statics);
     const ability: AbilityNode = pick(r, [
         { kind: "static", id: s.id, n: numbers(r, s.slots) },
@@ -43,7 +43,7 @@ function becomesItemOf(r: () => number): EffectNode {
         { kind: "paid", cost: { id: "pay-coins", n: [1] }, effect: leafOf(r) },
     ] as AbilityNode[]);
     if (ability.kind === "trigger") ability.n = getTrigger(ability.id)!.slots?.map(([min]) => min);
-    const card = pick(r, ["loot", "event", "monster"] as const);
+    const card = said ?? pick(r, ["loot", "event", "monster"] as const);
     return { kind: "becomesItem", card, ability, ...(card === "monster" && r() < 0.3 ? { it: true } : {}) };
 }
 /** Effects one after the other: "A, then B", "A. B", "A and B"; the last sometimes two joined another way ("A. B, then C"). */

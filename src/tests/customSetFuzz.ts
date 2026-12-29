@@ -1,0 +1,347 @@
+import { ActionType, Bot, type PlayLootAction, type PurchaseAction, type UseItemAction } from "@/models/bots";
+import type { Card } from "@/models/cards";
+import { applyCustomSetRecords, customManifestHash, validateCustomSet } from "@/models/customSets";
+import type { Player } from "@/models/entities/player";
+import { Game } from "@/models/game";
+import { GameError } from "@/models/GameError";
+import { GameParameters } from "@/models/gameParameters";
+import { TargetBuilder } from "@/models/targetBuilder";
+import { CUSTOM_SLUG_PREFIX, type CustomSetManifest } from "@/shared/customCards";
+import { strictEnglish } from "@/utils/englishMessages";
+import * as helper from "@/utils/gameRequestHelpers";
+import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
+import { jsonLosses, throughJson } from "./loadGame/jsonLoss";
+import { idle, sendRandomRequest } from "./loadGame/simulationHelpers";
+import { CARD_IDS, randomCustomSet } from "./randomCustomSet";
+import { random } from "./randomAbilities";
+import {
+    alwaysChecks, cheatAction, extraAction, quiescentChecks, roundTripChecks, tagListenerCards, temporaryEffectsNow, turnChangeChecks, zonesFingerprint,
+    type Extra, type RoundTripCounts,
+} from "./regressions/fuzzChecks";
+import { allZones } from "./regressions/zones";
+import { randomSelect, randomSelectMultiple, setupTestGame } from "./testHelpers";
+
+/**
+ * Games with a random custom set (randomCustomSet.ts), for the custom set bot games (customSetBotGames.test.ts,
+ * CUSTOM_CARDS_PLAN.md §9). Each seed gives its set and its game, whatever ran before in the process.
+ *
+ * playCustomSetGame: 2 to 4 bots play with every kind of custom card in the decks (a player has the custom character),
+ * rooms and bonus souls, as players would, plus requests the bots never make and cheats. After each step: every player's
+ * state is built and serialized, the stats hold, a refused request changed nothing; whenever nothing is pending: no card
+ * is in two places or lost, no dead monster or player is left; once a turn changed: no card in a deck or a discard pile
+ * still listens, nothing "till end of turn" is left; at the end, every item makes round trips.
+ *
+ * replayCustomSetGame: a game started and played as the server does (requests and prompts), saved now and then and
+ * loaded from its log with its custom set: each player's view and the decks must be the same.
+ */
+
+export interface CustomFuzzOptions {
+    steps: number;
+    rounds: number;
+    /** Probability per step of a request the bots never make (fuzzChecks extraAction). */
+    extra: number;
+    /** Probability per step of a cheat request. */
+    cheats: number;
+    /** Each player's state serialized after every step (else every 10 steps). */
+    serializeEach: boolean;
+    /** The items' round trips once the game is over. */
+    roundTrips: boolean;
+    /** Each action taken, in the result. */
+    trace: boolean;
+}
+
+export const DEFAULT_OPTIONS: CustomFuzzOptions = { steps: 1500, rounds: 12, extra: 0.05, cheats: 0.02, serializeEach: true, roundTrips: true, trace: false };
+
+export interface CustomFuzzResult {
+    problems: string[];
+    steps: number;
+    round: number;
+    /** Custom cards that left their deck, and all of them. */
+    used: number;
+    total: number;
+    won: boolean;
+    trace: string[];
+}
+
+const OFFICIAL_CHARACTERS = ["b2-isaac", "b2-maggy", "b2-cain", "b2-judas", "b2-blue_baby", "b2-eve", "b2-samson", "b2-lazarus", "b2-lilith", "b2-the_forgotten"];
+
+/** The set of that seed, checked as an upload is: its engine cards, or why it is refused. */
+export function customFuzzSet(seed: number): { manifest: CustomSetManifest; cards: ReturnType<typeof validateCustomSet> } {
+    const manifest = randomCustomSet(seed);
+    return { manifest, cards: validateCustomSet(manifest) };
+}
+
+export const playerCountOf = (seed: number) => 2 + (seed % 3);
+
+/** The characters of that seed: one player has the custom character, the others official ones. */
+export function charactersOf(seed: number, manifest: CustomSetManifest): string[] {
+    const r = random(seed * 7 + 3);
+    const pool = [...OFFICIAL_CHARACTERS];
+    const count = playerCountOf(seed);
+    const characters = Array.from({ length: count }, () => pool.splice(Math.floor(r() * pool.length), 1)[0]!);
+    characters[seed % count] = `${CUSTOM_SLUG_PREFIX}${manifest.id}-${CARD_IDS.character}`;
+    return characters;
+}
+
+/** Runs f with Math.random, crypto.randomUUID and console.error the game's own, restored afterwards. */
+async function isolated<T>(game: { random: () => number }, logged: string[], f: () => Promise<T>): Promise<T> {
+    const originalRandom = Math.random;
+    const originalUuid = crypto.randomUUID;
+    const originalError = console.error;
+    let uuid = 0;
+    Math.random = game.random;
+    crypto.randomUUID = (() => `fuzz-${(uuid++).toString(36)}`) as typeof crypto.randomUUID;
+    console.error = (...args: unknown[]) => {
+        logged.push(args.map(a => (a instanceof Error ? `${a.message} <- ${a.stack?.split("\n").filter(l => /^\s+at /.test(l)).slice(0, 5).join(" <- ")}` : String(a))).join(" ").slice(0, 800));
+    };
+    try { return await f(); } finally {
+        Math.random = originalRandom;
+        crypto.randomUUID = originalUuid;
+        console.error = originalError;
+    }
+}
+
+export async function playCustomSetGame(seed: number, options: CustomFuzzOptions = DEFAULT_OPTIONS): Promise<CustomFuzzResult> {
+    const { manifest, cards: result } = customFuzzSet(seed);
+    const empty = { steps: 0, round: 0, used: 0, total: 0, won: false, trace: [] };
+    // What the catalogue accepts, an upload accepts.
+    if (!result.success) return { ...empty, problems: result.issues.map(i => `INVALID SET ${i.cardId} ${i.path}: ${strictEnglish(i.message)}`) };
+
+    const prefix = `${CUSTOM_SLUG_PREFIX}${manifest.id}-`;
+    const playerCount = playerCountOf(seed);
+    const { game } = await setupTestGame({
+        playerCount, randomSeed: `custom-fuzz-${seed}`, customCards: result.cards, rooms: "random", bonusSouls: "random", characters: charactersOf(seed, manifest),
+    });
+    const problems: string[] = [];
+    // Every copy is in the game. Followed as cards from then on: a card can become a copy of another, slug included.
+    const placed = () => [...allZones(game).map(([, c]) => c), ...game.players.map(p => p.character)];
+    const customCards = new Set(placed().filter(c => c.slug.startsWith(prefix)));
+    // The character and its eternal card: the player who has it, and its card in play (their decks keep theirs, as for
+    // official characters). Every other card: its copies.
+    const characterSlug = `${prefix}${CARD_IDS.character}`;
+    const holder = game.players.find(p => p.character.slug === characterSlug);
+    if (holder === undefined) problems.push(`CHARACTER ${characterSlug} has no player`);
+    // A copy has the slug of what it copies: a room makes each item a D6 ("each item has … and eternal").
+    else if (!holder.inPlay.some(c => (c.slug.startsWith(prefix) && c.type === "eternal") || c.isCopyOfAnotherCard)) problems.push(`ETERNAL of ${characterSlug} not in play`);
+    const deckCard = (c: { type: string }) => c.type !== "character" && c.type !== "eternal";
+    const expected = manifest.cards.filter(deckCard).flatMap(c => Array.from({ length: c.count }, () => `${prefix}${c.id}`)).toSorted();
+    const found = [...customCards].filter(deckCard).map(c => c.slug).toSorted();
+    if (JSON.stringify(found) !== JSON.stringify(expected)) {
+        const less = (a: string[], b: string[]) => { const left = [...b]; return a.filter(s => { const i = left.indexOf(s); if (i < 0) return true; left.splice(i, 1); return false; }); };
+        problems.push(`COPIES missing ${less(expected, found).join(", ") || "none"}; extra ${less(found, expected).join(", ") || "none"}`);
+    }
+    const isCustom = (c: Card) => customCards.has(c);
+    game.select = randomSelect;
+    game.selectMultiple = randomSelectMultiple;
+
+    // The custom cards come first: each player has 2 custom loot cards and a custom item, the rest is on top of the decks.
+    type AnyDeck = { getCard(filter: (c: Card) => boolean): Card | undefined; addTopPosition(c: Card): void };
+    const decks = game.decks as unknown as Record<string, AnyDeck | undefined>;
+    for (const player of game.players) {
+        for (let i = 0; i < 2; i++) { const c = decks.loot!.getCard(isCustom); if (c) game.cardHandler.addCardToHand(player, c as never); }
+        const item = decks.treasure!.getCard(isCustom);
+        if (item) game.cardHandler.addInPlay(player, item as never);
+    }
+    for (const deck of [decks.loot, decks.treasure, decks.monster, decks.room]) {
+        if (deck === undefined) continue;
+        const custom: Card[] = [];
+        let c: Card | undefined;
+        while ((c = deck.getCard(isCustom))) custom.push(c);
+        for (const card of custom.sort(() => game.random() - 0.5)) deck.addTopPosition(card);
+    }
+    const missing = [...customCards].filter(c => !placed().includes(c));
+    if (missing.length > 0) problems.push(`LOST before the game: ${missing.map(c => c.slug).join(", ")}`);
+
+    const logged: string[] = [];
+    const trace: string[] = [];
+    const listenerCard = tagListenerCards();
+    const counts: RoundTripCounts = { done: 0, inconclusive: 0 };
+    let step = 0;
+    let lastAction = "";
+    await isolated(game, logged, async () => {
+        const initialCards = new Set(allZones(game).map(([, c]) => c));
+        const bots = game.players.map(p => new Bot(game, p));
+        let turn = game.turnHandler.turnId;
+        /** The temporary effects before the step being run: a turn change checks those only. */
+        let temporaryBefore = temporaryEffectsNow(game);
+        const report = (kind: string) => problems.push(`${kind} | step ${step} turn ${game.turnHandler.turnId} last=${lastAction}`);
+        /** The checks after a step; false when the game must stop. */
+        const check = (): boolean => {
+            const found = alwaysChecks(game);
+            found.push(...logged.splice(0).map(e => `LOGGED ERROR ${e}`));
+            // What the server sends each player must build and serialize (a throw there stops every update).
+            // Over, the game is no longer sent (a game over broadcast is): detailedStateJSON refuses it.
+            if ((options.serializeEach || step % 10 === 0) && !game.isGameOver)
+                for (const p of game.players) {
+                    try { JSON.stringify(game.detailedStateJSON(p)); }
+                    catch (e) { found.push(`SERIALIZE for ${p.id}: ${(e as Error).message.split("\n")[0]} <- ${(e as Error).stack?.split("\n").filter(l => /^\s+at /.test(l)).slice(0, 6).join(" <- ")}`); }
+                }
+            if (game.stack.isEmpty() && !game.hasPendingSelections && !game.hasCallbacks())
+                found.push(...quiescentChecks(game, initialCards));
+            if (game.turnHandler.turnId !== turn) {
+                turn = game.turnHandler.turnId;
+                found.push(...turnChangeChecks(game, { listenerCard, temporary: temporaryBefore, cleaners: true }));
+            }
+            for (const p of found) report(p);
+            return found.length === 0;
+        };
+        /** Runs a request; false when the game must stop (a crash, or the game is over). */
+        const send = async (label: string, run: () => unknown): Promise<boolean> => {
+            lastAction = label;
+            if (options.trace) trace.push(`${label} | top: ${game.stack.peek()?.debugLogs ?? "-"}`);
+            const before = zonesFingerprint(game);
+            temporaryBefore = temporaryEffectsNow(game);
+            try {
+                await run();
+            } catch (e) {
+                if (!(e instanceof GameError)) { report(`CRASH ${(e as Error).stack?.split("\n").slice(0, 7).join(" <- ")}`); return false; }
+                // Refused, as a player's request can be: it changed nothing (it is not recorded, a replay would skip it).
+                if (zonesFingerprint(game) !== before) report(`REFUSED BUT CHANGED: ${e.message}`);
+                logged.length = 0;
+                return !/Game is over/.test(e.message);
+            }
+            return check();
+        };
+        for (; step < options.steps && game.turnHandler.round < options.rounds && !game.isGameOver && !game.won; step++) {
+            const current = bots.find(b => b.me === game.currentPlayer)!;
+            const bot = game.random() < 0.9 ? current : bots[Math.floor(game.random() * bots.length)]!;
+            const extra: Extra | null = (options.extra > 0 && game.random() < options.extra ? extraAction(game, bot.me) : null)
+                ?? (options.cheats > 0 && game.random() < options.cheats ? cheatAction(game, bot.me) : null);
+            if (extra !== null) {
+                if (!(await send(`${bot.me.id} EXTRA ${extra.label}`, extra.run))) break;
+                continue;
+            }
+            const action = bot.randomFeasibleAction;
+            if (action === null) {
+                if (bot !== current) continue;
+                if (bots.every(b => b.randomFeasibleAction === null)) {
+                    report(`STALL stack=${game.stack.elements.map(e => e.debugLogs).join(" | ")} pending=${game.hasPendingSelections} turnStep=${game.turnStep}`);
+                    break;
+                }
+                continue;
+            }
+            if (action.type === ActionType.PURCHASE) {
+                const choices = (["top", ...game.shop.cardsOnTop.map((_, i) => i)] as ("top" | number)[]).filter(i => game.actions.canPurchase(bot.me, i) === true);
+                (action as PurchaseAction).index = choices.length > 0 ? choices[Math.floor(game.random() * choices.length)]! : 0;
+            } else if (action.type === ActionType.USE_ITEM) {
+                const a = action as UseItemAction;
+                const targets = TargetBuilder.buildRandomValidTargets(game, bot.me, a.item, "inPlay");
+                if (typeof targets === "string") continue;
+                a.targets = targets.targets; a.index = targets.index;
+            } else if (action.type === ActionType.PLAY_LOOT) {
+                const a = action as PlayLootAction;
+                const targets = TargetBuilder.buildRandomValidTargets(game, bot.me, bot.me.hand.playableCards[a.index]!, "hand");
+                if (typeof targets === "string") continue;
+                a.targets = targets.targets;
+            }
+            const card = action.type === ActionType.USE_ITEM ? (action as UseItemAction).item
+                : action.type === ActionType.PLAY_LOOT ? bot.me.hand.playableCards[(action as PlayLootAction).index] : undefined;
+            if (!(await send(`${bot.me.id} ${action.type}${card ? ` ${card.slug} ${JSON.stringify(card.effectOutcomes)}` : ""}`, () => action.execute(game)))) break;
+        }
+        if (options.roundTrips && problems.length === 0) {
+            lastAction = "round trips at the end";
+            for (const p of [...roundTripChecks(game, counts), ...logged.splice(0).map(e => `LOGGED ERROR ${e}`)]) report(p);
+        }
+    });
+    const used = allZones(game).filter(([zone, c]) => isCustom(c) && !zone.startsWith("deck:")).length;
+    return { problems, steps: step, round: game.turnHandler.round, used, total: customCards.size, won: game.won, trace };
+}
+
+/** What a replay must give back: each player's view (animations aside) and the order of every deck and discard pile. */
+function fullState(game: Game): unknown {
+    const views = Object.fromEntries(game.players.map(p => {
+        const state = JSON.parse(JSON.stringify(game.detailedStateJSON(p))) as Record<string, unknown>;
+        delete state.animations;
+        return [p.id, state];
+    }));
+    const hidden = Object.fromEntries(game.deckNames.map(name => {
+        const deck = (game.decks as unknown as Record<string, { cards?: Card[]; discard?: Card[] } | undefined>)[name];
+        return [name, { deck: deck?.cards?.map(c => c.globalId), discard: deck?.discard?.map(c => c.globalId) }];
+    }));
+    return { views, hidden };
+}
+
+/** First differences between two JSON values, as paths (wall-clock timestamps aside). */
+function diff(a: unknown, b: unknown, path = "", out: string[] = [], max = 5): string[] {
+    if (out.length >= max || a === b) return out;
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) {
+        out.push(`${path}: live=${JSON.stringify(a)?.slice(0, 150)} loaded=${JSON.stringify(b)?.slice(0, 150)}`);
+        return out;
+    }
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)]))
+        if (!/timestamp/i.test(k)) diff((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], `${path}.${k}`, out, max);
+    return out;
+}
+
+/**
+ * A game of that seed started and played as the server does, with the seed's custom set; every `every` quiet steps its log
+ * goes through JSON and is loaded into a new game, which must be the same. The problems found.
+ */
+export async function replayCustomSetGame(seed: number, steps = 400, every = 40): Promise<string[]> {
+    const { manifest, cards: result } = customFuzzSet(seed);
+    if (!result.success) return [`INVALID SET ${result.issues.map(i => `${i.cardId} ${i.path}`).join(", ")}`];
+    const rng = random(seed * 13 + 5);
+    const pick = <T,>(array: T[]): T => array[Math.floor(rng() * array.length)]!;
+    const params = new GameParameters(() => {});
+    applyCustomSetRecords(params, [{ id: manifest.id, name: manifest.name, hash: "fuzz", manifestHash: customManifestHash(manifest), manifest, enabled: true }]);
+    params.setParameterByKey("playWithRooms", true);
+    const characters = charactersOf(seed, manifest);
+    const players = characters.map((character, index) => ({ issuer: "ABCD"[index]!, character, user: `user-${index}`, team: index + 1 }));
+    let game = new Game(`custom-replay-${seed}`, params);
+    const problems: string[] = [];
+    const logged: string[] = [];
+    // The bots' own draws (Math.random) follow the fuzz's generator, not the game's.
+    await isolated({ random: rng }, logged, async () => {
+        const ignoreRejection = (promise: Promise<unknown>) => void promise.catch(() => {});
+        game.startOfGameSetup(players);
+        game.addToHistory({ type: "Start", players, params: params.toJson() });
+        ignoreRejection(game.atGameStartDecisions());
+        await idle();
+        let lastAction = "start";
+        for (let step = 0; step < steps && !game.reachedEnd; step++) {
+            const pending = [...game.pendingMultipleSelections.values()];
+            if (pending.length === 0 && step > 0 && step % every === 0) {
+                const losses = jsonLosses(game.saveLog);
+                if (losses.length > 0) { problems.push(`step ${step}: SAVE NOT JSON-SAFE ${losses.join(" ; ")} | last=${lastAction}`); break; }
+                let loaded: Game;
+                try {
+                    loaded = await loadGameFromLogs(throughJson(game.saveLog));
+                    await idle();
+                } catch (error) {
+                    problems.push(`step ${step}: LOAD FAILED ${(error as Error).stack?.split("\n").slice(0, 5).join(" <- ")} | last=${lastAction}`);
+                    break;
+                }
+                if (loaded.reachedEnd !== game.reachedEnd) { problems.push(`step ${step}: reachedEnd live=${game.reachedEnd} loaded=${loaded.reachedEnd} | last=${lastAction}`); break; }
+                if (!game.reachedEnd) {
+                    const differences = diff(fullState(game), fullState(loaded));
+                    if (differences.length > 0) { problems.push(`step ${step}: DIVERGED ${differences.join(" ; ")} | last=${lastAction}`); break; }
+                }
+                // Play on from the loaded game, as a reloaded room does.
+                game = loaded;
+            }
+            if (pending.length > 0) {
+                const selection = pick(pending);
+                const count = selection.min + Math.floor(rng() * (Math.min(selection.max, selection.options.length) - selection.min + 1));
+                const chosen = [...selection.options].sort(() => rng() - 0.5).slice(0, Math.max(0, count));
+                lastAction = `select ${selection.playerId} ${chosen.length}/${selection.options.length}`;
+                try {
+                    helper.executeSubmitSelectionRequest(game, { requestId: selection.requestId, selections: TargetBuilder.convertToSelectionItems(chosen) }, game.entityHandler.getPlayerById(selection.playerId));
+                } catch { /* refused */ }
+                await idle();
+                continue;
+            }
+            const me: Player = rng() < 0.85 ? game.currentPlayer : pick(game.players);
+            const actions = new Bot(game, me).playableActions;
+            if (actions.length === 0) { await idle(); continue; }
+            const action = pick(actions) as { type: string; item?: Card; index?: number };
+            lastAction = `${me.id}:${action.type}:${action.item?.slug ?? (action.index !== undefined ? me.hand.playableCards[action.index]?.slug : "") ?? ""}`;
+            try { await sendRandomRequest(game, me, action, rng, pick, false, ignoreRejection); } catch (e) {
+                if (!(e instanceof GameError)) { problems.push(`step ${step}: CRASH ${(e as Error).stack?.split("\n").slice(0, 6).join(" <- ")} | last=${lastAction}`); break; }
+            }
+            await idle();
+            const errors = logged.splice(0);
+            if (errors.length > 0) { problems.push(...errors.map(e => `step ${step}: LOGGED ERROR ${e} | last=${lastAction}`)); break; }
+        }
+    });
+    return problems;
+}

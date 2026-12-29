@@ -1,129 +1,66 @@
 import { describe, expect, it } from "bun:test";
-import { ActionType, Bot, type PlayLootAction, type PurchaseAction, type UseItemAction } from "@/models/bots";
-import type { Card, ItemCard, LootCard } from "@/models/cards";
-import { customCardToEngineJson, validateCustomSet } from "@/models/customSets";
+import type { Card, ItemCard, LootCard, MonsterCard } from "@/models/cards";
+import { customCardToEngineJson } from "@/models/customSets";
+import { Bot } from "@/models/bots";
 import type { Game } from "@/models/game";
-import { GameError } from "@/models/GameError";
 import { DiceRoll } from "@/models/stackElement";
 import { TargetBuilder } from "@/models/targetBuilder";
-import { CUSTOM_SLUG_PREFIX, customSetManifestSchema, ONE_TAP_ABILITY, zodIssueMessage, type CustomCard } from "@/shared/customCards";
+import type { SelectionItem } from "@/shared/api";
+import { customSetManifestSchema, ONE_TAP_ABILITY, zodIssueMessage, type CustomCard } from "@/shared/customCards";
+import * as helper from "@/utils/gameRequestHelpers";
 import { validateAbility, validateCard, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
 import { strictEnglish } from "@/utils/englishMessages";
 import { withNumberBoxes } from "./customSetFixtures";
-import { box, randomCustomSet } from "./randomCustomSet";
-import { allZones, duplicates } from "./regressions/zones";
-import { randomSelect, randomSelectMultiple, setupTestGame } from "./testHelpers";
+import { customFuzzSet, DEFAULT_OPTIONS, playCustomSetGame, replayCustomSetGame } from "./customSetFuzz";
+import { box } from "./randomCustomSet";
+import { listenerCallbacks } from "./regressions/fuzzChecks";
+import { duplicates } from "./regressions/zones";
+import { setupTestGame } from "./testHelpers";
 
 /**
- * Random custom sets in bot games (CUSTOM_CARDS_PLAN.md, M9). Each game has a set of its own: loot cards, trinkets,
- * items, monsters, an event and a curse, with abilities built at random from the effect catalogue (randomCustomSet.ts),
- * validated as an upload is. The bots play them as players would (they use the players' actions): the game must not
- * crash, stall, or put a card in two places. The catalogue test runs each ability alone; this plays them together.
- * CUSTOM_FUZZ_GAMES=n plays more games, CUSTOM_FUZZ_SEED=n other ones, CUSTOM_FUZZ_PRINT=1 prints each set.
+ * Random custom sets in bot games (CUSTOM_CARDS_PLAN.md, M9). Each game has a set of its own, with every kind of custom
+ * card (randomCustomSet.ts) and abilities built at random from the effect catalogue, validated as an upload is. The bots
+ * play them as players would, with requests they never make and cheats (customSetFuzz.ts): the game must not crash or
+ * stall, every player's state must serialize after each step, and the invariant fuzz's checks must hold (no card in two
+ * places or lost, refused requests change nothing, no listener left, items' round trips). A few games are also played as
+ * the server does and loaded from their saved log now and then: the loaded game must be the same.
+ * CUSTOM_FUZZ_GAMES=n plays more games, CUSTOM_FUZZ_SEED=n other ones (sets 1000n+1…), CUSTOM_FUZZ_ONLY=a,b those sets,
+ * CUSTOM_FUZZ_REPLAY=n that many saved and loaded games, CUSTOM_FUZZ_PRINT=1 prints each set and game.
  */
 
 const GAMES = Number(process.env.CUSTOM_FUZZ_GAMES ?? 8);
-const MAX_STEPS = 1500;
-const MAX_ROUNDS = 12;
+const REPLAYS = Number(process.env.CUSTOM_FUZZ_REPLAY ?? 2);
+const BLOCK = 1000 * Number(process.env.CUSTOM_FUZZ_SEED ?? 0);
+const ONLY = process.env.CUSTOM_FUZZ_ONLY?.split(",").map(Number);
+const SEEDS = ONLY ?? Array.from({ length: GAMES }, (_, g) => BLOCK + g + 1);
 
 describe("Random custom sets in bot games", () => {
-    const seeds = Array.from({ length: GAMES }, (_, g) => 1000 * Number(process.env.CUSTOM_FUZZ_SEED ?? 0) + g + 1);
-    for (const seed of seeds) {
-        it(`set ${seed}: validates, and its cards are played without a crash or a stall`, async () => {
-            const manifest = randomCustomSet(seed);
+    for (const seed of SEEDS) {
+        it(`set ${seed}: validates, and its cards are played without a crash, a stall or a broken invariant`, async () => {
             if (process.env.CUSTOM_FUZZ_PRINT)
-                for (const c of manifest.cards) console.log(seed, c.type, (c as { subtype?: string }).subtype ?? "", JSON.stringify(c.effectOutcome));
-            const result = validateCustomSet(manifest);
-            // What the catalogue accepts, an upload accepts.
-            if (!result.success) throw new Error(result.issues.map(i => `${i.cardId} ${i.path}: ${strictEnglish(i.message)}`).join("\n"));
-
-            const prefix = `${CUSTOM_SLUG_PREFIX}${manifest.id}-`;
-            const playerCount = 2 + (seed % 2);
-            const { game } = await setupTestGame({ playerCount, randomSeed: `custom-fuzz-${seed}`, customCards: result.cards });
-            // Every copy is in the decks. Followed as cards from then on: a card can become a copy of another, slug included.
-            const customCards = new Set(allZones(game).filter(([, c]) => c.slug.startsWith(prefix)).map(([, c]) => c));
-            expect([...customCards].map(c => c.slug).toSorted()).toEqual(manifest.cards.flatMap(c => Array.from({ length: c.count }, () => `${prefix}${c.id}`)).toSorted());
-            const isCustom = (c: Card) => customCards.has(c);
-            game.select = randomSelect;
-            game.selectMultiple = randomSelectMultiple;
-
-            // The custom cards come first: each player has 2 custom loot cards and a custom item, the rest is on top of the decks.
-            const take = <T extends Card>(deck: { getCard(filter: (c: T) => boolean): T | undefined }) => deck.getCard(isCustom);
-            for (const player of game.players) {
-                for (let i = 0; i < 2; i++) { const c = take(game.decks.loot); if (c) game.cardHandler.addCardToHand(player, c); }
-                const item = take(game.decks.treasure);
-                if (item) game.cardHandler.addInPlay(player, item);
-            }
-            for (const deck of [game.decks.loot, game.decks.treasure, game.decks.monster] as { getCard(f: (c: Card) => boolean): Card | undefined; addTopPosition(c: Card): void }[]) {
-                const custom: Card[] = [];
-                let c: Card | undefined;
-                while ((c = deck.getCard(isCustom))) custom.push(c);
-                for (const card of custom.sort(() => game.random() - 0.5)) deck.addTopPosition(card);
-            }
-            const placed = new Set(allZones(game).map(([, c]) => c));
-            expect([...customCards].filter(c => !placed.has(c)).map(c => c.slug)).toEqual([]);
-
-            const originalRandom = Math.random;
-            const originalError = console.error;
-            const logged: string[] = [];
-            console.error = (...args: unknown[]) => { logged.push(args.map(a => (a instanceof Error ? a.message : String(a))).join(" ").slice(0, 300)); };
-            Math.random = game.random;
-            const problems: string[] = [];
-            let step = 0;
-            let lastAction = "";
-            try {
-                const bots = game.players.map(p => new Bot(game, p));
-                for (; step < MAX_STEPS && game.turnHandler.round < MAX_ROUNDS && !game.isGameOver && !game.won; step++) {
-                    const current = bots.find(b => b.me === game.currentPlayer)!;
-                    const bot = game.random() < 0.9 ? current : bots[Math.floor(game.random() * bots.length)]!;
-                    const action = bot.randomFeasibleAction;
-                    if (action === null) {
-                        if (bot !== current) continue;
-                        if (bots.every(b => b.randomFeasibleAction === null)) {
-                            problems.push(`STALL after ${lastAction}: stack=${game.stack.elements.map(e => e.debugLogs).join(" | ")} turnStep=${game.turnStep}`);
-                            break;
-                        }
-                        continue;
-                    }
-                    if (action.type === ActionType.PURCHASE) {
-                        const choices = (["top", ...game.shop.cardsOnTop.map((_, i) => i)] as ("top" | number)[]).filter(i => game.actions.canPurchase(bot.me, i) === true);
-                        (action as PurchaseAction).index = choices.length > 0 ? choices[Math.floor(game.random() * choices.length)]! : 0;
-                    } else if (action.type === ActionType.USE_ITEM) {
-                        const a = action as UseItemAction;
-                        const targets = TargetBuilder.buildRandomValidTargets(game, bot.me, a.item, "inPlay");
-                        if (typeof targets === "string") continue;
-                        a.targets = targets.targets; a.index = targets.index;
-                    } else if (action.type === ActionType.PLAY_LOOT) {
-                        const a = action as PlayLootAction;
-                        const targets = TargetBuilder.buildRandomValidTargets(game, bot.me, bot.me.hand.playableCards[a.index]!, "hand");
-                        if (typeof targets === "string") continue;
-                        a.targets = targets.targets;
-                    }
-                    const card = action.type === ActionType.USE_ITEM ? (action as UseItemAction).item
-                        : action.type === ActionType.PLAY_LOOT ? bot.me.hand.playableCards[(action as PlayLootAction).index] : undefined;
-                    lastAction = `${bot.me.id} ${action.type}${card ? ` ${card.slug} ${JSON.stringify(card.effectOutcomes)}` : ""}`;
-                    try {
-                        await action.execute(game);
-                    } catch (e) {
-                        if (e instanceof GameError) continue; // refused, as a player's request can be
-                        problems.push(`CRASH on ${lastAction}: ${(e as Error).stack?.split("\n").slice(0, 6).join(" <- ")}`);
-                        break;
-                    }
-                    const dups = duplicates(game);
-                    if (dups.length > 0) { problems.push(`IN TWO PLACES after ${lastAction}: ${dups.join(", ")}`); break; }
-                }
-            } finally {
-                Math.random = originalRandom;
-                console.error = originalError;
-            }
-            problems.push(...logged.filter(l => l.includes(prefix)).map(l => `LOGGED ERROR ${l}`));
-            const used = allZones(game).filter(([zone, c]) => isCustom(c) && !zone.startsWith("deck:")).length;
-            if (process.env.CUSTOM_FUZZ_PRINT) console.log(`set ${seed}: ${step} steps, round ${game.turnHandler.round}, ${used}/${customCards.size} custom cards out of the decks`);
-            expect(problems).toEqual([]);
-            expect(step > 50 || game.won || game.isGameOver).toBe(true); // played, unless someone won early
-            expect(used).toBeGreaterThan(0);
+                for (const c of customFuzzSet(seed).manifest.cards) console.log(seed, c.type, (c as { subtype?: string }).subtype ?? "", JSON.stringify(c.effectOutcome));
+            const game = await playCustomSetGame(seed);
+            if (process.env.CUSTOM_FUZZ_PRINT) console.log(`set ${seed}: ${game.steps} steps, round ${game.round}, ${game.used}/${game.total} custom cards out of the decks`);
+            expect(game.problems).toEqual([]);
+            expect(game.steps > 50 || game.won).toBe(true); // played, unless someone won early
+            expect(game.used).toBeGreaterThan(0);
         }, 120_000);
     }
+
+    for (const seed of SEEDS.slice(0, REPLAYS)) {
+        it(`set ${seed}: a game played as the server does is loaded from its log as it was`, async () => {
+            expect(await replayCustomSetGame(seed)).toEqual([]);
+        }, 300_000);
+    }
+
+    it("a set plays the same game whatever was played before it", async () => {
+        const options = { ...DEFAULT_OPTIONS, trace: true };
+        const first = await playCustomSetGame(BLOCK + 1, options);
+        for (const seed of [BLOCK + 2, BLOCK + 3]) await playCustomSetGame(seed, options);
+        const again = await playCustomSetGame(BLOCK + 1, options);
+        expect(again.trace.length).toBe(first.trace.length);
+        expect(again.trace).toEqual(first.trace);
+    }, 300_000);
 });
 
 /* What the bot games found: each fix, on its own. */
@@ -152,12 +89,11 @@ describe("Found by the custom set bot games", () => {
         expect(validateCard([tap("gain-xc"), tap("loot-x")], "item")).toEqual([{ path: [1], message: ONE_TAP_ABILITY }]);
     });
 
-    it("\"choose one\" can't follow a cost that destroys items, nor anything follow \"recharge up to 1 items you control\" with \"then\"", () => {
+    it("\"choose one\" may follow a cost that chooses items (the engine places the option), but nothing may follow \"recharge up to 1 items you control\" with \"then\"", () => {
         const leaf = (id: string, n?: number[]): EffectNode => ({ kind: "leaf", id, n });
         const chooseOne: EffectNode = { kind: "chooseOne", options: [leaf("gain-xc", [1]), leaf("loot-x", [1])] };
-        expect(validateAbility({ kind: "paid", cost: { id: "destroy-an-item" }, effect: chooseOne }, "item").map(i => strictEnglish(i.message)))
-            .toContain("\"Choose one-\" can't follow a cost that destroys items you control (they are picked first): use another cost.");
-        expect(validateAbility({ kind: "paid", cost: { id: "pay-coins", n: [1] }, effect: chooseOne }, "item")).toEqual([]);
+        for (const cost of [{ id: "destroy-an-item" }, { id: "destroy-items", n: [2] }, { id: "give-an-item" }, { id: "pay-coins", n: [1] }])
+            expect(validateAbility({ kind: "paid", cost, effect: chooseOne }, "item")).toEqual([]);
         const then: EffectNode = { kind: "sequence", link: "then", parts: [leaf("recharge-up-to-x-items-you-control", [1]), leaf("gain-xc", [1])] };
         expect(validateAbility({ kind: "play", effect: then }, "loot").map(i => strictEnglish(i.message))).toContain("Its number of targets is up to you, so it would take those of what follows: put it last, or join with a period.");
     });
@@ -203,5 +139,311 @@ describe("Found by the custom set bot games", () => {
         const json = a.json as { targets?: { type: string; payload: { targets?: unknown[] } }[] };
         expect(json.targets?.map(t => [t.type, t.payload.targets?.length])).toEqual([["stackElement", 1]]);
         expect(() => JSON.stringify(a.json)).not.toThrow();
+    });
+});
+
+/** A game where Player 1 has a custom character (no ability of note) whose eternal card has those abilities. */
+async function gameWithEternal(effectOutcome: string[]) {
+    const card = (id: string, extra: Record<string, unknown>) => ({ id, boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1, ...extra }) as unknown as CustomCard;
+    const hero = card("hero", { type: "character", effectOutcome: ["[Tap Effect] Gain 1¢."], stats: { healthPoints: 2, attackPoints: 1 }, eternalCard: "relic" });
+    const relic = card("relic", { type: "eternal", effectOutcome });
+    return setupTestGame({ characters: ["custom-start1-hero", "b2-isaac"], customCards: [customCardToEngineJson("start1", hero), customCardToEngineJson("start1", relic)] });
+}
+
+describe("Found by the custom set bot games, second round (heavy M9)", () => {
+    const quietly = <T,>(f: () => T): { result: T; logged: string[] } => {
+        const error = console.error;
+        const logged: string[] = [];
+        console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
+        try { return { result: f(), logged }; } finally { console.error = error; }
+    };
+
+    it("an ability whose targets can't be walked through is shown unusable: validTargetExists answers, it never throws", async () => {
+        // The clicked option comes first, the cost's item and player first in the ability: the walk was refused ("Invalid target choice").
+        const { game, player1, card } = await gameWith("treasure", ["[Paid Effect] Give another non-eternal item you control to another player:\nChoose one-\nRemove a counter from this.\nSteal a non-eternal item a player controls."]);
+        const item = card as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        game.cardHandler.addInPlay(player1, game.decks.treasure.draw());
+        // Two items it could give: the cost's item is chosen, not filled in.
+        game.cardHandler.addInPlay(player1, game.decks.treasure.draw());
+        for (const e of item.activeEffectList)
+            expect(() => TargetBuilder.validTargetExists(game, player1, item, e.index, e.visualEffectBox.startIndex)).not.toThrow();
+        expect(() => JSON.stringify(game.detailedStateJSON(player1))).not.toThrow();
+    });
+
+    it("a capability check that throws doesn't stop the state update, nor the bots", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        game.cardHandler.addInPlay(player1, game.decks.treasure.draw());
+        game.actions.canActivate = () => { throw new TypeError("a check the engine can't make"); };
+        const { result: state, logged } = quietly(() => game.detailedStateJSON(player1) as unknown as { me: { inPlay: { capabilities: { activate: unknown } }[] } });
+        expect(state.me.inPlay.map(c => c.capabilities.activate)).toContainEqual({ key: "capability.cannotActivate" });
+        expect(logged.some(l => l.includes("can't make"))).toBe(true);
+        const throwing = { type: "use_item", isFeasible: () => { throw new TypeError("no"); } } as unknown as Parameters<typeof Bot.feasible>[0];
+        expect(quietly(() => Bot.feasible(throwing, game)).result).toBe(false);
+    });
+
+    it("a loot card whose cost can't be paid can't be played, and stays in the hand", async () => {
+        for (const text of ["[Paid Effect] Discard a loot card:\nGain 3¢.", "[Paid Effect] Destroy this:\nGain 3¢."]) {
+            const { game, player1, card } = await gameWith("loot", [text]);
+            const loot = card as LootCard;
+            game.cardHandler.addCardToHand(player1, loot);
+            game.entityHandler.addLootPlay(player1, 1);
+            const plays = player1.remainingLootPlay;
+            const stack = game.stack.size; // what the setup left there (a starting monster's trigger)
+            // Alone in the hand, nothing else pays "discard a loot card"; a loot card being played isn't in play to be destroyed.
+            expect(TargetBuilder.validTargetExists(game, player1, loot, "tap")).not.toBe(true);
+            expect(() => game.actions.playCard(player1, 0, [])).toThrow();
+            expect(player1.hand.cards).toEqual([loot]);
+            expect(player1.remainingLootPlay).toBe(plays);
+            expect(game.stack.size).toBe(stack);
+        }
+        // With another card to discard, it is paid and played.
+        const { game, player1, card } = await gameWith("loot", ["[Paid Effect] Discard a loot card:\nGain 3¢."]);
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.cardHandler.addCardToHand(player1, game.decks.loot.draw());
+        game.entityHandler.addLootPlay(player1, 1);
+        expect(TargetBuilder.validTargetExists(game, player1, card as LootCard, "tap")).toBe(true);
+        const coins = player1.coins;
+        await game.actions.playCard(player1, 0, []);
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(player1.coins).toBe(coins + 3);
+        expect(player1.hand.cards).toEqual([]);
+    });
+
+    it("a loot card whose cost is refused once taken is given back, where it was", async () => {
+        const { game, player1, card } = await gameWith("loot", ["[Paid Effect] Discard a loot card:\nGain 3¢."]);
+        const other = game.decks.loot.draw();
+        game.cardHandler.addCardToHand(player1, other);
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        // The check before it is taken says yes (as a cost could stop being payable in between): the payment refuses.
+        const check = TargetBuilder.verifyPaiementCanBeMade;
+        TargetBuilder.verifyPaiementCanBeMade = () => true;
+        game.cardHandler.removeCardFromHand(player1, other);
+        try {
+            expect(() => game.actions.playCard(player1, 0, [])).toThrow();
+        } finally { TargetBuilder.verifyPaiementCanBeMade = check; }
+        expect(player1.hand.cards).toEqual([card as LootCard]);
+        expect(player1.hand.playedThisTurn()).not.toContain(card);
+    });
+
+    it("a starting item's ability that needs the active player, the monster slots or the other players' characters waits for them", async () => {
+        for (const text of [
+            "You may attack players who control more souls than you. They have +3 [dc] for the attack.",
+            "The first time the active player declares an attack each turn, they must attack an additional time this turn.",
+            "If you would gain any amount of ¢, this levels up by that much instead.",
+            "Monsters have +2 [dc].",
+            "Shop items the active player purchases cost 1¢ less.",
+            "Players who control the fewest souls or tied for fewest may purchase a shop item for 5¢ on their turn.",
+        ]) {
+            const { game, player1 } = await gameWithEternal([text]);
+            expect(player1.inPlay.some(c => c.slug === "custom-start1-relic")).toBe(true);
+            expect(() => JSON.stringify(game.detailedStateJSON(player1))).not.toThrow();
+        }
+        // Given before the monster slots existed, kept for them.
+        const { game } = await gameWithEternal(["Monsters have +2 [dc]."]);
+        expect(game.encounters.dcModifier).toBe(2);
+    });
+
+    it("\"choose one\" after a cost that chooses items: the option clicked comes first, the cost is paid with its own targets, the option resolves", async () => {
+        for (const cost of ["Destroy an item you control", "Destroy 2 items you control", "Give another non-eternal item you control to another player"]) {
+            const { game, player1, player2, card } = await gameWith("treasure", [`[Paid Effect] ${cost}:\nChoose one-\nGain 3¢.\nLoot 2.`]);
+            const item = card as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            const others = [game.decks.treasure.draw(), game.decks.treasure.draw(), game.decks.treasure.draw()];
+            for (const other of others) game.cardHandler.addInPlay(player1, other);
+            expect(game.stack.isEmpty()).toBe(true);
+            const [gain, loot] = item.activeEffectList.map(e => e.visualEffectBox.startIndex);
+            expect(TargetBuilder.validTargetExists(game, player1, item, 0, gain)).toBe(true);
+            expect(TargetBuilder.validTargetExists(game, player1, item, 0, loot)).toBe(true);
+            // As the client does: the box clicked, then each selector answered with its first options, each request sending all.
+            const coins = player1.coins, hand = player1.hand.length;
+            let choices: SelectionItem[] = [];
+            const asked: string[] = [];
+            for (let i = 0; i < 6; i++) {
+                const next = await helper.executeActivateWithIdRequest(game, { type: "inPlay", index: player1.inPlay.indexOf(item), effectIndex: loot!, targetChoices: [...choices] }, player1);
+                if (next.complete) break;
+                asked.push(JSON.stringify(next.description));
+                expect(next.isChooseOne).toBe(false); // the option was clicked: never asked again
+                // Not the card itself (it could pay for itself).
+                const options = next.options.filter(o => (o.payload as { slug?: string }).slug !== item.slug);
+                choices = [...choices, ...options.slice(0, next.max)];
+            }
+            expect(game.stack.isEmpty()).toBe(false);
+            for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+            // The cost: items destroyed, or given to the other player; the option clicked: "Loot 2.", not "Gain 3¢.".
+            const gone = others.filter(o => !player1.inPlay.includes(o));
+            expect(gone.length).toBe(cost.includes("2 items") ? 2 : 1);
+            if (cost.startsWith("Give")) expect(player2!.inPlay).toContain(gone[0]!);
+            expect(player1.hand.length).toBe(hand + 2);
+            expect(player1.coins).toBe(coins);
+            expect(asked.length).toBeGreaterThan(0);
+        }
+    });
+
+    it("a monster's \"each time another player gains ¢, they must give you 1¢\" doesn't stop the gain, and isn't offered on a monster", async () => {
+        const text = "Each time another player gains ¢, they must give you 1¢.";
+        const magnet = { id: "magnet", type: "monster", subtype: "bmonster", effectOutcome: [text], stats: { healthPoints: 2, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 }, boxes: {}, i18n: { en: { name: "Magnet" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("steal1", magnet)], monsters: ["custom-steal1-magnet"] });
+        expect(game.encounters.monsters.some(m => m.card.slug === "custom-steal1-magnet")).toBe(true);
+        const coins = player1.coins;
+        expect(() => game.gainCoins(player1, 3, player1.character)).not.toThrow();
+        expect(player1.coins).toBe(coins + 3);
+        expect(validateAbility({ kind: "static", id: "each-time-another-player-gains-c-they-must-give-you-xc", n: [1] }, "monster")).not.toEqual([]);
+        expect(validateAbility({ kind: "static", id: "each-time-another-player-gains-c-they-must-give-you-xc", n: [1] }, "item")).toEqual([]);
+    });
+
+    it("an event that becomes an item as it enters play has an item's abilities: an event's effect would run as the item enters play", () => {
+        const gain: EffectNode = { kind: "leaf", id: "gain-xc", n: [1] };
+        expect(validateCard([{ kind: "entersAsItem" }, { kind: "event", effect: gain }], "event").map(i => strictEnglish(i.message))).toEqual(["An item card can't have this kind of ability."]);
+        expect(validateCard([{ kind: "entersAsItem" }, { kind: "tap", effect: gain }], "event")).toEqual([]);
+        expect(validateCard([{ kind: "event", effect: gain }], "event")).toEqual([]);
+    });
+
+    it("attack modifiers come off in any order: a +1 leaving play after a -2 doesn't throw (a room discarded mid-resolution)", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        const base = player1.attackPoints;
+        const card = player1.character;
+        game.entityHandler.addAttack(player1, 1, card); // a room's "+1 [atk]"
+        game.entityHandler.addAttack(player1, -(base + 1), card); // down to 0
+        expect(player1.attackPoints).toBe(0);
+        expect(() => game.entityHandler.addAttack(player1, -1, card)).not.toThrow(); // the room leaves play
+        expect(player1.attackPoints).toBe(0);
+        game.entityHandler.addAttack(player1, base + 1, card); // the other modifier ends
+        expect(player1.attackPoints).toBe(base);
+    });
+
+    it("a lasting ability about a player isn't offered on a monster, nor one about a monster's [dc] on a player's card (the audit never triggered them)", () => {
+        const on = (id: string, kind: "monster" | "item", n?: number[]) => validateAbility({ kind: "static", id, n }, kind).length === 0;
+        for (const id of ["each-time-a-player-dies-before-paying-penalties-loot-x", "if-another-player-declares-an-attack-on-a-monster-you-may-choose"]) {
+            const n = id.endsWith("-x") ? [1] : undefined;
+            expect([on(id, "monster", n), on(id, "item", n)]).toEqual([false, true]);
+        }
+        expect([on("every-other-time-this-takes-damage-each-turn-it-gains-x-dc-till", "monster", [1]), on("every-other-time-this-takes-damage-each-turn-it-gains-x-dc-till", "item", [1])]).toEqual([true, false]);
+    });
+
+    it("a loot card's \"the next time a player would roll a dice …\" leaves no cleaner on the discarded card (the effect lasts till that roll)", async () => {
+        const { game, player1, card } = await gameWith("loot", ["The next time a player would roll a dice, they instead roll 2 dice. You choose one of the rolls as the result."]);
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        await game.actions.playCard(player1, player1.hand.length - 1, []);
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(game.decks.loot.discard).toContain(card as LootCard);
+        expect(card.cleaners.filter(f => f.toString().replace(/\s/g, "") !== "()=>{}")).toEqual([]);
+    });
+
+    it("an item's \"if the active player would gain this soul …\" stops listening when the item is destroyed as its player is dead", async () => {
+        const { game, player1, card } = await gameWith("treasure", ["If the active player would gain this soul, they instead choose another player. That player gains this soul."]);
+        const listening = () => (listenerCallbacks(game).get("on:soul:gained:before") ?? []).length;
+        const before = listening();
+        game.cardHandler.addInPlay(player1, card as ItemCard);
+        expect(listening()).toBe(before + 1);
+        (player1 as unknown as { _died: boolean })._died = true; // destroyed by the death penalty
+        game.cardHandler.destroyCardsOrSouls([card]);
+        (player1 as unknown as { _died: boolean })._died = false;
+        expect(listening()).toBe(before);
+    });
+
+    it("Curse of the Soulless shuffled into the monster deck stops listening: discarded from the deck, it isn't given away", async () => {
+        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        const soulless = game.obtainCard("r-curse_of_the_soulless") as MonsterCard;
+        const listening = () => (listenerCallbacks(game).get("on:card:discarded:before") ?? []).length;
+        const before = listening();
+        await game.cardHandler.addCurse(player1, soulless);
+        game.cardHandler.removeCurse(player1, soulless); // out of play without being discarded
+        game.decks.monster.addTopPosition(soulless);
+        await Promise.resolve();
+        expect(listening()).toBe(before);
+        game.cardHandler.discard(soulless);
+        expect(game.decks.monster.discard).toContain(soulless);
+        expect(game.stack.isEmpty()).toBe(true);
+    });
+
+    it("an event's \"Roll- 4 or 4: Put this on top of the monster deck.\" that misses puts the event into discard, not nowhere", async () => {
+        const ev = { id: "ev", type: "monster", subtype: "gevent", effectOutcome: ["Roll-\n4 or 4: Put this on top of the monster deck."], boxes: {}, i18n: { en: { name: "Ev" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("ev1", ev)] });
+        await game.resolveEntireStack();
+        const card = game.obtainCard("custom-ev1-ev") as MonsterCard;
+        game.decks.monster.addTopPosition(card);
+        game.random = () => 0; // rolls a 1
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, "topDeck", 0);
+        for (let i = 0; i < 30 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(game.decks.monster.discard).toContain(card);
+    });
+
+    it("the monster attacked put into discard mid-attack (\"put each other monster into discard\") is out of the combat", async () => {
+        const custom = { id: "found", type: "loot", effectOutcome: ["Put each other monster into discard."], boxes: {}, i18n: { en: { name: "Found" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("found1", custom)], monsters: ["b2-fly", "b2-fatty"] });
+        const card = (game.decks.loot as unknown as { getCard(f: (c: Card) => boolean): Card }).getCard(c => c.slug === "custom-found1-found");
+        await game.resolveEntireStack();
+        const monster = game.monsters[0]!;
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, monster);
+        expect(game.entitiesInCombat).toContain(monster);
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        await game.actions.playCard(player1, player1.hand.length - 1, []);
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(game.monsters).not.toContain(monster);
+        expect(game.entitiesInCombat).not.toContain(monster);
+    });
+
+    it("Keke Is You's \"this turn, if this would die …\" leaves no cleaner on the card once the turn is over (one more each turn)", async () => {
+        const { game } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        await game.resolveEntireStack();
+        const keke = game.obtainCard("rwz-keke_is_you") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, keke);
+        const live = () => keke.cleaners.filter(f => f.toString().replace(/\s/g, "") !== "()=>{}").length;
+        const counts: number[] = [];
+        for (let turn = 0; turn < 3; turn++) {
+            await game.endTurn();
+            await game.resolveEntireStack();
+            counts.push(live());
+        }
+        expect(counts[2]).toBe(counts[0]);
+    });
+
+    it("the owner of an item entering play is found while a later player has no character yet (setup: a room makes each item a D6 as it enters play)", async () => {
+        const { game, player1, player2 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        const item = game.decks.treasure.cards[0] as ItemCard; // entering play: in no one's area yet
+        const kept = (player2 as unknown as { _character: unknown })._character;
+        (player2 as unknown as { _character: unknown })._character = undefined; // given after player 1's starting item
+        try {
+            expect(() => game.cardHandler.getOwner(item)).not.toThrow();
+            expect(game.cardHandler.getOwner(player1.character)).toBe(player1);
+        } finally { (player2 as unknown as { _character: unknown })._character = kept; }
+    });
+
+    it("a custom character's \"Swap this with a non-eternal item another player controls.\" leaves the character where it is", async () => {
+        const card = (id: string, extra: Record<string, unknown>) => ({ id, boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1, ...extra }) as unknown as CustomCard;
+        const hero = card("hero", { type: "character", effectOutcome: ["[Tap Effect] Swap this with a non-eternal item another player controls."], stats: { healthPoints: 2, attackPoints: 1 }, eternalCard: "relic" });
+        const relic = card("relic", { type: "eternal", effectOutcome: ["[Tap Effect] Loot 1."] });
+        const { game, player1, player2 } = await setupTestGame({ characters: ["custom-start1-hero", "b2-isaac"], customCards: [customCardToEngineJson("start1", hero), customCardToEngineJson("start1", relic)] });
+        await game.resolveEntireStack();
+        const item = game.decks.treasure.cards.find(c => !c.eternal) as ItemCard;
+        game.cardHandler.addInPlay(player2!, item);
+        const character = player1.character;
+        const stats = [player1.healthPoints, player1.attackPoints];
+        const target = TargetBuilder.buildRandomValidTargets(game, player1, character, "inPlay") as { index: number | "tap"; targets: never[] };
+        await game.actions.useCard("character", player1, 0, target.targets, target.index);
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(player1.character).toBe(character);
+        expect(player2!.inPlay).not.toContain(character);
+        expect(player2!.inPlay).toContain(item);
+        expect([player1.healthPoints, player1.attackPoints]).toEqual(stats);
+    });
+
+    it("an item destroyed while its \"this gains all of that item's abilities\" is on the stack gains nothing in the discard", async () => {
+        const { game, player1, player2, card } = await gameWith("treasure", ["[Paid Effect] Pay 1¢:\nChoose an eternal item another player controls. This gains all of that item's abilities till the start of your next turn."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addInPlay(player1, card as ItemCard);
+        game.gainCoins(player1, 3, "debug");
+        expect(player2!.inPlay.some(c => c.eternal)).toBe(true);
+        await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(card as ItemCard), [], 0);
+        game.cardHandler.destroyCardsOrSouls([card]); // its player died: the death penalty destroyed it
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(game.decks.treasure.discard).toContain(card as ItemCard);
+        expect(card.cleaners.filter(f => f.toString().replace(/\s/g, "") !== "()=>{}")).toEqual([]);
     });
 });
