@@ -47,6 +47,15 @@ const KIND_OVERRIDES: Record<string, "static" | "action"> = {
 const WORKS_OVERRIDES: Record<string, string> = {
     "this item can be attacked": "ps",
     "this room can be attacked": "os",
+    // "You" must be a player to be given ¢: the audit's monster never saw another player gain ¢ (the custom set fuzz did).
+    "each time another player gains ¢, they must give you x¢": "ps pr ls lr es er os or",
+    // "This takes damage" on a player's card is the player taking damage, and a player has no [dc] to gain.
+    "every other time this takes damage each turn, it gains x [dc] till end of turn": "ms mr",
+    // On a monster, "you" is the monster: it can't loot, nor choose (the audit's monster saw no death, no attack declared).
+    "each time a player dies, before paying penalties, loot x": "ps pr ls lr es er os or",
+    "if another player declares an attack on a monster, you may choose which monster they attack": "ps pr ls lr es er os or",
+    // "This soul": a monster's card, gained as it dies (on a player's card, its listener outlived the card).
+    "if the active player would gain this soul, they instead choose another player. that player gains this soul": "ms mr",
 };
 
 const ok = (m: RunResult | undefined): boolean =>

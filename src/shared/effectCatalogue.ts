@@ -223,9 +223,6 @@ export const COSTS: readonly Cost[] = [
     { id: "give-an-item", text: "give another non-eternal item you control to another player", official: 1 },
 ];
 
-/** Costs whose items are chosen as the ability is activated, before its effect's targets. */
-const ITEMS_PICKED_BY_COST: ReadonlySet<string> = new Set(["destroy-an-item", "destroy-items"]);
-
 /* Cards */
 
 /**
@@ -1037,10 +1034,6 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
                 const cost = costById.get(node.cost.id);
                 if (!cost) issues.push({ path: ["cost"], message: msg("customIssues.ability.unknownCost", { id: node.cost.id }) });
                 else checkNumbers(cost.slots, node.cost.n, ["cost"], issues);
-                // The items it destroys are targets chosen before the effect's, and the engine reads the option of "choose
-                // one" from the first target (Effect.getVisualEffectBoxFromTargets): no official card has both.
-                if (cost && ITEMS_PICKED_BY_COST.has(cost.id) && node.effect.kind === "chooseOne")
-                    issues.push({ path: ["effect"], message: msg("customIssues.ability.chooseOneAfterItemCost", { chooseOne: "Choose one-" }) });
             } else if (node.kind === "paid") issues.push({ path: ["cost"], message: msg("customIssues.ability.paidNeedsCost") });
             checkEffect(node.effect, { ...top, cost: node.cost?.id, destroyed: node.cost?.id === "destroy-this" }, ["effect"], issues);
             break;
@@ -1162,6 +1155,9 @@ export function validateCard(abilities: readonly AbilityNode[], kind: CardKind):
             issues.push({ path: [i], message: msg("customIssues.abilities.becomesItemOnce") });
         if (kind === "event" && becomesItem > 0 && entersAsItem === 0 && abilities.length > 1 && !BECOMES_ITEM_WITH.test(texts[i]!))
             issues.push({ path: [i], message: msg("customIssues.abilities.eventItemOnlyAbility") });
+        // Its other abilities are the item's (abilityKind): an event's effect would run as the item enters play.
+        if (kind === "event" && entersAsItem > 0 && a.kind !== "entersAsItem" && !CARD_ABILITIES.item.includes(a.kind))
+            issues.push({ path: [i], message: msg(NOT_ON_KIND.item) });
         if (a.kind === "tap" && abilities.findIndex(b => b.kind === "tap") < i)
             issues.push({ path: [i], message: ONE_TAP_ABILITY });
     });
