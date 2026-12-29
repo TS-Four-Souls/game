@@ -219,12 +219,13 @@ export function rechargeItemsEffect(game: Game, selectionOnResolve: boolean = fa
             }
         }
         else {
-            // data.targets is the array of items to recharge
-            for (const card of data.targets) {
-                if(!(card instanceof ItemCard))
-                    throw new GameError(`Card to recharge is not an ItemCard: ${card.name}`, toSerializedTranslation("error.behaviorError", { error: `Card to recharge is not an ItemCard: ${card.name}`}));
-                game.cardHandler.recharge(card, data.it);
-            }
+            // The item chosen as the ability was put on the stack, or given by a trigger ("recharge it"). Only its own
+            // target: the others belong to the rest of the ability (a "choose one-" option, "X, then recharge an item").
+            const card = data.next;
+            if (card === undefined) return false;
+            if(!(card instanceof ItemCard))
+                throw new GameError(`Card to recharge is not an ItemCard: ${card.name}`, toSerializedTranslation("error.behaviorError", { error: `Card to recharge is not an ItemCard: ${card.name}`}));
+            game.cardHandler.recharge(card, data.it);
         }
         return true;
     };
@@ -433,15 +434,16 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
             data.visualEffectBox = data.it.visualEffectBoxFromDescription(description);
             for(let i = 0; i < effects.length; i++) {
                 if (description === lines[i+1]) {
-
-                    // Create new EffectData with chosen options as targets
-                    return effects[i]!.effectFunction(data);
+                    // Chosen as it resolves (a triggered ability, an event): the option's own targets are chosen now too.
+                    // Otherwise they were chosen with the option, as the ability was put on the stack.
+                    return selectionOnResolve ? selectTargetsOnResolveEffect(game, effects[i]!)(data) : effects[i]!.effectFunction(data);
                 }
             }
             console.log(lines);
             throw new GameError(`choose one effect description not found: ${description}`, toSerializedTranslation("error.behaviorError", { error: `choose one effect description not found: ${description}`}));
         },
-        targetSelectors: [{ 
+        // Chosen as it resolves: nothing is chosen as it is put on the stack.
+        targetSelectors: selectionOnResolve ? [] : [{
             description: toSerializedTranslation("selector.one"),
             selector: (issuer: Player, card: Card): any[] => {
                 // Construct ChooseOneOptions array from parsed effects
