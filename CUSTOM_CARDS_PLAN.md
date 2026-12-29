@@ -775,16 +775,42 @@ stayed in its monster slot as it was given (only in a long run, not alone).
 
 ---
 
-## 10. Submitting cards to the official game
+## 10. Submitting cards to the official game (done, M10)
 
-- "Submit set" button in the card maker. Sends the `.fscards` file plus a message, through the
-  existing contact or bug-report channel, or a dedicated endpoint stored in `db/`.
-- Promotion to the official game is manual:
-  - assign a real slug and origin;
-  - write `data/cards/*.json`, the images, boxes and translations;
-  - add tests.
-- Because the custom set format matches the official data closely, a script `bun run import:custom
-  <file>` can automate most of it.
+**Sending.** "Send to the game" in the card maker exports the set (it must have no problem left), then asks for a
+message (required: what the set is, who made the cards and their images), an email (optional, to answer) and a ticked
+box: the author made the cards and images, or may share them, and agrees to their being added to the game, free.
+- `POST /custom-set-submissions`, a form (`file`, `message`, `email`, `consent`), with the API key
+  (`network/customSetHttp.ts`). Checked as an upload is (archive, schema, engine, images: their headers only, nothing
+  is converted), in the upload queue.
+- Kept for review (`network/customSetSubmissions.ts`): the file as `db/custom-submissions/<id>.fscards` (named by its
+  id: nothing the sender wrote is in a path), its details in the `custom_set_submissions` table of `db/db.sqlite`.
+- Limits (`CUSTOM_CARD_LIMITS.submission`): a 3000-character message, 3 sets an hour per address and 30 from all
+  addresses (an address behind a proxy is read from its header, which can be forged), 2 GiB of files in all. The same
+  content twice (manifest and images, whatever the zip settings) is refused.
+
+**Reviewing.** The admin page lists the submissions ("Custom set submissions"): set, author, cards, languages, size,
+email, message. Its status is `new`, `reviewed`, `imported` or `declined` (`adminChangeSubmissionStatus`); imported and
+declined ones are hidden unless shown. The file is downloaded over HTTP (`GET /custom-set-submissions/<id>`), for a
+socket logged in as admin (`network/admins.ts`; it sends its id). Admins see a new submission at once.
+Files are never deleted by the server: remove a declined set's row and file by hand when space runs short.
+
+**Importing** (`bun run import:custom <set.fscards> --origin <origin> [--data <data repo>] [--out <folder>]`,
+`scripts/importCustomSet.ts`, `models/customSetImport.ts`). The set is checked again, then each card becomes:
+- `json/<origin>-<cardId>.json`, the engine's JSON with the official slug and origin, eternal links rewritten, the
+  English quote, and `defaultCount` when it has more than one copy (official copies are separate files instead);
+- a 962×1312 PNG (1312×962 for a room) in every language of the data repo. A language the set lacks gets the English
+  image, boxes and number boxes;
+- entries at the end of `boxes/<lang>.json`, `number-boxes/<lang>.json` and `translations/<lang>.json` (`cardNames`;
+  fr falls back to the English name, es and pt get none: they are translated in bulk). The files are partly
+  hand-formatted, so entries are added as text and the result is parsed back to check nothing else changed.
+
+With `--data` alone the cards are added to that checkout (refused if a slug or file exists, nothing written then);
+with `--out` they are written in an empty folder in the data repo's layout, with `IMPORT.md`. Warnings: boxes
+`bun check` refuses (order, first box above 0.66 on a card with stats), numbers it reads differently, enlarged images,
+translated quotes. A new origin is listed as work by hand: its `CardOrigin`, set toggle, icon and name. Then
+`bun check`, `bun run generate:front` and `bun run generate:card-metadata` in the data repo, and the game's tests.
+Tests: `src/tests/customSetSubmission.test.ts` (in-memory store, a mini data repo, copies of the real data files).
 
 ---
 
@@ -813,7 +839,7 @@ stayed in its monster slot as it was given (only in a long run, not alone).
 | M7 ✅ | Card maker | Form, effect builder, boxes editor, import/export, validation. Done: `/card-maker` (§5), shared `.fscards` reader and writer, shared text regions, required number boxes | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
 | M9 ✅ | Bots + fuzzing | Done: bot games with random custom sets, and the fixes they led to (§9) | M4, M6 |
-| M10 | Submission | Submit button, import script | M7 |
+| M10 ✅ | Submission | Done: "Send to the game" in the card maker, the submissions store and admin section, `import:custom` (§10) | M7 |
 
 M4 can first be tested with hand-written `.fscards` files, before the card maker exists.
 

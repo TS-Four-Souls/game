@@ -86,6 +86,13 @@ export const CUSTOM_CARD_LIMITS = {
     uploadsPerConnectionPerMinute: 10,
     parallelUploads: 2,
   },
+  /** Sets sent from the card maker to be added to the official game (§10). */
+  submission: {
+    messageLength: 3000,
+    perAddressPerHour: 3,
+    /** Files kept on the server for review, all together. */
+    storedBytesTotal: 2 * 1024 * 1024 * 1024,
+  },
 } as const;
 
 /* Card fields */
@@ -671,7 +678,19 @@ export const customSetPaths = {
     `/custom-sets/${encodeURIComponent(roomId)}/${setId}/${hash}/catalogue.json`,
   image: (roomId: string, setId: string, hash: string, cardId: string, width: number, lang: CustomLanguage) =>
     `/custom-sets/${encodeURIComponent(roomId)}/${setId}/${hash}/${cardId}_${width}_${lang}.webp`,
+  /**
+   * POST, a form: "file" (the .fscards archive), "message", "email" (optional), "consent" ("yes"). Header: x-api-key.
+   * A set sent to be added to the official game (§10), from the card maker.
+   */
+  submit: "/custom-set-submissions",
+  /** GET, the submitted file. Header: x-socket-id, an admin's socket id. */
+  submission: (id: number) => `/custom-set-submissions/${id}`,
 };
+
+/** Response of a submission (POST customSetPaths.submit). */
+export type CustomSetSubmitResponse =
+  | { status: 200; id: number }
+  | { status: 400 | 403 | 409 | 413 | 429 | 503; error: string; issues?: CustomSetIssue[] };
 
 /** Response of an upload. */
 export type CustomSetUploadResponse =

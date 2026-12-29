@@ -5,13 +5,19 @@
  *   POST /custom-sets/<roomId>                                    upload (host only), body: the .fscards archive
  *   GET  /custom-sets/<roomId>/<setId>/<hash>/catalogue.json      what clients need to show the cards
  *   GET  /custom-sets/<roomId>/<setId>/<hash>/<cardId>_<w>_<lang>.webp   card images
+ *
+ *   POST /custom-set-submissions                                  a set sent to be added to the game (§10), a form
+ *   GET  /custom-set-submissions/<id>                             its file (admins only)
  */
-import { CUSTOM_CARD_LIMITS, type CustomSetUploadResponse } from "@/shared/customCards";
+import { CUSTOM_CARD_LIMITS, type CustomSetSubmitResponse, type CustomSetUploadResponse } from "@/shared/customCards";
+import { isAdminSocket, adminSockets } from "./admins";
+import { submissionStore, submitCustomSet } from "./customSetSubmissions";
 import { addCustomSetToRoom, customCardImage, findCustomSet } from "./customSets";
 import { roomManager } from "./roomManager";
-import { sendRoomChangedToAll } from "./utils";
+import { sendAdminChanged, sendRoomChangedToAll } from "./utils";
 
 const PREFIX = "/custom-sets/";
+const SUBMISSIONS = "/custom-set-submissions";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -27,9 +33,13 @@ const notFound = (): Response => new Response("Not found", { status: 404, header
 
 const upload = (response: CustomSetUploadResponse): Response => json(response, response.status);
 
-/** Handles custom set requests, or returns null for any other request (socket.io). */
-export function handleCustomSetRequest(req: Request): Promise<Response> | Response | null {
+/**
+ * Handles custom set requests, or returns null for any other request (socket.io). `address` gives the sender's
+ * address, for the submissions' rate limit.
+ */
+export function handleCustomSetRequest(req: Request, address: () => string = () => "unknown"): Promise<Response> | Response | null {
   const url = new URL(req.url);
+  if (url.pathname === SUBMISSIONS || url.pathname.startsWith(`${SUBMISSIONS}/`)) return handleSubmissionRequest(req, url, address);
   if (!url.pathname.startsWith(PREFIX)) return null;
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
@@ -77,4 +87,54 @@ async function handleUpload(req: Request, room: ReturnType<typeof roomManager.fi
     sendRoomChangedToAll(room);
   }
   return upload(response);
+}
+
+/* Submissions (CUSTOM_CARDS_PLAN.md §10) */
+
+const submitted = (response: CustomSetSubmitResponse): Response => json(response, response.status);
+
+function handleSubmissionRequest(req: Request, url: URL, address: () => string): Promise<Response> | Response {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  if (req.method === "POST" && url.pathname === SUBMISSIONS) return handleSubmit(req, address());
+  const id = /^\/custom-set-submissions\/(\d{1,9})$/.exec(url.pathname);
+  if (req.method !== "GET" || !id) return notFound();
+  if (!isAdminSocket(req.headers.get("x-socket-id"))) return new Response("Forbidden", { status: 403, headers: CORS });
+  const file = submissionStore().file(Number(id[1]));
+  if (file === undefined) return notFound();
+  return new Response(file.bytes, {
+    headers: {
+      ...CORS,
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${file.setId}-${id[1]}.fscards"`,
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+async function handleSubmit(req: Request, address: string): Promise<Response> {
+  if (req.headers.get("x-api-key") !== process.env.FRONT_API_KEY) return submitted({ status: 403, error: "Invalid API key." });
+  const max = CUSTOM_CARD_LIMITS.setFileMaxBytes;
+  // The form holds the file and a few short fields.
+  if (Number(req.headers.get("content-length") ?? 0) > max + 64 * 1024)
+    return submitted({ status: 413, error: `The file is larger than ${max / 1024 / 1024} MB.` });
+  let form: Awaited<ReturnType<Request["formData"]>>;
+  try {
+    form = await req.formData();
+  } catch {
+    return submitted({ status: 400, error: "The request is not a form." });
+  }
+  const file = form.get("file");
+  if (!(file instanceof Blob)) return submitted({ status: 400, error: "The set's file is missing." });
+  if (file.size > max) return submitted({ status: 413, error: `The file is larger than ${max / 1024 / 1024} MB.` });
+  const text = (name: string): string => {
+    const value = form.get(name);
+    return typeof value === "string" ? value : "";
+  };
+  const response = await submitCustomSet(
+    new Uint8Array(await file.arrayBuffer()),
+    { message: text("message"), email: text("email"), consent: text("consent") === "yes" },
+    address,
+  );
+  if (response.status === 200) for (const admin of adminSockets()) sendAdminChanged(admin);
+  return submitted(response);
 }

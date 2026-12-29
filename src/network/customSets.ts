@@ -69,8 +69,8 @@ function allowUpload(connectionId: string, now = Date.now()): boolean {
 const MAX_WAITING = 20;
 let running = 0;
 const waiting: (() => void)[] = [];
-/** Runs uploads a few at a time, so that converting images never holds up running games. */
-async function inQueue<T>(task: () => Promise<T>): Promise<T | "busy"> {
+/** Runs uploads (and submissions) a few at a time, so that reading images never holds up running games. */
+export async function inQueue<T>(task: () => Promise<T>): Promise<T | "busy"> {
   if (running >= L.server.parallelUploads) {
     if (waiting.length >= MAX_WAITING) return "busy";
     await new Promise<void>((resolve) => waiting.push(resolve));

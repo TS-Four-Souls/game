@@ -1269,9 +1269,30 @@ const adminStatsSchema = z.object({
 
 export type AdminStats = z.infer<typeof adminStatsSchema>;
 
+/** Where a submitted custom set is in its review (CUSTOM_CARDS_PLAN.md §10). */
+const customSetSubmissionStatusSchema = z.enum(["new", "reviewed", "imported", "declined"]);
+export type CustomSetSubmissionStatus = z.infer<typeof customSetSubmissionStatusSchema>;
+
+/** A custom set sent from the card maker to be added to the official game; its file is downloaded over HTTP. */
+const adminCustomSetSubmissionSchema = z.object({
+  id: z.number(),
+  createdAt: z.string(),
+  setId: z.string(),
+  setName: z.string(),
+  author: z.string().nullable(),
+  cardCount: z.number(),
+  languages: z.array(z.string()),
+  message: z.string(),
+  email: z.string().nullable(),
+  bytes: z.number(),
+  status: customSetSubmissionStatusSchema,
+});
+export type AdminCustomSetSubmission = z.infer<typeof adminCustomSetSubmissionSchema>;
+
 const adminResponseSchema = z.object({
   rooms: z.array(adminRoomSchema),
   messages: z.array(adminMessageSchema),
+  submissions: z.array(adminCustomSetSubmissionSchema),
   stats: adminStatsSchema,
 });
 export type AdminResponse = z.infer<typeof adminResponseSchema>;
@@ -1300,6 +1321,11 @@ export type AdminGetLogsResponse = z.infer<typeof adminGetLogsResponseSchema>;
 const adminChangeMessageStatusRequestSchema = z.object({
   id: z.number(),
   resolved: z.boolean(),
+});
+
+const adminChangeSubmissionStatusRequestSchema = z.object({
+  id: z.number(),
+  status: customSetSubmissionStatusSchema,
 });
 export type AdminChangeMessageStatusRequest = z.infer<
   typeof adminChangeMessageStatusRequestSchema
@@ -1366,6 +1392,7 @@ export const schemas = {
   adminLoginRequest: adminLoginRequestSchema,
   adminGetLogsRequest: adminGetLogsRequestSchema,
   adminChangeMessageStatusRequest: adminChangeMessageStatusRequestSchema,
+  adminChangeSubmissionStatusRequest: adminChangeSubmissionStatusRequestSchema,
   adminReplyToMessageRequest: adminReplyToMessageRequestSchema,
 };
 
@@ -1412,6 +1439,9 @@ export namespace Requests {
   export type SwitchToCopy = z.infer<typeof switchToCopyRequestSchema>;
   export type AdminLogin = z.infer<typeof adminLoginRequestSchema>;
   export type AdminGetLogs = z.infer<typeof adminGetLogsRequestSchema>;
+  export type AdminChangeSubmissionStatus = z.infer<
+    typeof adminChangeSubmissionStatusRequestSchema
+  >;
   export type AdminChangeMessageStatus = z.infer<
     typeof adminChangeMessageStatusRequestSchema
   >;
@@ -1483,6 +1513,7 @@ export namespace Responses {
   export type AdminLogin = BasicResponse;
   export type AdminGetLogs = AdminGetLogsResponse;
   export type AdminChangeMessageStatus = BasicResponse;
+  export type AdminChangeSubmissionStatus = BasicResponse;
   export type AdminReplyToMessage = AdminReplyToMessageResponse;
 }
 
@@ -1723,6 +1754,10 @@ export interface ClientToServerEvents {
   adminChangeMessageStatus: (
     request: Requests.AdminChangeMessageStatus,
     callback: (response: Responses.AdminChangeMessageStatus) => void,
+  ) => void;
+  adminChangeSubmissionStatus: (
+    request: Requests.AdminChangeSubmissionStatus,
+    callback: (response: Responses.AdminChangeSubmissionStatus) => void,
   ) => void;
 
   adminReplyToMessage: (

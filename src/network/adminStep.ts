@@ -13,10 +13,30 @@ import {
 } from "@/utils/db";
 import { sendEmail } from "@/utils/mail";
 import { roomManager } from "./roomManager";
+import { registerAdminSocket } from "./admins";
+import { submissionStore } from "./customSetSubmissions";
 
 export const enterAdminStep = (socket: Socket): void => {
+  // Lets this socket download submitted custom sets (network/customSetHttp.ts).
+  registerAdminSocket(socket);
   sendAdminChanged(socket);
   globalEndpoints(socket);
+
+  socket.on("adminChangeSubmissionStatus", async (payload, callback) =>
+    errorGuardedEndpoint(callback, async () =>
+      payloadGuardedEndpoint(
+        payload,
+        schemas.adminChangeSubmissionStatusRequest,
+        callback,
+        (payload) => {
+          if (!submissionStore().setStatus(payload.id, payload.status))
+            return callback({ status: 400, error: "Submission not found" });
+          sendAdminChanged(socket);
+          return callback({ status: 200 });
+        },
+      ),
+    ),
+  );
 
   socket.on("adminChangeMessageStatus", async (payload, callback) =>
     errorGuardedEndpoint(callback, async () =>

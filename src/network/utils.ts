@@ -17,6 +17,7 @@ import type {
 } from "@/shared/api";
 import { MAX_PLAYER_COUNT, roomManager } from "./roomManager";
 import { getAdminMessages, getHourlyGameStats } from "@/utils/db";
+import { submissionStore } from "./customSetSubmissions";
 import { Game } from "@/models/game";
 import { GameError } from "@/models/GameError";
 import { toSerializedTranslation } from "@/utils/translation";
@@ -203,6 +204,7 @@ export const sendAdminChanged = (socket: Socket): void => {
   socket.emit("on:admin:changed", {
     rooms: roomManager.adminRooms,
     messages: getAdminMessages(),
+    submissions: submissionStore().list(),
     stats: {
       hourly: getHourlyGameStats(),
     },

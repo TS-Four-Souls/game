@@ -53,6 +53,9 @@ export default {
   ...engineHandler,
   // Custom set uploads, catalogues and images (network/customSetHttp.ts); everything else is socket.io.
   fetch(req: Request, server: Parameters<typeof engineHandler.fetch>[1]) {
-    return handleCustomSetRequest(req) ?? engineHandler.fetch(req, server);
+    // Behind a proxy, the sender's address is in its header.
+    const address = (): string =>
+      req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? server.requestIP(req)?.address ?? "unknown";
+    return handleCustomSetRequest(req, address) ?? engineHandler.fetch(req, server);
   },
 };
