@@ -83,6 +83,11 @@ export function charactersOf(seed: number, manifest: CustomSetManifest): string[
     return characters;
 }
 
+/** A deck empty even with its discard shuffled in ends the game (Deck.drawCardAt throws as it ends it): not a problem. */
+function endedByAnEmptyDeck(game: { isGameOver: boolean }, logged: string): boolean {
+    return game.isGameOver && logged.includes("Cannot draw card at position");
+}
+
 /** Runs f with Math.random, crypto.randomUUID and console.error the game's own, restored afterwards. */
 async function isolated<T>(game: { random: () => number }, logged: string[], f: () => Promise<T>): Promise<T> {
     const originalRandom = Math.random;
@@ -168,7 +173,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
         /** The checks after a step; false when the game must stop. */
         const check = (): boolean => {
             const found = alwaysChecks(game);
-            found.push(...logged.splice(0).map(e => `LOGGED ERROR ${e}`));
+            found.push(...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`));
             // What the server sends each player must build and serialize (a throw there stops every update).
             // Over, the game is no longer sent (a game over broadcast is): detailedStateJSON refuses it.
             if ((options.serializeEach || step % 10 === 0) && !game.isGameOver)
@@ -240,7 +245,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
         }
         if (options.roundTrips && problems.length === 0) {
             lastAction = "round trips at the end";
-            for (const p of [...roundTripChecks(game, counts), ...logged.splice(0).map(e => `LOGGED ERROR ${e}`)]) report(p);
+            for (const p of [...roundTripChecks(game, counts), ...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`)]) report(p);
         }
     });
     const used = allZones(game).filter(([zone, c]) => isCustom(c) && !zone.startsWith("deck:")).length;
@@ -339,7 +344,7 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40)
                 if (!(e instanceof GameError)) { problems.push(`step ${step}: CRASH ${(e as Error).stack?.split("\n").slice(0, 6).join(" <- ")} | last=${lastAction}`); break; }
             }
             await idle();
-            const errors = logged.splice(0);
+            const errors = logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e));
             if (errors.length > 0) { problems.push(...errors.map(e => `step ${step}: LOGGED ERROR ${e} | last=${lastAction}`)); break; }
         }
     });

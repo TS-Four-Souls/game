@@ -65,13 +65,16 @@ describe("Random custom sets in bot games", () => {
 
 /* What the bot games found: each fix, on its own. */
 
+/** Who starts, the monsters and the treasures drawn: the same in each run (TEST_SEED tries others). */
+const SETUP_SEED = process.env.TEST_SEED ?? "found-by-custom-set-bot-games";
+
 /**
  * A game whose decks have a custom card of that kind with those abilities (not validated: a hand-made set's text), and
  * that card, taken from its deck. A real card: a copy (copyCard) would never be discarded.
  */
 async function gameWith(type: "loot" | "treasure", effectOutcome: string[]) {
     const custom = { id: "found", type, ...(type === "treasure" ? { subtype: "paidtreasure" } : {}), effectOutcome, boxes: {}, i18n: { en: { name: "Found" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
-    const setup = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("found1", custom)] });
+    const setup = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("found1", custom)] });
     const deck = (type === "loot" ? setup.game.decks.loot : setup.game.decks.treasure) as unknown as { getCard(f: (c: Card) => boolean): Card | undefined };
     const card = deck.getCard(c => c.slug === "custom-found1-found")!;
     return { ...setup, card };
@@ -147,7 +150,7 @@ async function gameWithEternal(effectOutcome: string[]) {
     const card = (id: string, extra: Record<string, unknown>) => ({ id, boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1, ...extra }) as unknown as CustomCard;
     const hero = card("hero", { type: "character", effectOutcome: ["[Tap Effect] Gain 1¢."], stats: { healthPoints: 2, attackPoints: 1 }, eternalCard: "relic" });
     const relic = card("relic", { type: "eternal", effectOutcome });
-    return setupTestGame({ characters: ["custom-start1-hero", "b2-isaac"], customCards: [customCardToEngineJson("start1", hero), customCardToEngineJson("start1", relic)] });
+    return setupTestGame({ randomSeed: SETUP_SEED, characters: ["custom-start1-hero", "b2-isaac"], customCards: [customCardToEngineJson("start1", hero), customCardToEngineJson("start1", relic)] });
 }
 
 describe("Found by the custom set bot games, second round (heavy M9)", () => {
@@ -172,7 +175,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
     });
 
     it("a capability check that throws doesn't stop the state update, nor the bots", async () => {
-        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
         game.cardHandler.addInPlay(player1, game.decks.treasure.draw());
         game.actions.canActivate = () => { throw new TypeError("a check the engine can't make"); };
         const { result: state, logged } = quietly(() => game.detailedStateJSON(player1) as unknown as { me: { inPlay: { capabilities: { activate: unknown } }[] } });
@@ -284,7 +287,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
     it("a monster's \"each time another player gains ¢, they must give you 1¢\" doesn't stop the gain, and isn't offered on a monster", async () => {
         const text = "Each time another player gains ¢, they must give you 1¢.";
         const magnet = { id: "magnet", type: "monster", subtype: "bmonster", effectOutcome: [text], stats: { healthPoints: 2, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 }, boxes: {}, i18n: { en: { name: "Magnet" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
-        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("steal1", magnet)], monsters: ["custom-steal1-magnet"] });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("steal1", magnet)], monsters: ["custom-steal1-magnet"] });
         expect(game.encounters.monsters.some(m => m.card.slug === "custom-steal1-magnet")).toBe(true);
         const coins = player1.coins;
         expect(() => game.gainCoins(player1, 3, player1.character)).not.toThrow();
@@ -301,7 +304,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
     });
 
     it("attack modifiers come off in any order: a +1 leaving play after a -2 doesn't throw (a room discarded mid-resolution)", async () => {
-        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
         const base = player1.attackPoints;
         const card = player1.character;
         game.entityHandler.addAttack(player1, 1, card); // a room's "+1 [atk]"
@@ -345,7 +348,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
     });
 
     it("Curse of the Soulless shuffled into the monster deck stops listening: discarded from the deck, it isn't given away", async () => {
-        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
         const soulless = game.obtainCard("r-curse_of_the_soulless") as MonsterCard;
         const listening = () => (listenerCallbacks(game).get("on:card:discarded:before") ?? []).length;
         const before = listening();
@@ -361,7 +364,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
 
     it("an event's \"Roll- 4 or 4: Put this on top of the monster deck.\" that misses puts the event into discard, not nowhere", async () => {
         const ev = { id: "ev", type: "monster", subtype: "gevent", effectOutcome: ["Roll-\n4 or 4: Put this on top of the monster deck."], boxes: {}, i18n: { en: { name: "Ev" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
-        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("ev1", ev)] });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("ev1", ev)] });
         await game.resolveEntireStack();
         const card = game.obtainCard("custom-ev1-ev") as MonsterCard;
         game.decks.monster.addTopPosition(card);
@@ -374,7 +377,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
 
     it("the monster attacked put into discard mid-attack (\"put each other monster into discard\") is out of the combat", async () => {
         const custom = { id: "found", type: "loot", effectOutcome: ["Put each other monster into discard."], boxes: {}, i18n: { en: { name: "Found" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
-        const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("found1", custom)], monsters: ["b2-fly", "b2-fatty"] });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("found1", custom)], monsters: ["b2-fly", "b2-fatty"] });
         const card = (game.decks.loot as unknown as { getCard(f: (c: Card) => boolean): Card }).getCard(c => c.slug === "custom-found1-found");
         await game.resolveEntireStack();
         const monster = game.monsters[0]!;
@@ -390,7 +393,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
     });
 
     it("Keke Is You's \"this turn, if this would die …\" leaves no cleaner on the card once the turn is over (one more each turn)", async () => {
-        const { game } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        const { game } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
         await game.resolveEntireStack();
         const keke = game.obtainCard("rwz-keke_is_you") as MonsterCard;
         game.encounters.forceSetMonsterAtSlot(0, keke);
@@ -405,7 +408,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
     });
 
     it("the owner of an item entering play is found while a later player has no character yet (setup: a room makes each item a D6 as it enters play)", async () => {
-        const { game, player1, player2 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"] });
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
         const item = game.decks.treasure.cards[0] as ItemCard; // entering play: in no one's area yet
         const kept = (player2 as unknown as { _character: unknown })._character;
         (player2 as unknown as { _character: unknown })._character = undefined; // given after player 1's starting item
@@ -419,7 +422,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         const card = (id: string, extra: Record<string, unknown>) => ({ id, boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1, ...extra }) as unknown as CustomCard;
         const hero = card("hero", { type: "character", effectOutcome: ["[Tap Effect] Swap this with a non-eternal item another player controls."], stats: { healthPoints: 2, attackPoints: 1 }, eternalCard: "relic" });
         const relic = card("relic", { type: "eternal", effectOutcome: ["[Tap Effect] Loot 1."] });
-        const { game, player1, player2 } = await setupTestGame({ characters: ["custom-start1-hero", "b2-isaac"], customCards: [customCardToEngineJson("start1", hero), customCardToEngineJson("start1", relic)] });
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["custom-start1-hero", "b2-isaac"], customCards: [customCardToEngineJson("start1", hero), customCardToEngineJson("start1", relic)] });
         await game.resolveEntireStack();
         const item = game.decks.treasure.cards.find(c => !c.eternal) as ItemCard;
         game.cardHandler.addInPlay(player2!, item);
@@ -445,5 +448,141 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
         expect(game.decks.treasure.discard).toContain(card as ItemCard);
         expect(card.cleaners.filter(f => f.toString().replace(/\s/g, "") !== "()=>{}")).toEqual([]);
+    });
+
+    it("a monster that becomes an item with \"Each time a player is killed by another player, …\" is read: \"killed\" in the item's ability isn't about its killer", async () => {
+        const text = "When this dies, this becomes an item with \"Each time a player is killed by another player, loot 1.\" and loses all other abilities. The active player gains it.";
+        const nail = { id: "nail", type: "monster", subtype: "bmonster", effectOutcome: [text], stats: { healthPoints: 2, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 }, boxes: {}, i18n: { en: { name: "Nail" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("kill1", nail)], monsters: ["custom-kill1-nail"] });
+        const drain = async () => { for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack(); };
+        await drain();
+        const mob = game.monsters.find(m => m.card.slug === "custom-kill1-nail")!;
+        const [active, other] = game.currentPlayer === player1 ? [player1, player2!] : [player2!, player1];
+        game.entityHandler.kill(active, mob, { card: active.character, visualEffectBox: undefined });
+        await drain();
+        expect(active.inPlay.some(c => c.slug === "custom-kill1-nail")).toBe(true);
+        const hand = active.hand.cards.length;
+        game.entityHandler.kill(active, other, { card: active.character, visualEffectBox: undefined });
+        await drain();
+        expect(active.hand.cards.length).toBe(hand + 1);
+    });
+
+    it("Soul of Greed goes to one player when a gain makes each player gain ¢: the check a gain inside it made doesn't run again", async () => {
+        const card = (id: string, extra: Record<string, unknown>) => ({ id, boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1, ...extra }) as unknown as CustomCard;
+        const banker = card("banker", { type: "character", effectOutcome: ["[Tap Effect] Loot 1."], stats: { healthPoints: 2, attackPoints: 1 }, eternalCard: "vault" });
+        const vault = card("vault", { type: "eternal", effectOutcome: ["If a player would gain any amount of ¢, instead each player gains that much ¢."] });
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["custom-greed1-banker", "b2-isaac"], customCards: [customCardToEngineJson("greed1", banker), customCardToEngineJson("greed1", vault)], bonusSouls: ["b2-soul_of_greed"] });
+        await game.resolveEntireStack();
+        for (const p of [player1, player2!]) (p as unknown as { _coin: number })._coin = 20;
+        game.gainCoins(player1, 5, "debug"); // each player has 25¢: the first check run gives the soul
+        const holders = game.players.filter(p => p.souls.some(s => s.slug === "b2-soul_of_greed"));
+        expect(holders.length).toBe(1);
+        expect(duplicates(game)).toEqual([]);
+    });
+
+    it("a roll after a cost that chooses items reads the player chosen before it: \"Destroy 2 items you control: Choose a player. Roll- That player gains ¢ equal to the result.\"", async () => {
+        const { game, player1, card } = await gameWith("treasure", ["[Paid Effect] Destroy 2 items you control:\nChoose a player. Roll-\nThat player gains ¢ equal to the result."]);
+        await game.resolveEntireStack();
+        const item = card as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        const paying = game.decks.treasure.cards.filter(c => !c.eternal && c.effectOutcomes.every(t => !t.toLowerCase().includes("enters play"))).slice(0, 2);
+        for (const c of paying) game.cardHandler.addInPlay(player1, c);
+        const built = TargetBuilder.buildRandomValidTargets(game, player1, item, "inPlay") as { index: number | "tap"; targets: unknown[] };
+        expect(typeof built).toBe("object");
+        const chosen = built.targets.at(-1) as typeof player1;
+        expect(game.players).toContain(chosen);
+        const coins = new Map(game.players.map(p => [p, p.coins]));
+        // The cost's two items (the random ones may name one twice), then the player.
+        await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), [...paying, chosen] as never[], built.index);
+        game.random = () => 0.4; // rolls a 3
+        const { logged } = await (async () => { const out: string[] = []; const error = console.error; console.error = (...a: unknown[]) => { out.push(a.map(String).join(" ")); }; try { for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack(); } finally { console.error = error; } return { logged: out }; })();
+        expect(logged).toEqual([]);
+        expect(chosen.coins).toBe(coins.get(chosen)! + 3);
+    });
+
+    it("an event whose only ability is \"The active player may attack an additional time this turn.\" has it as its effect (XL Floor has it beside another)", async () => {
+        const ev = { id: "ev", type: "monster", subtype: "bevent", effectOutcome: ["The active player may attack an additional time this turn."], boxes: {}, i18n: { en: { name: "Ev" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const attacksAfter = async (slug: string) => {
+            const { game } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("ev2", ev)] });
+            await game.resolveEntireStack();
+            game.decks.monster.addTopPosition(game.obtainCard(slug) as MonsterCard);
+            const p = game.currentPlayer;
+            game.actions.declareAttack(p);
+            await game.actions.declareAttackOnEntity(p, "topDeck", 0);
+            const logged: string[] = [];
+            const error = console.error;
+            console.error = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); };
+            try { for (let i = 0; i < 30 && !game.stack.isEmpty(); i++) await game.actions.resolveStack(); } finally { console.error = error; }
+            return { logged, attacks: p.attackThisTurn };
+        };
+        const official = await attacksAfter("b2-xl_floor");
+        const custom = await attacksAfter("custom-ev2-ev");
+        expect(custom.logged).toEqual([]);
+        expect(custom.attacks).toBe(official.attacks);
+    });
+
+    it("a ↷ ability whose cost can't be paid (\"[Tap Effect] Remove 1 counter from this: …\", \"Discard 2 loot cards: …\") can't be used (Golden Trinket's choice makes the same check)", async () => {
+        for (const text of ["[Tap Effect] Remove 1 counter from this:\nLoot 1.", "[Tap Effect] Discard 2 loot cards:\nGain 3¢."]) {
+            const { game, player1, card } = await gameWith("treasure", [text]);
+            await game.resolveEntireStack();
+            const item = card as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            expect(item.counters.value("normal")).toBe(0);
+            expect(player1.hand.cards.length).toBe(0);
+            expect(game.actions.canActivate(item, player1)).not.toBe(true);
+            expect(TargetBuilder.verifyPaiementCanBeMade(game, player1, item, text)).not.toBe(true);
+            // Paid, it can.
+            game.cardHandler.addToCounter(player1, item, "normal", 1);
+            game.cardHandler.loot(player1, 2);
+            expect(TargetBuilder.verifyPaiementCanBeMade(game, player1, item, text)).toBe(true);
+        }
+    });
+
+    it("an item's \"Give this card to another player.\" asks which player with the ability's other targets, and gives it to that player (not to the cost's item)", async () => {
+        for (const cost of ["Pay 1¢", "Destroy an item you control"]) {
+            const { game, player1, player2, card } = await gameWith("treasure", [`[Paid Effect] ${cost}:\nGive this card to another player, then loot 1.`]);
+            await game.resolveEntireStack();
+            const item = card as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            const other = game.decks.treasure.cards.find(c => !c.eternal && c.effectOutcomes.every(t => !t.toLowerCase().includes("enters play")))!;
+            game.cardHandler.addInPlay(player1, other);
+            game.gainCoins(player1, 2, "debug");
+            const built = TargetBuilder.buildRandomValidTargets(game, player1, item, "inPlay") as { index: number | "tap"; targets: unknown[] };
+            expect(built.targets).toContain(player2);
+            const targets = built.targets.map(t => t === item ? other : t); // the other item pays, not this one
+            const hand = player1.hand.cards.length;
+            await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), targets as never[], built.index);
+            for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+            expect(player2!.inPlay).toContain(item);
+            expect(player1.hand.cards.length).toBe(hand + 1);
+        }
+    });
+
+    it("a curse whose \"Each time a monster or player dies, this becomes a soul. Gain it.\" resolves leaves its player's curses: it's a soul only", async () => {
+        const hex = { id: "hex", type: "monster", subtype: "curse", effectOutcome: ["Each time a monster or player dies, this becomes a soul. Gain it."], boxes: {}, i18n: { en: { name: "Hex" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("hex1", hex)] });
+        await game.resolveEntireStack();
+        const curse = game.obtainCard("custom-hex1-hex") as MonsterCard;
+        await game.cardHandler.addCurse(player1, curse);
+        await game.resolveEntireStack();
+        game.entityHandler.kill(player1, player2!, { card: player1.character, visualEffectBox: undefined });
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(player1.souls).toContain(curse);
+        expect(player1.curses).not.toContain(curse);
+        expect(duplicates(game)).toEqual([]);
+    });
+
+    it("a trinket's \"Each time you would die, put this on the bottom of the loot deck.\" takes it out of play: it stops listening in the deck", async () => {
+        const charm = { id: "charm", type: "loot", trinket: true, effectOutcome: ["Each time you would die, put this on the bottom of the loot deck."], boxes: {}, i18n: { en: { name: "Charm" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("charm1", charm)] });
+        await game.resolveEntireStack();
+        const trinket = game.obtainCard("custom-charm1-charm") as LootCard;
+        expect(trinket.trinket).toBe(true);
+        game.cardHandler.addInPlay(player1, trinket);
+        game.entityHandler.kill(player2!, player1, { card: player2!.character, visualEffectBox: undefined });
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(game.decks.loot.cards).toContain(trinket);
+        expect(player1.inPlay).not.toContain(trinket);
+        expect(trinket.cleaners.filter(f => f.toString().replace(/\s/g, "") !== "()=>{}")).toEqual([]);
     });
 });

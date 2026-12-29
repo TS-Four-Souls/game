@@ -525,7 +525,9 @@ export function turnChangeChecks(game: Game, what: { listenerCard?: WeakMap<obje
                 const text = ((t.visualEffectBox as { description?: string } | undefined)?.description ?? (card?.effectOutcomes ?? []).join(" ")).toLowerCase();
                 // Spelunking Pack's own effect lasts; the "this turn" texts are those of its gained abilities.
                 if (t.card.slug === "rwz-spelunking_pack") continue;
-                if (/till end of turn|this turn|till the end of the turn/.test(text) && !/next turn|start of your next/.test(text))
+                // "+2 to your next roll" lasts till that roll, whatever turn it is: with no box to tell them apart, a text
+                // that has one too isn't checked.
+                if (/till end of turn|this turn|till the end of the turn/.test(text) && !/next turn|start of your next|next (attack )?roll/.test(text))
                     problems.push(`STALE TEMPORARY EFFECT on ${e.id} from ${t.card.slug} (issuer ${t.issuer}): ${text.slice(0, 160)}`);
             }
     if (what.cleaners)
