@@ -1503,7 +1503,7 @@ export namespace Responses {
     | BasicResponse
     | {
         status: 409;
-        error: string;
+        error: string | SerializedTranslation;
         missingCustomSets: { id: string; name: string }[];
       };
   export type LoadGameParameters = BasicResponse;

@@ -10,8 +10,10 @@ import { createCardFromJson, type Card } from "@/models/cards";
 import { Game } from "@/models/game";
 import type { GameParameters } from "@/models/gameParameters";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
+import type { SerializedTranslation } from "@/shared/api";
 import {
   customCardSlug,
+  customIssue,
   customMainLanguage,
   type CustomLanguage,
   type CustomCard,
@@ -71,7 +73,8 @@ export function customCardToEngineJson(setId: string, card: CustomCard, mainLang
     front: "",
     back: "",
     minimumPlayers: card.minimumPlayers,
-    defaultCount: card.count,
+    // Copies are for the cards of a deck: a character is offered once, and its eternal comes with it.
+    ...(card.type === "character" || card.type === "eternal" ? {} : { defaultCount: card.count }),
   };
   switch (card.type) {
     case "character":
@@ -203,12 +206,14 @@ export function validateCustomSet(
   const game = new Game(`custom-set-validation-${manifest.id}`);
 
   for (const custom of manifest.cards) {
-    const issue = (path: string, message: string) => issues.push({ cardId: custom.id, path, message });
+    const issue = (path: string, message: SerializedTranslation) => issues.push({ cardId: custom.id, path, message });
+    // The engine's errors are in English: they stay so, in a message of their own.
+    const engineError = (error: string) => customIssue("customIssues.set.engineError", { error });
     const json = customCardToEngineJson(manifest.id, custom, customMainLanguage(manifest.languages));
     cards.push(json);
 
     if (names.has(normalizeName(json.name)))
-      issue(`i18n.${customMainLanguage(manifest.languages)}.name`, `"${json.name}" is the name of an official card. Choose another name.`);
+      issue(`i18n.${customMainLanguage(manifest.languages)}.name`, customIssue("customIssues.set.officialName", { name: json.name }));
 
     const built = buildAndParse(game, json);
     if ("error" in built) {
@@ -217,8 +222,8 @@ export function validateCustomSet(
         const alone = buildAndParse(game, { ...json, effectOutcome: [line] });
         return "error" in alone ? [{ index, error: alone.error }] : [];
       });
-      if (failing.length === 0) issue("effectOutcome", built.error);
-      for (const { index, error } of failing) issue(`effectOutcome.${index}`, error);
+      if (failing.length === 0) issue("effectOutcome", engineError(built.error));
+      for (const { index, error } of failing) issue(`effectOutcome.${index}`, engineError(error));
       continue; // Without the card, its text regions are unknown.
     }
 
@@ -227,7 +232,10 @@ export function validateCustomSet(
     for (const lang of manifest.languages) {
       const boxes = custom.boxes[lang]?.length ?? 0;
       if (boxes !== regions)
-        issue(`boxes.${lang}`, `Expected ${regions} box${regions === 1 ? "" : "es"}, one per text region ("roll-" and "choose one-" abilities have one per line), but got ${boxes}.`);
+        issue(
+          `boxes.${lang}`,
+          customIssue(regions === 1 ? "customIssues.set.boxCountOne" : "customIssues.set.boxCountOther", { expected: regions, count: boxes, roll: "roll-", chooseOne: "choose one-" }),
+        );
     }
   }
 

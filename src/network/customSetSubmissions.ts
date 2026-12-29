@@ -9,11 +9,12 @@ import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AdminCustomSetSubmission, CustomSetSubmissionStatus } from "@/shared/api";
+import type { AdminCustomSetSubmission, CustomSetSubmissionStatus, SerializedTranslation } from "@/shared/api";
 import { readCustomSetArchive } from "@/shared/customSetArchive";
 import {
   CUSTOM_CARD_LIMITS,
   customCardOrientation,
+  customIssue,
   type CustomSetIssue,
   type CustomSetManifest,
   type CustomSetSubmitResponse,
@@ -197,9 +198,10 @@ export interface SubmissionForm {
   consent: boolean;
 }
 
-type Failure = Extract<CustomSetSubmitResponse, { error: string }>;
-const failure = (status: Failure["status"], error: string, issues?: CustomSetIssue[]): Failure =>
+type Failure = Extract<CustomSetSubmitResponse, { error: unknown }>;
+const failure = (status: Failure["status"], error: SerializedTranslation, issues?: CustomSetIssue[]): Failure =>
   issues === undefined ? { status, error } : { status, error, issues };
+const HAS_ERRORS = customIssue("customIssues.set.hasErrors");
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
@@ -221,20 +223,19 @@ export async function submitCustomSet(
 ): Promise<CustomSetSubmitResponse> {
   const message = form.message.trim();
   const email = form.email.trim();
-  if (!form.consent) return failure(400, "Agree to have your cards added to the game first.");
-  if (message.length === 0) return failure(400, "Write a message: what is the set, who made the cards and their art.");
-  if (message.length > L.messageLength) return failure(400, `The message is longer than ${L.messageLength} characters.`);
-  if (email !== "" && !EMAIL.test(email)) return failure(400, "This email address is not valid.");
+  if (!form.consent) return failure(400, customIssue("customIssues.submit.consent"));
+  if (message.length === 0) return failure(400, customIssue("customIssues.submit.messageRequired"));
+  if (message.length > L.messageLength) return failure(400, customIssue("customIssues.submit.messageTooLong", { max: L.messageLength }));
+  if (email !== "" && !EMAIL.test(email)) return failure(400, customIssue("customIssues.submit.invalidEmail"));
   if (archive.byteLength > CUSTOM_CARD_LIMITS.setFileMaxBytes)
-    return failure(413, `The file is larger than ${CUSTOM_CARD_LIMITS.setFileMaxBytes / 1024 / 1024} MB.`);
-  if (!allowSubmission(address, now)) return failure(429, "Too many sets sent: wait an hour and try again.");
+    return failure(413, customIssue("customIssues.file.tooLarge", { max: CUSTOM_CARD_LIMITS.setFileMaxBytes / 1024 / 1024 }));
+  if (!allowSubmission(address, now)) return failure(429, customIssue("customIssues.submit.tooMany"));
 
   const checked = await inQueue(() => checkSubmission(archive));
-  if (checked === "busy") return failure(503, "The server is busy: try again in a moment.");
+  if (checked === "busy") return failure(503, customIssue("customIssues.server.busy"));
   if ("error" in checked) return checked;
-  if (store.hasContent(checked.contentHash)) return failure(409, "This set was already sent, as it is.");
-  if (store.storedBytes() + archive.byteLength > L.storedBytesTotal)
-    return failure(503, "The server can't take more sets right now: try again later.");
+  if (store.hasContent(checked.contentHash)) return failure(409, customIssue("customIssues.submit.alreadySent"));
+  if (store.storedBytes() + archive.byteLength > L.storedBytesTotal) return failure(503, customIssue("customIssues.submit.serverFull"));
 
   recordSubmission(address, now);
   const id = store.add({ manifest: checked.manifest, message, email: email === "" ? null : email, contentHash: checked.contentHash, archive }, new Date(now));
@@ -243,15 +244,15 @@ export async function submitCustomSet(
 
 async function checkSubmission(archive: Uint8Array): Promise<{ manifest: CustomSetManifest; contentHash: string } | Failure> {
   const read = readCustomSetArchive(archive);
-  if (!read.success) return failure(400, "The custom set has errors.", read.issues);
+  if (!read.success) return failure(400, HAS_ERRORS, read.issues);
   const validated = validateCustomSet(read.manifest);
-  if (!validated.success) return failure(400, "The custom set has errors.", validated.issues);
+  if (!validated.success) return failure(400, HAS_ERRORS, validated.issues);
   const issues: CustomSetIssue[] = [];
   for (const image of read.images) {
     const card = read.manifest.cards.find((c) => c.id === image.cardId)!;
     const result = await checkCardImage(image.bytes, customCardOrientation(card));
     if (!result.success) issues.push({ cardId: card.id, path: `images/${card.id}/${image.lang}`, message: result.error });
   }
-  if (issues.length > 0) return failure(400, "The custom set has errors.", issues);
+  if (issues.length > 0) return failure(400, HAS_ERRORS, issues);
   return { manifest: read.manifest, contentHash: contentHash(read.manifest, read.images) };
 }

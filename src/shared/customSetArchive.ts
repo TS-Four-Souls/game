@@ -7,11 +7,13 @@
  * more, so a "zip bomb" is refused. Only these names are read: nothing is ever written to disk or run.
  *
  * Shared between the game server and the client, like api.ts: keep the copy in front-astro/src/shared/ identical.
- * It must only depend on fflate and customCards.ts.
+ * It must only depend on fflate and customCards.ts (and api.ts's types). Its messages are customIssues (customCards.ts).
  */
 import { unzipSync, zipSync } from "fflate";
+import type { SerializedTranslation } from "./api";
 import {
   CUSTOM_CARD_LIMITS,
+  customIssue,
   validateCustomSetManifest,
   type CustomLanguage,
   type CustomSetIssue,
@@ -35,55 +37,72 @@ export type ReadArchiveResult =
   | { success: true; manifest: CustomSetManifest; images: ArchiveImage[] }
   | { success: false; issues: CustomSetIssue[] };
 
-const fail = (message: string, path = "archive"): { success: false; issues: CustomSetIssue[] } => ({ success: false, issues: [{ path, message }] });
+const fail = (message: SerializedTranslation, path = "archive"): { success: false; issues: CustomSetIssue[] } => ({ success: false, issues: [{ path, message }] });
+const MB = 1024 * 1024;
+
+/** An archive that can't be written (writeCustomSetArchive): `issue` says why, as a message. */
+export class CustomSetArchiveError extends Error {
+  constructor(readonly issue: SerializedTranslation) {
+    super(issue.key);
+    this.name = "CustomSetArchiveError";
+  }
+}
 
 type Unzipped = { success: true; files: Record<string, Uint8Array>; json: unknown; issues: CustomSetIssue[] } | { success: false; issues: CustomSetIssue[] };
 
 /** The archive's files, read within the limits, and its manifest's JSON (not checked yet). */
 function unzipChecked(archive: Uint8Array): Unzipped {
   if (archive.byteLength > L.setFileMaxBytes)
-    return fail(`The file is larger than ${L.setFileMaxBytes / 1024 / 1024} MB.`);
+    return fail(customIssue("customIssues.file.tooLarge", { max: L.setFileMaxBytes / MB }));
 
   const issues: CustomSetIssue[] = [];
   let entries = 0;
   let inflated = 0;
   let files: Record<string, Uint8Array>;
+  /** Why the filter stopped reading the archive. */
+  let refused: SerializedTranslation | undefined;
+  const refuse = (message: SerializedTranslation): never => {
+    refused = message;
+    throw new Error(message.key);
+  };
   try {
     files = unzipSync(archive, {
       filter(file) {
         if (file.name.endsWith("/")) return false; // folders
         entries++;
         inflated += file.originalSize;
-        if (entries > MAX_ENTRIES) throw new Error(`The archive holds more than ${MAX_ENTRIES} files.`);
-        if (inflated > MAX_INFLATED_BYTES) throw new Error("The archive's content is too large once uncompressed.");
+        if (entries > MAX_ENTRIES) refuse(customIssue("customIssues.archive.tooManyFiles", { max: MAX_ENTRIES }));
+        if (inflated > MAX_INFLATED_BYTES) refuse(customIssue("customIssues.archive.tooLargeUncompressed"));
         if (file.name === "manifest.json") {
-          if (file.originalSize > MAX_MANIFEST_BYTES) throw new Error("manifest.json is too large.");
+          if (file.originalSize > MAX_MANIFEST_BYTES) refuse(customIssue("customIssues.archive.manifestTooLarge"));
           return true;
         }
         if (!IMAGE_PATH.test(file.name)) {
-          issues.push({ path: file.name, message: "Unexpected file: only manifest.json and images/<cardId>/<lang>.<png|jpg|webp> are allowed." });
+          issues.push({ path: file.name, message: customIssue("customIssues.archive.unexpectedFile") });
           return false;
         }
         if (file.originalSize > L.image.maxBytes) {
-          issues.push({ path: file.name, message: `Image larger than ${L.image.maxBytes / 1024 / 1024} MB.` });
+          issues.push({ path: file.name, message: customIssue("customIssues.archive.imageTooLarge", { max: L.image.maxBytes / MB }) });
           return false;
         }
         return true;
       },
     });
   } catch (error) {
-    return fail(error instanceof Error && !error.message.includes("invalid zip") ? error.message : "The file is not a valid .fscards archive.");
+    if (refused) return fail(refused);
+    // fflate's own error, in English, but for a file that isn't a zip at all.
+    return fail(error instanceof Error && !error.message.includes("invalid zip") ? customIssue("customIssues.archive.unreadable", { error: error.message }) : customIssue("customIssues.archive.invalid"));
   }
   // Sizes in the zip headers are declared by the archive itself: check what was really inflated.
   const real = Object.values(files).reduce((total, bytes) => total + bytes.byteLength, 0);
-  if (real > MAX_INFLATED_BYTES) return fail("The archive's content is too large once uncompressed.");
+  if (real > MAX_INFLATED_BYTES) return fail(customIssue("customIssues.archive.tooLargeUncompressed"));
 
   const manifestBytes = files["manifest.json"];
-  if (manifestBytes === undefined) return fail("manifest.json is missing.");
+  if (manifestBytes === undefined) return fail(customIssue("customIssues.archive.manifestMissing"));
   try {
     return { success: true, files, json: JSON.parse(new TextDecoder().decode(manifestBytes)), issues };
   } catch {
-    return fail("manifest.json is not valid JSON.", "manifest.json");
+    return fail(customIssue("customIssues.archive.manifestNotJson"), "manifest.json");
   }
 }
 
@@ -98,9 +117,9 @@ function archiveImages(files: Record<string, Uint8Array>, manifest: CustomSetMan
     if (!match) continue;
     const [, cardId, lang] = match as unknown as [string, string, CustomLanguage];
     const key = `${cardId}/${lang}`;
-    if (!cardIds.has(cardId)) issues.push({ path: name, message: `No card "${cardId}" in manifest.json.` });
-    else if (!manifest.languages.includes(lang)) issues.push({ cardId, path: name, message: `Language "${lang}" is not declared by the set.` });
-    else if (seen.has(key)) issues.push({ cardId, path: name, message: `Two images for language "${lang}".` });
+    if (!cardIds.has(cardId)) issues.push({ path: name, message: customIssue("customIssues.archive.noSuchCard", { cardId }) });
+    else if (!manifest.languages.includes(lang)) issues.push({ cardId, path: name, message: customIssue("customIssues.archive.undeclaredLanguage", { lang }) });
+    else if (seen.has(key)) issues.push({ cardId, path: name, message: customIssue("customIssues.archive.twoImages", { lang }) });
     else {
       seen.add(key);
       images.push({ cardId, lang, bytes });
@@ -109,7 +128,7 @@ function archiveImages(files: Record<string, Uint8Array>, manifest: CustomSetMan
   for (const card of manifest.cards)
     for (const lang of manifest.languages)
       if (!seen.has(`${card.id}/${lang}`) && !issues.some((i) => i.path.startsWith(`images/${card.id}/${lang}.`)))
-        issues.push({ cardId: card.id, path: `images/${card.id}/${lang}`, message: `Missing image for language "${lang}".` });
+        issues.push({ cardId: card.id, path: `images/${card.id}/${lang}`, message: customIssue("customIssues.archive.missingImage", { lang }) });
   return { images, issues };
 }
 
@@ -166,7 +185,8 @@ export function imageExtension(bytes: Uint8Array): ArchiveImageExtension | undef
 /**
  * Writes a `.fscards` archive: the manifest, and each image under its card and language, named by its real format.
  * Images are stored as they are (already compressed); the manifest is deflated. The archive is read back with the
- * checks above, so a set that is written can be opened and uploaded.
+ * checks above, so a set that is written can be opened and uploaded. Throws a CustomSetArchiveError for an image that is
+ * not a PNG, JPEG or WebP image.
  */
 export function writeCustomSetArchive(manifest: CustomSetManifest, images: readonly ArchiveImage[]): Uint8Array {
   const files: Record<string, [Uint8Array, { level: 0 | 6 }]> = {
@@ -174,7 +194,7 @@ export function writeCustomSetArchive(manifest: CustomSetManifest, images: reado
   };
   for (const image of images) {
     const extension = imageExtension(image.bytes);
-    if (extension === undefined) throw new Error(`The image of "${image.cardId}" (${image.lang}) is not a PNG, JPEG or WebP image.`);
+    if (extension === undefined) throw new CustomSetArchiveError(customIssue("customIssues.archive.notAnImage", { cardId: image.cardId, lang: image.lang }));
     files[`images/${image.cardId}/${image.lang}.${extension}`] = [image.bytes, { level: 0 }];
   }
   return zipSync(files);

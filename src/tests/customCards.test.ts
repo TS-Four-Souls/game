@@ -9,6 +9,7 @@ import {
   parseCustomCardSlug,
   validateCustomSetManifest,
 } from "@/shared/customCards";
+import { englishIssues } from "@/utils/englishMessages";
 import { withNumberBoxes } from "./customSetFixtures";
 
 const box = { top: 0.62, bottom: 0.07, left: 0.09, right: 0.08 };
@@ -32,7 +33,7 @@ function set(cards: unknown[], extra: Record<string, unknown> = {}) {
 function issues(input: unknown) {
   const result = validateCustomSetManifest(input);
   if (result.success) throw new Error("Expected the manifest to be rejected");
-  return result.issues;
+  return englishIssues(result.issues, { strict: true });
 }
 
 describe("Custom card slugs", () => {
@@ -320,8 +321,10 @@ describe("Custom set manifest", () => {
 
 describe("Number boxes", () => {
   const at = (value: number, type = "effect") => ({ top: 0.7, bottom: 0.25, left: 0.5, right: 0.4, type, value });
-  const numberIssues = (card: Record<string, unknown>, languages = ["en"]) =>
-    (validateCustomSetManifest(set([card], { languages })) as { issues?: { cardId?: string; path: string; message: string }[] }).issues?.filter((i) => i.path.startsWith("numberBoxes")) ?? [];
+  const numberIssues = (card: Record<string, unknown>, languages = ["en"]) => {
+    const result = validateCustomSetManifest(set([card], { languages }));
+    return result.success ? [] : englishIssues(result.issues.filter((i) => i.path.startsWith("numberBoxes")), { strict: true });
+  };
 
   it("needs one per number in the abilities, in reading order, with its value", () => {
     expect(numberIssues(loot("coin", { numberBoxes: { en: [at(3)] } }))).toEqual([]);

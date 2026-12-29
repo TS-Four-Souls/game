@@ -19,6 +19,7 @@ import {
   type CustomLanguage,
   type CustomSetManifest,
 } from "@/shared/customCards";
+import { englishMessage } from "@/utils/englishMessages";
 import { cardImageToOfficialPng } from "./customSetImages";
 import { customCardToEngineJson, validateCustomSet } from "./customSets";
 
@@ -83,7 +84,7 @@ function officialCardJson(manifest: CustomSetManifest, card: CustomCard, origin:
   if (card.type === "character" && card.eternalCard !== undefined)
     json.eternalCard = { type: "eternal", origin, slug: `${origin}-${card.eternalCard}` };
   // A room's `guppy: false` is how the engine reads rooms; official rooms have it too.
-  if (defaultCount !== 1) json.defaultCount = defaultCount;
+  if (defaultCount !== undefined && defaultCount !== 1) json.defaultCount = defaultCount;
   const order = ["type", "slug", "origin", "name", "subtype", "effectOutcome", "front", "back", "quote", "stats", "rewards", "minimumPlayers"];
   return Object.fromEntries([...order.filter((k) => k in json).map((k) => [k, json[k]]), ...Object.entries(json).filter(([k]) => !order.includes(k))]);
 }
@@ -110,10 +111,11 @@ export async function planCustomSetImport(archive: Uint8Array, options: ImportOp
   if (origin === "custom") return { success: false, errors: ['The origin "custom" is the one of uploaded custom sets: pick another.'] };
 
   const read = readCustomSetArchive(archive);
-  if (!read.success) return { success: false, errors: read.issues.map((i) => `${i.path}: ${i.message}`) };
+  // For the admin's console: the issues in English.
+  if (!read.success) return { success: false, errors: read.issues.map((i) => `${i.path}: ${englishMessage(i.message)}`) };
   const { manifest } = read;
   const validated = validateCustomSet(manifest);
-  if (!validated.success) return { success: false, errors: validated.issues.map((i) => `${i.cardId ?? i.path}: ${i.message}`) };
+  if (!validated.success) return { success: false, errors: validated.issues.map((i) => `${i.cardId ?? i.path}: ${englishMessage(i.message)}`) };
 
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -188,7 +190,7 @@ export async function planCustomSetImport(archive: Uint8Array, options: ImportOp
   for (const image of read.images) {
     const result = await cardImageToOfficialPng(image.bytes, orientationOf.get(image.cardId)!);
     if (!result.success) {
-      errors.push(`images/${image.cardId}/${image.lang}: ${result.error}`);
+      errors.push(`images/${image.cardId}/${image.lang}: ${englishMessage(result.error)}`);
       continue;
     }
     converted.set(`${image.cardId}/${image.lang}`, result.png);

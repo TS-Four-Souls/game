@@ -15,6 +15,7 @@ import { findEffectTextNumbers } from "@/shared/effectTextNumbers";
 import { convertCardImage } from "@/models/customSetImages";
 import { validateCustomSet } from "@/models/customSets";
 import { CUSTOM_SET_FILE_EXTENSION, customCardOrientation, type CustomSetIssue } from "@/shared/customCards";
+import { englishMessage } from "@/utils/englishMessages";
 
 const TEXT_TOP = 0.617;
 const TEXT_BOTTOM = 0.067;
@@ -121,7 +122,7 @@ async function filesOf(folder: string, prefix = ""): Promise<Record<string, Uint
 }
 
 function report(issues: CustomSetIssue[]): void {
-  for (const issue of issues) console.error(`  - ${issue.cardId ? `[${issue.cardId}] ` : ""}${issue.path ? `${issue.path}: ` : ""}${issue.message}`);
+  for (const issue of issues) console.error(`  - ${issue.cardId ? `[${issue.cardId}] ` : ""}${issue.path ? `${issue.path}: ` : ""}${englishMessage(issue.message)}`);
 }
 
 async function build(folder: string, out?: string): Promise<void> {

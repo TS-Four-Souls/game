@@ -13,7 +13,11 @@
  * each on a line of their own. `stopHint` says why a text stops being read.
  *
  * Shared with the client: copy it to front-astro/src/shared/ with effectCatalogue.ts and effectCatalogueLeaves.ts.
+ * Issues, hints and the descriptions of words of logic are messages (customIssue, customCards.ts): the client renders them
+ * with translateError.
  */
+import type { SerializedTranslation } from "./api";
+import { customIssue, issueList, type IssueValue } from "./customCards";
 import {
     A_CARD, ALL_LEAVES, asThey, BECOMES_ITEM_TAIL, CARD_ABILITIES, CHOICE_LEAVES, CHOSEN_TEXT, CONDITIONS, COSTS, ENTERS_AS_ITEM, MAX_LEVEL,
     NOT_OFFERED, renderAbility, SOUL_TEXT, TILL_END_OF_TURN, TILL_END_OF_TURN_SLOTS, TOO_FEW_OPTIONS, TRIGGERS, validateAbility,
@@ -34,12 +38,15 @@ export interface Suggestion {
     label: string;
     slots?: readonly Slot[];
     role: SuggestionRole;
-    /** What it is about ("damage", "dice", "a new sentence"). */
-    detail: string;
+    /**
+     * What it is about: an effect's category ("damage", "dice": the catalogue's), "trigger" or "cost"; for a word of logic,
+     * a message ("a new sentence").
+     */
+    detail: string | SerializedTranslation;
     /** How many official abilities use it (0 for logic). */
     official: number;
-    /** Why it doesn't fit here; undefined when it does. */
-    issue?: string;
+    /** Why it doesn't fit here (a message); undefined when it does. */
+    issue?: SerializedTranslation;
     /** Where its numbers are in `insert`: the first one is selected once it is inserted. */
     numbers: [number, number][];
     /** It contains the words typed, rather than starting with them. */
@@ -55,7 +62,7 @@ interface Term {
     /** The catalogue text, "{0}" for a number. */
     label: string;
     role: SuggestionRole;
-    detail: string;
+    detail: string | SerializedTranslation;
     official: number;
     /** Sorts logic among the rest (higher first). */
     rank?: number;
@@ -77,8 +84,10 @@ function compile(text: string): Piece[] {
     return pieces;
 }
 
-const term = (label: string, role: SuggestionRole, detail: string, extra: Partial<Term> = {}): Term =>
+const term = (label: string, role: SuggestionRole, detail: string | SerializedTranslation, extra: Partial<Term> = {}): Term =>
     ({ pieces: compile(label), label, role, detail, official: 0, ...extra });
+/** What a word of logic does, for the suggestions (customIssues.editorTerms). */
+const about = (name: string, values?: Record<string, IssueValue>): SerializedTranslation => customIssue(`customIssues.editorTerms.${name}`, values);
 
 /** Effects written after a text that needs one, to check that it fits: one of them fits nearly anywhere. */
 const PROBE_EFFECTS = ["gain 1¢", "the active player gains 1¢", "deal 1 damage to them", "loot 1"];
@@ -102,54 +111,54 @@ const TRIGGER_TERMS: readonly Term[] = TRIGGERS.map(t => term(t.text, "trigger",
 const COST_TERMS: readonly Term[] = COSTS.flatMap(c => [c.text, ...(c.text.includes("{0} counters") ? [c.text.replace("{0} counters", "{0} counter")] : [])]
     .map(text => term(`${text}: `, "cost", "cost", { id: c.id, slots: c.slots, official: c.official, probes: PROBE_EFFECTS })));
 
-const TAP = term("[tap effect] ", "logic", "↷ ability: activated by turning the card", { rank: 9, probes: PROBE_EFFECTS });
-const PAID = term("[paid effect] ", "logic", "$ ability: activated by paying a cost", { rank: 8, probes: PROBE_EFFECTS.map(e => `pay 1¢: ${e}`) });
-const LEVEL = term("[lv{0} effect] ", "logic", "from that level on", { slots: [[1, MAX_LEVEL, "level"]], rank: 3, probes: PROBE_PASSIVES });
-const SOUL = term(SOUL_TEXT, "logic", "the soul gives its controller a lasting ability or a trigger", { rank: 7, probes: PROBE_PASSIVES });
-const ENTERS = term(ENTERS_AS_ITEM, "logic", "the event becomes an item, with the card's other abilities", { rank: 7 });
-const YOU_MAY = term("you may ", "logic", "the player decides", { rank: 6, probes: PROBE_EFFECTS });
+const TAP = term("[tap effect] ", "logic", about("tap"), { rank: 9, probes: PROBE_EFFECTS });
+const PAID = term("[paid effect] ", "logic", about("paid"), { rank: 8, probes: PROBE_EFFECTS.map(e => `pay 1¢: ${e}`) });
+const LEVEL = term("[lv{0} effect] ", "logic", about("level"), { slots: [[1, MAX_LEVEL, "level"]], rank: 3, probes: PROBE_PASSIVES });
+const SOUL = term(SOUL_TEXT, "logic", about("soul"), { rank: 7, probes: PROBE_PASSIVES });
+const ENTERS = term(ENTERS_AS_ITEM, "logic", about("entersAsItem"), { rank: 7 });
+const YOU_MAY = term("you may ", "logic", about("youMay"), { rank: 6, probes: PROBE_EFFECTS });
 /** After a trigger's "they" that reads "they may" (Trigger.theyMay). */
-const MAY = term("may ", "logic", "they decide", { rank: 6, probes: PROBE_EFFECTS });
-const CHOOSE_ONE = term("choose one-", "logic", "options, each on a line", { rank: 5, probes: [`\n${PROBE_LINES[0]}\n${PROBE_LINES[3]}`] });
+const MAY = term("may ", "logic", about("theyMay"), { rank: 6, probes: PROBE_EFFECTS });
+const CHOOSE_ONE = term("choose one-", "logic", about("chooseOne"), { rank: 5, probes: [`\n${PROBE_LINES[0]}\n${PROBE_LINES[3]}`] });
 const ROLL_HEADS: readonly Term[] = [
-    term("roll-", "logic", "a roll, its results on lines", { rank: 5, tag: "roll", probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
-    term("roll {0} times-", "logic", "each roll's result happens", { rank: 3, tag: "times", slots: [[2, 3, "times"]], probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
-    term("the active player rolls-", "logic", "a monster's roll", { rank: 4, tag: "activePlayer", probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
+    term("roll-", "logic", about("roll"), { rank: 5, tag: "roll", probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
+    term("roll {0} times-", "logic", about("rollTimes"), { rank: 3, tag: "times", slots: [[2, 3, "times"]], probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
+    term("the active player rolls-", "logic", about("activePlayerRolls"), { rank: 4, tag: "activePlayer", probes: PROBE_LINES.map(l => `\n1-6: ${l}`) }),
 ];
 const CHOSEN: readonly Chosen[] = ["player", "anotherPlayer", "playerOrMonster"];
 const CHOOSE_TERMS: readonly Term[] = CHOSEN.flatMap(who => (who === "anotherPlayer" ? ["period"] : ["then", "period"]).map(link =>
-    term(`${CHOSEN_TEXT[who]}${link === "then" ? ", then " : ". "}`, "logic", "then what happens to them", { rank: 4, tag: `${who}:${link}`, probes: ["deal 1 damage to them", "they gain 1¢"] })));
-const THEY = term("they ", "logic", "the chosen player does it", { rank: 3, probes: ["gain 1¢"] });
+    term(`${CHOSEN_TEXT[who]}${link === "then" ? ", then " : ". "}`, "logic", about("choose"), { rank: 4, tag: `${who}:${link}`, probes: ["deal 1 damage to them", "they gain 1¢"] })));
+const THEY = term("they ", "logic", about("they"), { rank: 3, probes: ["gain 1¢"] });
 const HELD_TERMS: readonly Term[] = [
-    term("at the end of the turn, ", "logic", "happens at the end of this turn", { rank: 3, tag: "end", probes: PROBE_EFFECTS }),
-    term("at the end of the turn this was played, ", "logic", "happens at the end of the turn", { rank: 2, tag: "played", probes: PROBE_EFFECTS }),
-    term(TILL_END_OF_TURN, "logic", "each time, this turn", { rank: 2, tag: "till", slots: TILL_END_OF_TURN_SLOTS, probes: PROBE_EFFECTS }),
-    ...CONDITIONS.map(c => term(c.text, "logic", "only if", { rank: 2, tag: `if:${c.id}`, probes: PROBE_EFFECTS })),
+    term("at the end of the turn, ", "logic", about("atEndOfTurn"), { rank: 3, tag: "end", probes: PROBE_EFFECTS }),
+    term("at the end of the turn this was played, ", "logic", about("atEndOfTurnPlayed"), { rank: 2, tag: "played", probes: PROBE_EFFECTS }),
+    term(TILL_END_OF_TURN, "logic", about("tillEndOfTurn"), { rank: 2, tag: "till", slots: TILL_END_OF_TURN_SLOTS, probes: PROBE_EFFECTS }),
+    ...CONDITIONS.map(c => term(c.text, "logic", about("condition"), { rank: 2, tag: `if:${c.id}`, probes: PROBE_EFFECTS })),
 ];
 const BECOMES_TERMS: readonly Term[] = [
-    term("this becomes an item with \"", "logic", "this card becomes an item with an ability", { rank: 3, tag: "this", probes: (["loot", "event", "monster"] as const).map(k => `+1 [atk]."${BECOMES_ITEM_TAIL[k]}`) }),
-    term("it becomes an item with \"", "logic", "this monster becomes an item as it dies", { rank: 2, tag: "it", probes: [`+1 [atk]."${BECOMES_ITEM_TAIL.monster.replace(/gains it$/, "gains this")}`] }),
+    term("this becomes an item with \"", "logic", about("becomesItem"), { rank: 3, tag: "this", probes: (["loot", "event", "monster"] as const).map(k => `+1 [atk]."${BECOMES_ITEM_TAIL[k]}`) }),
+    term("it becomes an item with \"", "logic", about("becomesItemAsItDies"), { rank: 2, tag: "it", probes: [`+1 [atk]."${BECOMES_ITEM_TAIL.monster.replace(/gains it$/, "gains this")}`] }),
 ];
 const TAIL_TERMS: readonly Term[] = [
-    term(`"${BECOMES_ITEM_TAIL.loot}`, "logic", "a loot card becomes an item", { rank: 5, tag: "loot", probes: ["", "."] }),
-    term(`"${BECOMES_ITEM_TAIL.event}`, "logic", "an event becomes an item", { rank: 5, tag: "event", probes: ["", "."] }),
-    term(`"${BECOMES_ITEM_TAIL.monster}`, "logic", "a monster becomes an item", { rank: 5, tag: "monster", probes: ["", "."] }),
-    term(`"${BECOMES_ITEM_TAIL.monster.replace(/gains it$/, "gains this")}`, "logic", "a monster becomes an item (\"it becomes …\")", { rank: 5, tag: "monster-it" }),
+    term(`"${BECOMES_ITEM_TAIL.loot}`, "logic", about("tailLoot"), { rank: 5, tag: "loot", probes: ["", "."] }),
+    term(`"${BECOMES_ITEM_TAIL.event}`, "logic", about("tailEvent"), { rank: 5, tag: "event", probes: ["", "."] }),
+    term(`"${BECOMES_ITEM_TAIL.monster}`, "logic", about("tailMonster"), { rank: 5, tag: "monster", probes: ["", "."] }),
+    term(`"${BECOMES_ITEM_TAIL.monster.replace(/gains it$/, "gains this")}`, "logic", about("tailMonsterIt", { example: "it becomes …" }), { rank: 5, tag: "monster-it" }),
 ];
-const THEN = term(", then ", "logic", "then: its targets are chosen with the first one's", { rank: 6, tag: "then", probes: PROBE_EFFECTS });
-const PERIOD = term(". ", "logic", "a new sentence: its targets are chosen as it happens", { rank: 6, tag: "period", probes: PROBE_EFFECTS });
+const THEN = term(", then ", "logic", about("then", { then: "then" }), { rank: 6, tag: "then", probes: PROBE_EFFECTS });
+const PERIOD = term(". ", "logic", about("period"), { rank: 6, tag: "period", probes: PROBE_EFFECTS });
 /** After a text that ends with a period already ("choose one-…"). */
-const SPACE = term(" ", "logic", "a new sentence", { rank: 6, tag: "period", probes: PROBE_EFFECTS });
-const AND = term(" and ", "logic", "and: when the first one happened", { rank: 5, tag: "and", probes: PROBE_EFFECTS });
-const IF_YOU_DO = term(". if you do, ", "logic", "only if the first one happened", { rank: 5, tag: "ifYouDo", probes: PROBE_EFFECTS });
-const OTHERWISE = term(". otherwise, ", "logic", "if the player chose not to", { rank: 5, tag: "otherwise", probes: PROBE_EFFECTS });
+const SPACE = term(" ", "logic", about("space"), { rank: 6, tag: "period", probes: PROBE_EFFECTS });
+const AND = term(" and ", "logic", about("and", { and: "and" }), { rank: 5, tag: "and", probes: PROBE_EFFECTS });
+const IF_YOU_DO = term(". if you do, ", "logic", about("ifYouDo"), { rank: 5, tag: "ifYouDo", probes: PROBE_EFFECTS });
+const OTHERWISE = term(". otherwise, ", "logic", about("otherwise"), { rank: 5, tag: "otherwise", probes: PROBE_EFFECTS });
 /** An option, two of them ("choose one-" has 2 at least), or a roll's result. */
-const NEW_LINE = term("\n", "logic", "the next line", { rank: 7, probes: [...PROBE_LINES, `${PROBE_LINES[0]}\n${PROBE_LINES[3]}`, `1-6: ${PROBE_LINES[0]}`, `6: ${PROBE_LINES[0]}`] });
+const NEW_LINE = term("\n", "logic", about("newLine"), { rank: 7, probes: [...PROBE_LINES, `${PROBE_LINES[0]}\n${PROBE_LINES[3]}`, `1-6: ${PROBE_LINES[0]}`, `6: ${PROBE_LINES[0]}`] });
 const FACE_TERMS: readonly Term[] = [
-    term("{0}: ", "logic", "the result of one face", { rank: 6, slots: [[1, 6, "dice"]], probes: PROBE_LINES }),
-    term("{0}-{1}: ", "logic", "the result of several faces", { rank: 6, slots: [[1, 6, "dice"], [1, 6, "dice"]], probes: PROBE_LINES }),
+    term("{0}: ", "logic", about("face"), { rank: 6, slots: [[1, 6, "dice"]], probes: PROBE_LINES }),
+    term("{0}-{1}: ", "logic", about("faces"), { rank: 6, slots: [[1, 6, "dice"], [1, 6, "dice"]], probes: PROBE_LINES }),
 ];
-const END = term(".", "logic", "the end of the ability", { rank: 7 });
+const END = term(".", "logic", about("end"), { rank: 7 });
 
 /* Matching */
 
@@ -288,7 +297,7 @@ interface Hit<T> { node: T; end: number }
 interface Expected {
     from: number; term: Term; n: number[]; search: boolean;
     /** Why it doesn't fit, known as it is read (an effect with nothing before it on an item). */
-    issue?: string;
+    issue?: SerializedTranslation;
     /** For a search: how many of the words typed it has. */
     score?: number;
 }
@@ -314,7 +323,7 @@ class Reader {
         return node;
     }
 
-    private expect(from: number, t: Term, n: number[] = [], issue?: string): void {
+    private expect(from: number, t: Term, n: number[] = [], issue?: SerializedTranslation): void {
         if (this.completing) this.expected.push({ from, term: t, n, search: false, ...(issue ? { issue } : {}) });
     }
 
@@ -322,7 +331,7 @@ class Reader {
      * The terms read at p, with where each ends and its numbers. `issue`: why they don't fit there, for those offered
      * (what is read isn't returned).
      */
-    private terms(p: number, terms: readonly Term[], defaults?: number[], issue?: string): { term: Term; end: number; n: number[] }[] {
+    private terms(p: number, terms: readonly Term[], defaults?: number[], issue?: SerializedTranslation): { term: Term; end: number; n: number[] }[] {
         const s = this.s;
         const out: { term: Term; end: number; n: number[] }[] = [];
         if (p >= s.length) {
@@ -569,18 +578,28 @@ function start(s: string): number {
     return p;
 }
 
-/** What an effect needs before it on a card where an effect can't stand alone ("gain 3¢" on an item). */
-function needsHead(kind: CardKind): string {
+/**
+ * What an effect needs before it on a card where an effect can't stand alone ("gain 3¢" on an item): "[Tap Effect]",
+ * "[Paid Effect]" and a cost, or a trigger, as the card has them (CARD_ABILITIES). Each set of them is a sentence of its
+ * own: an item has all three, a room the last two, a trinket, a monster or a curse a trigger.
+ */
+function needsHead(kind: CardKind): SerializedTranslation {
     const forms = CARD_ABILITIES[kind];
-    const heads = [
-        ...(forms.includes("tap") ? ["\"[Tap Effect]\""] : []),
-        ...(forms.includes("paid") ? ["\"[Paid Effect]\" and a cost"] : []),
-        ...(forms.includes("trigger") ? [`a trigger ("${kind === "monster" ? "When this dies" : "At the start of your turn"}, ")`] : []),
-    ];
-    const list = heads.length < 2 ? heads.join("") : `${heads.slice(0, -1).join(", ")}${heads.length > 2 ? "," : ""} or ${heads.at(-1)}`;
-    const card = A_CARD[kind];
-    return `On ${card}, an effect needs ${list} before it.`;
+    const has = (form: AbilityNode["kind"]) => (forms.includes(form) ? "1" : "0");
+    const key = NEEDS_HEAD[`${has("tap")}${has("paid")}${has("trigger")}`] ?? "customIssues.editor.needsHead.trigger";
+    return customIssue(key, {
+        card: A_CARD[kind],
+        ...(forms.includes("tap") ? { tap: "[Tap Effect]" } : {}),
+        ...(forms.includes("paid") ? { paid: "[Paid Effect]" } : {}),
+        example: `${kind === "monster" ? "When this dies" : "At the start of your turn"}, `,
+    });
 }
+/** By "[Tap Effect]", "[Paid Effect]", a trigger: 1 where the card has it. */
+const NEEDS_HEAD: Partial<Record<string, `customIssues.${string}`>> = {
+    "111": "customIssues.editor.needsHead.tapPaidTrigger",
+    "011": "customIssues.editor.needsHead.paidTrigger",
+    "001": "customIssues.editor.needsHead.trigger",
+};
 
 /* Reading a whole ability */
 
@@ -623,7 +642,7 @@ export function readAbility(text: string, kind: CardKind): AbilityReading {
  * Why the text doesn't read from `stop` on (readAbility's), in words: what it needs first, or what could be written there.
  * Undefined when the text only stops at its end (it is unfinished).
  */
-export function stopHint(text: string, kind: CardKind, stop: number): string | undefined {
+export function stopHint(text: string, kind: CardKind, stop: number): SerializedTranslation | undefined {
     const s = lower(text);
     const from = start(s);
     const forms = CARD_ABILITIES[kind];
@@ -631,11 +650,14 @@ export function stopHint(text: string, kind: CardKind, stop: number): string | u
     if (!forms.includes("play") && !forms.includes("event") && new Reader(s, false).effect(from).some(e => e.end >= stop)) return needsHead(kind);
     if (s.slice(stop).trim() === "") return undefined;
     const next = suggest(text.slice(0, stop), stop, kind).filter(x => !x.issue && !x.search && x.insert.trim() !== "").slice(0, 3)
-        .map(x => x.insert === "\n" || x.insert.startsWith("\n") ? "a new line" : `"${x.insert.trim()}"`);
-    if (next.length === 0) return "Doesn't read from here.";
+        .map(x => x.insert === "\n" || x.insert.startsWith("\n") ? null : `"${x.insert.trim()}"`);
+    if (next.length === 0) return customIssue("customIssues.editor.stop.nothing");
     // A roll's result starts with its faces: say so when that is what is missing.
-    if (/^\d/.test(next[0]!.slice(1)) && /^\s*\D/.test(s.slice(stop))) return `Doesn't read from here: each result of a roll starts with its faces (${next.find(x => /^"\d+-\d+:/.test(x)) ?? next[0]}).`;
-    return `Doesn't read from here: it could go on with ${next.length < 2 ? next[0] : `${next.slice(0, -1).join(", ")} or ${next.at(-1)}`}.`;
+    const first = next[0];
+    if (first !== null && first !== undefined && /^\d/.test(first.slice(1)) && /^\s*\D/.test(s.slice(stop)))
+        return customIssue("customIssues.editor.stop.faces", { faces: next.find(x => x !== null && /^"\d+-\d+:/.test(x)) ?? first });
+    const items = next.map((x): IssueValue => x ?? customIssue("customIssues.editor.newLine"));
+    return customIssue("customIssues.editor.stop.goOn", { next: issueList(items, "or") });
 }
 
 /* Suggestions */
@@ -749,9 +771,9 @@ function blames(ctx: Context, path: readonly (string | number)[], from: number):
  * ("Has several sentences" is about the effect before, but only once something follows it). A reading with an issue about
  * the text before is no way to read it, unless every reading has one ("Takes all that follows it" where the text goes on).
  */
-function firstIssue(contexts: Context[], check: (ctx: Context) => CatalogueIssue[], from: number, clean = false): string | undefined {
-    let first: string | undefined;
-    let firstFlawed: string | undefined;
+function firstIssue(contexts: Context[], check: (ctx: Context) => CatalogueIssue[], from: number, clean = false): SerializedTranslation | undefined {
+    let first: SerializedTranslation | undefined;
+    let firstFlawed: SerializedTranslation | undefined;
     let flawedFits = false;
     for (const ctx of contexts) {
         const issues = check(ctx);
@@ -769,10 +791,10 @@ function firstIssue(contexts: Context[], check: (ctx: Context) => CatalogueIssue
 }
 
 /** The issues of an ability being typed: a "choose one-" with one option so far gets more. */
-const checkTyped = (tree: AbilityNode, kind: CardKind) => validateAbility(tree, kind).filter(i => i.message !== TOO_FEW_OPTIONS);
+const checkTyped = (tree: AbilityNode, kind: CardKind) => validateAbility(tree, kind).filter(i => i.message.key !== TOO_FEW_OPTIONS.key);
 
 /** Checks already made, as the same text is typed on: by card kind, text before it and term. */
-const checked = new Map<string, string | undefined>();
+const checked = new Map<string, SerializedTranslation | undefined>();
 
 /** What can be written at the cursor, what fits first. */
 export function suggest(text: string, cursor: number, kind: CardKind): Suggestion[] {
@@ -810,7 +832,7 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
         const numbers = spaced ? at.map(([a, b]) => [a + 1, b + 1] as [number, number]) : at;
         const prefix = s.slice(0, x.from);
         const key = `${kind}|${prefix}|${x.term.role}|${x.term.id ?? x.term.label}|${n.join(",")}`;
-        let issue: string | undefined;
+        let issue: SerializedTranslation | undefined;
         if (x.issue !== undefined) issue = x.issue;
         else if (checked.has(key)) issue = checked.get(key);
         else {
@@ -822,7 +844,7 @@ export function suggest(text: string, cursor: number, kind: CardKind): Suggestio
                 issue = firstIssue(contexts, ctx => checkTyped(substitute(ctx.tree, ctx.hole!, leaf), kind), x.from, isClean(x.from));
             } else {
                 // Written there with what it needs after it (a probe effect, a line…), and read whole.
-                let first: string | undefined;
+                let first: SerializedTranslation | undefined;
                 let fits = false;
                 let read = false;
                 const typed = lower(raw); // the reader reads lowercase text ("[Tap Effect]", ". If you do, ")

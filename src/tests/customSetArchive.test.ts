@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { zipSync } from "fflate";
 import { validateCustomSetManifest } from "@/shared/customCards";
-import { imageExtension, readCustomSetArchive, readCustomSetArchiveForEditing, writeCustomSetArchive } from "@/shared/customSetArchive";
+import { CustomSetArchiveError, imageExtension, readCustomSetArchive, readCustomSetArchiveForEditing, writeCustomSetArchive } from "@/shared/customSetArchive";
+import { strictEnglish } from "@/utils/englishMessages";
 import { archive, cardImage, lootCard, manifest } from "./customSetFixtures";
 
 describe("Custom set archive", () => {
@@ -29,7 +30,13 @@ describe("Custom set archive", () => {
     expect(imageExtension(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeUndefined();
     const read = validateCustomSetManifest(manifest("write02", [lootCard("a")]));
     if (!read.success) throw new Error(JSON.stringify(read.issues));
-    expect(() => writeCustomSetArchive(read.manifest, [{ cardId: "a", lang: "en", bytes: new TextEncoder().encode("<svg/>") }])).toThrow("not a PNG, JPEG or WebP");
+    const write = () => writeCustomSetArchive(read.manifest, [{ cardId: "a", lang: "en", bytes: new TextEncoder().encode("<svg/>") }]);
+    expect(write).toThrow(CustomSetArchiveError);
+    try {
+      write();
+    } catch (error) {
+      expect(strictEnglish((error as CustomSetArchiveError).issue)).toContain("not a PNG, JPEG or WebP");
+    }
   });
 
   it("opens a set with errors for editing, with its issues and images, but not a file that isn't a set", async () => {

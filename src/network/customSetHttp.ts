@@ -9,7 +9,7 @@
  *   POST /custom-set-submissions                                  a set sent to be added to the game (§10), a form
  *   GET  /custom-set-submissions/<id>                             its file (admins only)
  */
-import { CUSTOM_CARD_LIMITS, type CustomSetSubmitResponse, type CustomSetUploadResponse } from "@/shared/customCards";
+import { CUSTOM_CARD_LIMITS, customIssue, type CustomSetSubmitResponse, type CustomSetUploadResponse } from "@/shared/customCards";
 import { isAdminSocket, adminSockets } from "./admins";
 import { submissionStore, submitCustomSet } from "./customSetSubmissions";
 import { addCustomSetToRoom, customCardImage, findCustomSet } from "./customSets";
@@ -32,6 +32,10 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 const notFound = (): Response => new Response("Not found", { status: 404, headers: CORS });
 
 const upload = (response: CustomSetUploadResponse): Response => json(response, response.status);
+
+/* Errors: customIssues, rendered by the client (translateError). */
+const INVALID_API_KEY = customIssue("customIssues.server.invalidApiKey");
+const tooLarge = (max: number) => customIssue("customIssues.file.tooLarge", { max: max / 1024 / 1024 });
 
 /**
  * Handles custom set requests, or returns null for any other request (socket.io). `address` gives the sender's
@@ -69,17 +73,17 @@ export function handleCustomSetRequest(req: Request, address: () => string = () 
 }
 
 async function handleUpload(req: Request, room: ReturnType<typeof roomManager.findRoom>): Promise<Response> {
-  if (req.headers.get("x-api-key") !== process.env.FRONT_API_KEY) return upload({ status: 403, error: "Invalid API key." });
-  if (room === undefined) return upload({ status: 404, error: "This room doesn't exist anymore." });
+  if (req.headers.get("x-api-key") !== process.env.FRONT_API_KEY) return upload({ status: 403, error: INVALID_API_KEY });
+  if (room === undefined) return upload({ status: 404, error: customIssue("customIssues.upload.roomGone") });
   // The socket id identifies a user to the server only: it is never sent to other clients.
   const socketId = req.headers.get("x-socket-id");
   const user = room.users.find((u) => u.socket.id === socketId);
-  if (user === undefined || !user.isHost) return upload({ status: 403, error: "Only the host can add custom sets." });
+  if (user === undefined || !user.isHost) return upload({ status: 403, error: customIssue("customIssues.upload.hostOnly") });
 
   const max = CUSTOM_CARD_LIMITS.setFileMaxBytes;
-  if (Number(req.headers.get("content-length") ?? 0) > max) return upload({ status: 413, error: `The file is larger than ${max / 1024 / 1024} MB.` });
+  if (Number(req.headers.get("content-length") ?? 0) > max) return upload({ status: 413, error: tooLarge(max) });
   const archive = new Uint8Array(await req.arrayBuffer());
-  if (archive.byteLength > max) return upload({ status: 413, error: `The file is larger than ${max / 1024 / 1024} MB.` });
+  if (archive.byteLength > max) return upload({ status: 413, error: tooLarge(max) });
 
   const response = await addCustomSetToRoom(room, archive, user.socket.id);
   if (response.status === 200) {
@@ -112,20 +116,19 @@ function handleSubmissionRequest(req: Request, url: URL, address: () => string):
 }
 
 async function handleSubmit(req: Request, address: string): Promise<Response> {
-  if (req.headers.get("x-api-key") !== process.env.FRONT_API_KEY) return submitted({ status: 403, error: "Invalid API key." });
+  if (req.headers.get("x-api-key") !== process.env.FRONT_API_KEY) return submitted({ status: 403, error: INVALID_API_KEY });
   const max = CUSTOM_CARD_LIMITS.setFileMaxBytes;
   // The form holds the file and a few short fields.
-  if (Number(req.headers.get("content-length") ?? 0) > max + 64 * 1024)
-    return submitted({ status: 413, error: `The file is larger than ${max / 1024 / 1024} MB.` });
+  if (Number(req.headers.get("content-length") ?? 0) > max + 64 * 1024) return submitted({ status: 413, error: tooLarge(max) });
   let form: Awaited<ReturnType<Request["formData"]>>;
   try {
     form = await req.formData();
   } catch {
-    return submitted({ status: 400, error: "The request is not a form." });
+    return submitted({ status: 400, error: customIssue("customIssues.submit.notAForm") });
   }
   const file = form.get("file");
-  if (!(file instanceof Blob)) return submitted({ status: 400, error: "The set's file is missing." });
-  if (file.size > max) return submitted({ status: 413, error: `The file is larger than ${max / 1024 / 1024} MB.` });
+  if (!(file instanceof Blob)) return submitted({ status: 400, error: customIssue("customIssues.submit.fileMissing") });
+  if (file.size > max) return submitted({ status: 413, error: tooLarge(max) });
   const text = (name: string): string => {
     const value = form.get(name);
     return typeof value === "string" ? value : "";

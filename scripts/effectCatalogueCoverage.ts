@@ -13,6 +13,7 @@ import {
     ALL_LEAVES as LEAVES, cardKind, CONDITIONS, COSTS, renderAbility, SOUL_TEXT, TRIGGERS, validateAbility, validateCard,
     type AbilityNode, type CardKind, type Chosen, type EffectNode, type Leaf,
 } from "../src/shared/effectCatalogue";
+import { englishMessage } from "../src/utils/englishMessages";
 
 /* Matching texts with numbers */
 
@@ -232,7 +233,7 @@ for (const file of readdirSync(dir).filter(f => f.endsWith(".json"))) {
         const exact = valid.find(tree => layoutFree(renderAbility(tree)) === layoutFree(text));
         const why = exact ? undefined
             : trees.length === 0 ? "no reading in catalogue blocks"
-            : valid.length === 0 ? `refused: ${[...new Set(trees.flatMap(t => validateAbility(t, own).map(x => x.message)))].slice(0, 2).join(" / ")}`
+            : valid.length === 0 ? `refused: ${[...new Set(trees.flatMap(t => validateAbility(t, own).map(x => englishMessage(x.message))))].slice(0, 2).join(" / ")}`
             : `renders differently: ${JSON.stringify(renderAbility(valid[0]!)).slice(0, 120)}`;
         return { slug: card.slug, kind, text, built: exact !== undefined, why, tree: exact };
     });
@@ -241,7 +242,7 @@ for (const file of readdirSync(dir).filter(f => f.endsWith(".json"))) {
     for (const issue of validateCard(built.map(r => r.tree!), kind)) {
         const row = built[issue.path[0] as number]!;
         row.built = false;
-        row.why = `refused by the card: ${issue.message}`;
+        row.why = `refused by the card: ${englishMessage(issue.message)}`;
     }
     rows.push(...cardRows);
 }

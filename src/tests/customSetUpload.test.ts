@@ -23,6 +23,7 @@ const { readCustomSetArchive } = await import("@/shared/customSetArchive");
 const { convertCardImage } = await import("@/models/customSetImages");
 const { Game } = await import("@/models/game");
 const { customSetPaths } = await import("@/shared/customCards");
+const { englishIssues, strictEnglish } = await import("@/utils/englishMessages");
 
 process.env.FRONT_API_KEY = "test-key";
 
@@ -94,7 +95,8 @@ describe("Custom set archive", () => {
 
   it("refuses a missing manifest, a missing image and unexpected files", async () => {
     const m = manifest("arch02", [lootCard("a"), lootCard("b")]);
-    expect(readCustomSetArchive(await archive(m, { "manifest.json": null }))).toMatchObject({ success: false, issues: [{ message: "manifest.json is missing." }] });
+    const missing = readCustomSetArchive(await archive(m, { "manifest.json": null }));
+    expect(missing.success === false && englishIssues(missing.issues, { strict: true })).toMatchObject([{ message: "manifest.json is missing." }]);
     const read = readCustomSetArchive(await archive(m, { "images/b/en.png": null, "notes.txt": new Uint8Array([1]) }));
     expect(read.success).toBe(false);
     if (read.success) return;
@@ -129,7 +131,8 @@ describe("Custom card images", () => {
     expect(await convertCardImage(await cardImage("landscape"), "portrait")).toMatchObject({ success: false });
     expect(await convertCardImage(await cardImage("portrait", 400), "portrait")).toMatchObject({ success: false });
     const gif = new Uint8Array(await (await import("sharp")).default({ create: { width: 962, height: 1312, channels: 3, background: "red" } }).gif().toBuffer());
-    expect(await convertCardImage(gif, "portrait")).toMatchObject({ success: false, error: expect.stringContaining("PNG, JPEG and WebP") });
+    const refused = await convertCardImage(gif, "portrait");
+    expect(refused.success === false && strictEnglish(refused.error)).toContain("PNG, JPEG and WebP");
     expect(await convertCardImage(new Uint8Array([1, 2, 3]), "portrait")).toMatchObject({ success: false });
   });
 });

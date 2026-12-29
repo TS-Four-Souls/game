@@ -10,11 +10,13 @@ import { convertCardImage } from "@/models/customSetImages";
 import { cardSearchText, customCardToEngineJson, customManifestHash, validateCustomSet } from "@/models/customSets";
 import type { HistoricEntry } from "@/models/handlers/historyHandler";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
+import type { SerializedTranslation } from "@/shared/api";
 import {
   CUSTOM_CARD_LIMITS,
   customCardOrientation,
   customCardSlug,
   customDisplayLanguage,
+  customIssue,
   customMainLanguage,
   type CustomLanguage,
   type CustomSetCatalogue,
@@ -126,29 +128,32 @@ function buildCatalogue(manifest: CustomSetManifest, hash: string): CustomSetCat
   };
 }
 
-type Failure = Extract<CustomSetUploadResponse, { error: string }>;
-const failure = (status: Failure["status"], error: string, issues?: CustomSetIssue[]): Failure =>
+type Failure = Extract<CustomSetUploadResponse, { error: unknown }>;
+const failure = (status: Failure["status"], error: SerializedTranslation, issues?: CustomSetIssue[]): Failure =>
   issues === undefined ? { status, error } : { status, error, issues };
+const GAME_STARTED = customIssue("customIssues.upload.gameStarted");
+const HAS_ERRORS = customIssue("customIssues.set.hasErrors");
+const MB = 1024 * 1024;
 
 /**
  * Adds a custom set to a room, from the uploaded archive. The caller has checked that the uploader is the
  * room's host, and sends the room update when it succeeds.
  */
 export async function addCustomSetToRoom(room: Room, archive: Uint8Array, connectionId: string): Promise<CustomSetUploadResponse> {
-  if (room.game !== undefined) return failure(409, "Custom sets can't be changed once the game has started.");
-  if (uploading.has(room)) return failure(409, "Another custom set is being uploaded to this room.");
-  if (!allowUpload(connectionId)) return failure(429, "Too many uploads: wait a minute and try again.");
+  if (room.game !== undefined) return failure(409, GAME_STARTED);
+  if (uploading.has(room)) return failure(409, customIssue("customIssues.upload.uploading"));
+  if (!allowUpload(connectionId)) return failure(429, customIssue("customIssues.upload.tooMany"));
 
   uploading.add(room);
   try {
     const result = await inQueue(() => prepareCustomSet(room, archive));
-    if (result === "busy") return failure(503, "The server is busy: try again in a moment.");
+    if (result === "busy") return failure(503, customIssue("customIssues.server.busy"));
     if ("error" in result) return result;
     // The room may have changed while waiting in the queue.
-    if (room.game !== undefined) return failure(409, "Custom sets can't be changed once the game has started.");
+    if (room.game !== undefined) return failure(409, GAME_STARTED);
     const conflict = checkRoomLimits(room, result.manifest);
     if (conflict) return conflict;
-    if (totalImageBytes + result.bytes > L.server.imageBytesTotal) return failure(503, "The server has no room for more custom cards right now: try again later.");
+    if (totalImageBytes + result.bytes > L.server.imageBytesTotal) return failure(503, customIssue("customIssues.upload.serverFull"));
 
     roomCustomSets(room).push(result);
     totalImageBytes += result.bytes;
@@ -162,22 +167,22 @@ export async function addCustomSetToRoom(room: Room, archive: Uint8Array, connec
 function checkRoomLimits(room: Room, manifest: CustomSetManifest): Failure | null {
   const sets = roomCustomSets(room);
   if (sets.some((s) => s.manifest.id === manifest.id))
-    return failure(409, `A set with id "${manifest.id}" is already in this room: remove it first.`);
-  if (sets.length >= L.setsPerRoom) return failure(409, `A room can hold at most ${L.setsPerRoom} custom sets.`);
+    return failure(409, customIssue("customIssues.upload.alreadyInRoom", { id: manifest.id }));
+  if (sets.length >= L.setsPerRoom) return failure(409, customIssue("customIssues.upload.tooManySets", { max: L.setsPerRoom }));
   const cards = sets.reduce((total, s) => total + s.cards.length, 0) + manifest.cards.length;
-  if (cards > L.cardsPerRoom) return failure(409, `A room can hold at most ${L.cardsPerRoom} custom cards (this set would make ${cards}).`);
+  if (cards > L.cardsPerRoom) return failure(409, customIssue("customIssues.upload.tooManyCards", { max: L.cardsPerRoom, count: cards }));
   return null;
 }
 
 async function prepareCustomSet(room: Room, archive: Uint8Array): Promise<RoomCustomSet | Failure> {
   const read = readCustomSetArchive(archive);
-  if (!read.success) return failure(400, "The custom set has errors.", read.issues);
+  if (!read.success) return failure(400, HAS_ERRORS, read.issues);
   const { manifest } = read;
   const early = checkRoomLimits(room, manifest);
   if (early) return early;
 
   const validated = validateCustomSet(manifest);
-  if (!validated.success) return failure(400, "The custom set has errors.", validated.issues);
+  if (!validated.success) return failure(400, HAS_ERRORS, validated.issues);
 
   const used = roomCustomSets(room).reduce((total, s) => total + s.bytes, 0);
   const images = new Map<string, Uint8Array>();
@@ -193,9 +198,9 @@ async function prepareCustomSet(room: Room, archive: Uint8Array): Promise<RoomCu
     for (const [width, data] of converted.widths) images.set(`${card.id}_${width}_${image.lang}`, data);
     bytes += converted.bytes;
     if (used + bytes > L.server.imageBytesPerRoom)
-      return failure(413, `The room's custom images would take more than ${L.server.imageBytesPerRoom / 1024 / 1024} MB. Use fewer cards, languages or sets.`);
+      return failure(413, customIssue("customIssues.upload.imagesTooLarge", { max: L.server.imageBytesPerRoom / MB }));
   }
-  if (issues.length > 0) return failure(400, "The custom set has errors.", issues);
+  if (issues.length > 0) return failure(400, HAS_ERRORS, issues);
 
   const hash = createHash("sha256").update(archive).digest("hex").slice(0, 16);
   return { manifest, hash, manifestHash: customManifestHash(manifest), cards: validated.cards, catalogue: buildCatalogue(manifest, hash), images, bytes };
@@ -254,7 +259,8 @@ export type SavedGameCustomSets =
   /** `sets` is what the replay plays: the log's sets as they were checked, in place of what the file says. */
   | { status: "ready"; sets: SavedCustomSet[]; apply: () => void }
   | { status: "missing"; missing: { id: string; name: string }[] }
-  | { status: "error"; error: string };
+  /** `error`: a customIssue. */
+  | { status: "error"; error: SerializedTranslation };
 
 /**
  * What loading a saved game needs of the room's custom sets. The game is replayed with the cards of its log; a set the room
@@ -270,10 +276,10 @@ export function customSetsForSavedGame(room: Room, logs: readonly HistoricEntry[
     // The log is the player's file: its sets are checked as an upload is, and found by the hash of what they say.
     const fields = typeof record === "object" && record !== null ? (record as Partial<Record<keyof SavedCustomSet, unknown>>) : {};
     const read = validateCustomSetManifest(fields.manifest);
-    if (!read.success) return { status: "error", error: `The saved game's custom set "${String(fields.name ?? "?")}" has errors.` };
+    if (!read.success) return { status: "error", error: customIssue("customIssues.savedGame.hasErrors", { name: String(fields.name ?? "?") }) };
     const { manifest } = read;
     const manifestHash = customManifestHash(manifest);
-    if (saved.some((s) => s.id === manifest.id)) return { status: "error", error: `The saved game has the custom set "${manifest.name}" twice.` };
+    if (saved.some((s) => s.id === manifest.id)) return { status: "error", error: customIssue("customIssues.savedGame.twice", { name: manifest.name }) };
     saved.push({ id: manifest.id, name: manifest.name, hash: typeof fields.hash === "string" ? fields.hash : manifestHash, manifestHash, manifest, enabled: fields.enabled !== false });
     if (!sets.some((s) => s.manifest.id === manifest.id && s.manifestHash === manifestHash)) missing.push({ manifest, manifestHash });
   }
@@ -283,15 +289,18 @@ export function customSetsForSavedGame(room: Room, logs: readonly HistoricEntry[
   const added: RoomCustomSet[] = [];
   for (const { manifest, manifestHash } of missing) {
     const checked = validateCustomSet(manifest);
-    if (!checked.success) return { status: "error", error: `The saved game's custom set "${manifest.name}" has errors.` };
+    if (!checked.success) return { status: "error", error: customIssue("customIssues.savedGame.hasErrors", { name: manifest.name }) };
     // Its catalogue's URL is the manifest's hash: the server made it, and it changes with what the set says.
     added.push({ manifest, hash: manifestHash, manifestHash, withoutImages: true, cards: checked.cards, catalogue: buildCatalogue(manifest, manifestHash), images: new Map(), bytes: 0 });
   }
   const kept = sets.filter((s) => !added.some((a) => a.manifest.id === s.manifest.id));
   if (kept.length + added.length > L.setsPerRoom)
-    return { status: "error", error: `The saved game needs ${added.length} more custom set${added.length === 1 ? "" : "s"}, and a room holds at most ${L.setsPerRoom}: remove some first.` };
+    return {
+      status: "error",
+      error: customIssue(added.length === 1 ? "customIssues.savedGame.tooManySetsOne" : "customIssues.savedGame.tooManySetsOther", { count: added.length, max: L.setsPerRoom }),
+    };
   const cards = [...kept, ...added].reduce((total, s) => total + s.cards.length, 0);
-  if (cards > L.cardsPerRoom) return { status: "error", error: `The saved game's custom cards would make ${cards} in this room, and it holds at most ${L.cardsPerRoom}: remove some sets first.` };
+  if (cards > L.cardsPerRoom) return { status: "error", error: customIssue("customIssues.savedGame.tooManyCards", { count: cards, max: L.cardsPerRoom }) };
   return {
     status: "ready",
     sets: saved,

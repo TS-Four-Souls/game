@@ -726,14 +726,19 @@ Option A in detail:
 
 ## 7. Translations and display
 
-- Card names currently come from typed keys in `data/translations/*.json`. Add a lookup
-  layer: `cardName(card, lang)` → official key if one exists → `card.i18n[lang].name` →
-  `card.i18n.en.name`. The same goes for quotes and effect text.
-- Server messages that mention cards (`toSerializedTranslation`) must carry the custom text, or
-  a reference the client can resolve with the catalogue.
-- Image, boxes, number boxes and name are resolved **together, per language**: if the card
-  declares the player's language, use that language's set of four. Otherwise use the whole `en`
-  set. The image and its boxes are always a matching pair.
+- Card names: a custom card's name comes with its set (`customCardName`): the player's language
+  if the set has it, else the set's main language (its first). Official cards keep their keys.
+- Image, boxes, number boxes and name are resolved **together, per language**: if the set
+  declares the player's language, use that language's set of four. Otherwise use the main
+  language's. The image and its boxes are always a matching pair.
+- Interface text is in `data/translations/en.json` (done): `customSets` (lobby and game),
+  `cardMaker`, `effectEditor`, and `customIssues` (every message of the checks and the server:
+  they are sent as `SerializedTranslation`; zod messages carry one encoded, see `customIssue` in
+  shared/customCards.ts). fr, es and pt are translated by hand; a missing key shows the English.
+  Scripts and tests render messages in English with `src/utils/englishMessages.ts` (tests: an
+  unknown key fails). The admin page and console output stay English.
+- Still English: ability text (`effectOutcome`, the catalogue's phrases), the engine's language.
+  Translating it for display is M8.
 
 ---
 

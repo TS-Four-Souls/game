@@ -18,6 +18,7 @@ import { playUntilTurnOf } from "./testHelpers";
 import { REBUILT } from "./catalogueRebuilt";
 import { layoutFree } from "../../scripts/effectCatalogueText";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
+import { strictEnglish } from "@/utils/englishMessages";
 
 // The effect catalogue (CUSTOM_CARDS_PLAN.md §4, src/shared/effectCatalogue.ts): what the card maker offers must parse
 // and run. The leaves themselves were run from each kind of card by scripts/effectCatalogue.ts (audit); here, the
@@ -591,7 +592,7 @@ kind, JSON.stringify(text), run ? `ran=${run.ran} changed=${run.changed} noTarge
 
 describe("Validation", () => {
     const leaf = (id: string, n?: number[]): EffectNode => ({ kind: "leaf", id, n });
-    const issues = (a: AbilityNode, kind: CardKind = "item") => validateAbility(a, kind).map(i => i.message);
+    const issues = (a: AbilityNode, kind: CardKind = "item") => validateAbility(a, kind).map(i => strictEnglish(i.message));
 
     it("accepts a simple ↷ ability and renders it as an official card would be written", () => {
         const a: AbilityNode = { kind: "tap", effect: leaf("deal-x-damage-to-a-monster", [1]) };
@@ -754,7 +755,7 @@ describe("Validation", () => {
         const levelsUp: AbilityNode = { kind: "trigger", id: "you-kill-a-monster", effect: leaf("this-levels-up") };
         expect(issues(level)).toEqual([]);
         expect(renderAbility(level)).toBe("[LV4 Effect] You have +1 [hp] and +1 [atk].");
-        expect(validateCard([level], "item").map(i => i.message)[0]).toContain("Has a level");
+        expect(validateCard([level], "item").map(i => strictEnglish(i.message))[0]).toContain("Has a level");
         expect(validateCard([levelsUp, level], "item")).toEqual([]);
         const { game } = await makeWorld();
         expect(quiet(() => parseError(game, "item", [renderAbility(levelsUp), renderAbility(level)]))).toBeUndefined();
@@ -781,7 +782,7 @@ describe("Validation", () => {
         const declared: AbilityNode = { kind: "trigger", id: "attack-declared-on-this", effect: leaf("gain-xc", [1]) };
         expect(issues(attackable, "room")).toEqual([]);
         expect(issues(attackable, "item")[0]).toBe("Doesn't work on an item.");
-        expect(validateCard([declared], "room").map(i => i.message)[0]).toContain("This room can be attacked.");
+        expect(validateCard([declared], "room").map(i => strictEnglish(i.message))[0]).toContain("This room can be attacked.");
         expect(validateCard([attackable, declared], "room")).toEqual([]);
         // With its stats, the engine makes it attackable as it enters play.
         const { game } = await makeWorld("audit", true);
@@ -1014,7 +1015,7 @@ describe("Validation", () => {
             .toContain("Takes several lines: the item's ability is written on one line.");
         expect(issues({ kind: "event", effect: { kind: "sequence", link: "period", parts: [gain(1), { kind: "becomesItem", card: "event", ability: plus }] } }, "event")).toContain("The whole effect, or a roll's result.");
         // An event that becomes an item with an ability has no other: the engine runs only that one.
-        expect(validateCard([{ kind: "event", effect: { kind: "becomesItem", card: "event", ability: plus } }, { kind: "event", effect: gain(1) }], "event").map(i => i.message))
+        expect(validateCard([{ kind: "event", effect: { kind: "becomesItem", card: "event", ability: plus } }, { kind: "event", effect: gain(1) }], "event").map(i => strictEnglish(i.message)))
             .toContain("An event that becomes an item with an ability has no other ability.");
     });
 
@@ -1038,9 +1039,9 @@ describe("Validation", () => {
         expect(w.p1.coins).toBe(coins + 2);
         // Its other abilities are an item's: not an event's effect; and it has one at least.
         const withEvent: AbilityNode[] = [{ kind: "entersAsItem" }, { kind: "event", effect: gain(1) }];
-        expect(validateAbility(withEvent[1]!, abilityKind(withEvent, "event", withEvent[1]!)).map(i => i.message)).toContain("An item card can't have this kind of ability.");
-        expect(validateCard([{ kind: "entersAsItem" }], "event").map(i => i.message)).toContain("Give the item it becomes an ability.");
-        expect(validateCard([{ kind: "entersAsItem" }, { kind: "entersAsItem" }, idol[1]!], "event").map(i => i.message)).toContain("The card becomes an item once.");
+        expect(validateAbility(withEvent[1]!, abilityKind(withEvent, "event", withEvent[1]!)).map(i => strictEnglish(i.message))).toContain("An item card can't have this kind of ability.");
+        expect(validateCard([{ kind: "entersAsItem" }], "event").map(i => strictEnglish(i.message))).toContain("Give the item it becomes an ability.");
+        expect(validateCard([{ kind: "entersAsItem" }, { kind: "entersAsItem" }, idol[1]!], "event").map(i => strictEnglish(i.message))).toContain("The card becomes an item once.");
         // A monster in a slot would stay there: only an event's.
         expect(issues({ kind: "trigger", id: "enters-play", effect: leaf("it-becomes-an-item-the-active-player-gains-it") }, "monster")[0]).toContain("Not offered");
     });
@@ -1090,10 +1091,10 @@ describe("Official cards rebuilt with the catalogue (catalogueRebuilt.ts)", () =
             const json = BASE_CARDS.find(c => c.slug === slug) as unknown as { type: string; subtype?: string; trinket?: boolean; effectOutcome: string[] };
             const kind = cardKind({ type: (json.type === "eternal" || json.type === "character" ? "treasure" : json.type) as CustomCard["type"], subtype: json.subtype, trinket: json.trinket });
             const nodes = abilities.filter((a): a is AbilityNode => a !== null);
-            for (const issue of validateCard(nodes, kind)) failures.push(`${slug}: ${issue.message}`);
+            for (const issue of validateCard(nodes, kind)) failures.push(`${slug}: ${strictEnglish(issue.message)}`);
             abilities.forEach((a, i) => {
                 if (!a) return;
-                for (const issue of validateAbility(a, abilityKind(nodes, kind, a))) failures.push(`${slug} ${i}: ${issue.message}`);
+                for (const issue of validateAbility(a, abilityKind(nodes, kind, a))) failures.push(`${slug} ${i}: ${strictEnglish(issue.message)}`);
                 const official = typo ? json.effectOutcome[i]!.replace(typo[0], typo[1]) : json.effectOutcome[i]!;
                 if (layoutFree(renderAbility(a)) !== layoutFree(official)) failures.push(`${slug} ${i}: renders ${JSON.stringify(renderAbility(a))}`);
             });

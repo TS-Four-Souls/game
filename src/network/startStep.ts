@@ -2,6 +2,8 @@ import { Game } from "@/models/game";
 import { GameError } from "@/models/GameError";
 import type { HistoricEntry } from "@/models/handlers/historyHandler";
 import { schemas, Team, type GameParametersJson } from "@/shared/api";
+import { customIssue } from "@/shared/customCards";
+import { englishMessage } from "@/utils/englishMessages";
 import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
 import { generateUserId } from "@/utils/random";
 import { toSerializedTranslation } from "@/utils/translation";
@@ -300,7 +302,7 @@ export const enterStartStep = (
       errorGuardedEndpoint(callback, async () =>
         payloadGuardedEndpoint(payload, schemas.removeCustomSetRequest, callback, (setId) => {
           if (!removeCustomSetFromRoom(room, setId))
-            return callback({ status: 400, error: "This custom set can't be removed." });
+            return callback({ status: 400, error: customIssue("customIssues.room.cantRemove") });
           registerRoomActivity(room);
           sendRoomChangedToAll(room);
           return callback({ status: 200 });
@@ -312,7 +314,7 @@ export const enterStartStep = (
       errorGuardedEndpoint(callback, async () =>
         payloadGuardedEndpoint(payload, schemas.setCustomSetEnabledRequest, callback, ({ setId, enabled }) => {
           if (!setRoomCustomSetEnabled(room, setId, enabled))
-            return callback({ status: 400, error: "This custom set can't be changed." });
+            return callback({ status: 400, error: customIssue("customIssues.room.cantChange") });
           registerRoomActivity(room);
           sendRoomChangedToAll(room);
           return callback({ status: 200 });
@@ -405,14 +407,14 @@ export const enterStartStep = (
             if (customSets.status === "missing")
               return callback({
                 status: 409,
-                error: `This game uses custom cards, and some of them weren't found: ${customSets.missing.map((s) => s.name).join(", ")}.`,
+                error: customIssue("customIssues.savedGame.missing", { names: customSets.missing.map((s) => s.name).join(", ") }),
                 missingCustomSets: customSets.missing,
               });
             if (customSets.status === "error")
-              throw new GameError(
-                customSets.error,
-                toSerializedTranslation("error.parsingError", { error: customSets.error }),
-              );
+              throw new GameError(englishMessage(customSets.error), {
+                key: "error.parsingError",
+                interpolates: { error: customSets.error },
+              });
             const game = await loadGameFromLogs(
               logs.map((entry) => (entry.type === "CustomSets" ? { ...entry, sets: customSets.sets } : entry)),
             );

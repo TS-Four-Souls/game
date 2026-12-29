@@ -6,6 +6,7 @@ import {
 import { readAbility, stopHint, suggest, type Suggestion } from "@/shared/effectEditor";
 import type { CustomCard } from "@/shared/customCards";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
+import { strictEnglish } from "@/utils/englishMessages";
 import { layoutFree } from "../../scripts/effectCatalogueText";
 import { REBUILT } from "./catalogueRebuilt";
 
@@ -13,6 +14,11 @@ import { REBUILT } from "./catalogueRebuilt";
 
 const leaf = (id: string, ...n: number[]): EffectNode => ({ kind: "leaf", id, ...(n.length ? { n } : {}) });
 const gain = leaf("gain-xc", 1);
+/** stopHint, in English. */
+const hint = (text: string, kind: CardKind, stop: number) => {
+    const message = stopHint(text, kind, stop);
+    return message && strictEnglish(message);
+};
 
 /** The text reads back as a valid tree, written the same way. */
 function readsBack(ability: AbilityNode, kind: CardKind): string | undefined {
@@ -20,7 +26,7 @@ function readsBack(ability: AbilityNode, kind: CardKind): string | undefined {
     const { readings, stop } = readAbility(text, kind);
     const best = readings[0];
     if (!best) return `${JSON.stringify(text)}: not read (stops at ${stop}: ${JSON.stringify(text.slice(stop ?? 0, (stop ?? 0) + 30))})`;
-    if (best.issues.length > 0) return `${JSON.stringify(text)}: read with issues: ${best.issues[0]!.message}`;
+    if (best.issues.length > 0) return `${JSON.stringify(text)}: read with issues: ${strictEnglish(best.issues[0]!.message)}`;
     if (best.text !== text) return `${JSON.stringify(text)}: read as ${JSON.stringify(best.text)}`;
     return undefined;
 }
@@ -129,38 +135,42 @@ describe("Reading", () => {
 
     it("keeps each option and each result on its line, and reads what can't be one so that the validator says why", () => {
         const five = readAbility("Choose one-\nGain 1¢.\nLoot 1.\nTake 1 damage.\nGain 2¢.\nLoot 2.", "loot").readings[0]!;
-        expect(five.issues.map(i => i.message)).toContain("\"Choose one\" has 4 options at most.");
+        expect(five.issues.map(i => strictEnglish(i.message))).toContain("\"Choose one\" has 4 options at most.");
         const nested = readAbility("[Tap Effect] Choose one-\nRoll-\n1-6: Loot 1.\nGain 1¢.", "item").readings[0]!;
-        expect(nested.issues.map(i => i.message)).toContain("Can't be inside an option or a roll's result.");
+        expect(nested.issues.map(i => strictEnglish(i.message))).toContain("Can't be inside an option or a roll's result.");
         // A line that isn't a result is no longer read as the end of the result before it.
         const text = "Roll-\n1-3: Gain 3¢.\nGain 1¢";
         const { readings, stop } = readAbility(text, "loot");
         expect([readings, stop]).toEqual([[], "Roll-\n1-3: Gain 3¢.\n".length]);
-        expect(stopHint(text, "loot", stop!)).toBe("Doesn't read from here: each result of a roll starts with its faces (\"4-6:\").");
+        expect(hint(text, "loot", stop!)).toBe("Doesn't read from here: each result of a roll starts with its faces (\"4-6:\").");
     });
 
     it("says why a text stops: what it needs first, or what could go on there", () => {
         const bare = readAbility("Gain 3¢", "item");
-        expect(stopHint("Gain 3¢", "item", bare.stop!)).toBe("On an item, an effect needs \"[Tap Effect]\", \"[Paid Effect]\" and a cost, or a trigger (\"At the start of your turn, \") before it.");
-        expect(stopHint("Deal 2 damage to a monster", "monster", readAbility("Deal 2 damage to a monster", "monster").stop!)).toBe("On a monster, an effect needs a trigger (\"When this dies, \") before it.");
+        expect(hint("Gain 3¢", "item", bare.stop!)).toBe("On an item, an effect needs \"[Tap Effect]\", \"[Paid Effect]\" and a cost, or a trigger (\"At the start of your turn, \") before it.");
+        expect(hint("Deal 2 damage to a monster", "monster", readAbility("Deal 2 damage to a monster", "monster").stop!)).toBe("On a monster, an effect needs a trigger (\"When this dies, \") before it.");
         // It stops at the word that doesn't read, not before the effect.
         const cards = "[Tap Effect] gain 3 cards";
         const { stop } = readAbility(cards, "item");
         expect(stop).toBe("[Tap Effect] gain 3 ".length);
-        expect(stopHint(cards, "item", stop!)).toContain("\"Gain 3¢\"");
+        expect(hint(cards, "item", stop!)).toContain("\"Gain 3¢\"");
         // Unfinished: nothing to say.
-        expect(stopHint("[Tap Effect] Loot 1, then", "item", readAbility("[Tap Effect] Loot 1, then", "item").stop!)).toBeUndefined();
+        expect(hint("[Tap Effect] Loot 1, then", "item", readAbility("[Tap Effect] Loot 1, then", "item").stop!)).toBeUndefined();
     });
 
     it("gives the issues of a text the catalogue reads but the engine wouldn't run", () => {
         const r = readAbility("When this dies, you may loot 1.", "monster").readings[0]!;
-        expect(r.issues.map(i => i.message)[0]).toContain("A monster doesn't roll, decide or pick an option");
+        expect(r.issues.map(i => strictEnglish(i.message))[0]).toContain("A monster doesn't roll, decide or pick an option");
     });
 });
 
 describe("Suggestions", () => {
     const at = (text: string, kind: CardKind) => suggest(text, text.length, kind);
-    const find = (list: Suggestion[], insert: string) => list.find(s => s.insert === insert);
+    /** The suggestion, its issue in English. */
+    const find = (list: Suggestion[], insert: string) => {
+        const found = list.find(s => s.insert === insert);
+        return found && { ...found, issue: found.issue && strictEnglish(found.issue) };
+    };
 
     it("starts an ability with what the card can have", () => {
         const item = at("", "item");
@@ -274,14 +284,14 @@ describe("Suggestions", () => {
         const list = at("[Tap Effect] Choose a player. They give you a loot card. reveal it.", "item");
         const discard = list.find(s => s.label === "discard a loot card")!;
         expect(discard.insert).toBe(" Discard a loot card");
-        expect(discard.issue).toBe("Has several sentences: put it last, or join with \", then\".");
+        expect(discard.issue && strictEnglish(discard.issue)).toBe("Has several sentences: put it last, or join with \", then\".");
         expect(find(at("[Tap Effect] Loot 1.", "item"), " Gain 1¢")?.issue).toBeUndefined();
     });
 
     it("ends a roll's last line at the quote that closes the ability of a card that becomes an item", () => {
         const text = "This becomes an item with \"At the start of your turn, roll-\n1-3: Loot 1.\n4-6: Gain 1¢\"\ngain it";
         // Read, so it is the validator that says why: not where the reading stops.
-        expect(readAbility(text, "loot").readings[0]?.issues.map(i => i.message)).toEqual(["Takes several lines: the item's ability is written on one line."]);
+        expect(readAbility(text, "loot").readings[0]?.issues.map(i => strictEnglish(i.message))).toEqual(["Takes several lines: the item's ability is written on one line."]);
         // Unfinished, not wrong: read up to its end.
         const open = "Roll-\n5-6: This becomes an item with \"+1 [atk].";
         expect(readAbility(open, "loot").stop).toBe(open.length);
@@ -305,7 +315,7 @@ describe("Suggestions", () => {
             }
             const r = readAbility(text, kind);
             const best = r.readings[0];
-            if (best && best.issues.length > 0) failures.push(`${kind} ${JSON.stringify(text)}: ${best.issues[0]!.message}`);
+            if (best && best.issues.length > 0) failures.push(`${kind} ${JSON.stringify(text)}: ${strictEnglish(best.issues[0]!.message)}`);
             else if (best) valid++;
             // Not finished (the walk stopped there): read up to its end.
             else if ((r.stop ?? 0) < text.trimEnd().length) failures.push(`${kind} ${JSON.stringify(text)}: stops at ${r.stop}`);

@@ -5,6 +5,7 @@ import { Game } from "@/models/game";
 import { GameParameters } from "@/models/gameParameters";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
 import { customSetManifestSchema, type CustomSetManifest } from "@/shared/customCards";
+import { englishIssues } from "@/utils/englishMessages";
 import { withNumberBoxes } from "./customSetFixtures";
 import { setupTestGame } from "./testHelpers";
 
@@ -33,7 +34,7 @@ function manifest(cards: unknown[], extra: Record<string, unknown> = {}): Custom
 function issuesOf(m: CustomSetManifest) {
   const result = validateCustomSet(m);
   if (result.success) throw new Error("Expected the set to be rejected");
-  return result.issues;
+  return englishIssues(result.issues, { strict: true });
 }
 
 describe("Custom set validation", () => {

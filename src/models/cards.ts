@@ -405,7 +405,12 @@ class Card {
         return this._identityHash;
     }
 
+    /**
+     * Whether two cards are copies of one card (official copies are separate files: b2-bomb, b2-bomb-2). A custom card is
+     * only a copy of itself: its copies are its count, and another set's card with the same name and text is another card.
+     */
     isSameCard(other: Card): boolean {
+        if (isCustomSlug(this.slug) || isCustomSlug(other.slug)) return this.slug === other.slug;
         return this.getIdentityHash() === other.getIdentityHash();
     }
     resetEffects(): void {

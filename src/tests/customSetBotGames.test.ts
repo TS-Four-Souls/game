@@ -6,8 +6,9 @@ import type { Game } from "@/models/game";
 import { GameError } from "@/models/GameError";
 import { DiceRoll } from "@/models/stackElement";
 import { TargetBuilder } from "@/models/targetBuilder";
-import { CUSTOM_SLUG_PREFIX, customSetManifestSchema, ONE_TAP_ABILITY, type CustomCard } from "@/shared/customCards";
+import { CUSTOM_SLUG_PREFIX, customSetManifestSchema, ONE_TAP_ABILITY, zodIssueMessage, type CustomCard } from "@/shared/customCards";
 import { validateAbility, validateCard, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
+import { strictEnglish } from "@/utils/englishMessages";
 import { withNumberBoxes } from "./customSetFixtures";
 import { box, randomCustomSet } from "./randomCustomSet";
 import { allZones, duplicates } from "./regressions/zones";
@@ -34,7 +35,7 @@ describe("Random custom sets in bot games", () => {
                 for (const c of manifest.cards) console.log(seed, c.type, (c as { subtype?: string }).subtype ?? "", JSON.stringify(c.effectOutcome));
             const result = validateCustomSet(manifest);
             // What the catalogue accepts, an upload accepts.
-            if (!result.success) throw new Error(result.issues.map(i => `${i.cardId} ${i.path}: ${i.message}`).join("\n"));
+            if (!result.success) throw new Error(result.issues.map(i => `${i.cardId} ${i.path}: ${strictEnglish(i.message)}`).join("\n"));
 
             const prefix = `${CUSTOM_SLUG_PREFIX}${manifest.id}-`;
             const playerCount = 2 + (seed % 2);
@@ -146,7 +147,7 @@ describe("Found by the custom set bot games", () => {
         const twoTaps = { id: "x", type: "treasure", subtype: "atreasure", effectOutcome: ["[Tap Effect] Gain 1¢.", "[Tap Effect] Loot 1."], boxes: { en: [box, box] }, i18n: { en: { name: "Two taps" } } };
         const parsed = customSetManifestSchema.safeParse({ formatVersion: 1, id: "taps01", name: "Taps", languages: ["en"], cards: withNumberBoxes([twoTaps], ["en"]) });
         expect(parsed.success).toBe(false);
-        expect(parsed.error?.issues.map(i => [i.path.join("."), i.message])).toEqual([["cards.0.effectOutcome.1", ONE_TAP_ABILITY]]);
+        expect(parsed.error?.issues.map(i => [i.path.join("."), zodIssueMessage(i.message)])).toEqual([["cards.0.effectOutcome.1", ONE_TAP_ABILITY]]);
         const tap = (id: string): AbilityNode => ({ kind: "tap", effect: { kind: "leaf", id, n: [1] } });
         expect(validateCard([tap("gain-xc"), tap("loot-x")], "item")).toEqual([{ path: [1], message: ONE_TAP_ABILITY }]);
     });
@@ -154,11 +155,11 @@ describe("Found by the custom set bot games", () => {
     it("\"choose one\" can't follow a cost that destroys items, nor anything follow \"recharge up to 1 items you control\" with \"then\"", () => {
         const leaf = (id: string, n?: number[]): EffectNode => ({ kind: "leaf", id, n });
         const chooseOne: EffectNode = { kind: "chooseOne", options: [leaf("gain-xc", [1]), leaf("loot-x", [1])] };
-        expect(validateAbility({ kind: "paid", cost: { id: "destroy-an-item" }, effect: chooseOne }, "item").map(i => i.message))
+        expect(validateAbility({ kind: "paid", cost: { id: "destroy-an-item" }, effect: chooseOne }, "item").map(i => strictEnglish(i.message)))
             .toContain("\"Choose one-\" can't follow a cost that destroys items you control (they are picked first): use another cost.");
         expect(validateAbility({ kind: "paid", cost: { id: "pay-coins", n: [1] }, effect: chooseOne }, "item")).toEqual([]);
         const then: EffectNode = { kind: "sequence", link: "then", parts: [leaf("recharge-up-to-x-items-you-control", [1]), leaf("gain-xc", [1])] };
-        expect(validateAbility({ kind: "play", effect: then }, "loot").map(i => i.message)).toContain("Its number of targets is up to you, so it would take those of what follows: put it last, or join with a period.");
+        expect(validateAbility({ kind: "play", effect: then }, "loot").map(i => strictEnglish(i.message))).toContain("Its number of targets is up to you, so it would take those of what follows: put it last, or join with a period.");
     });
 
     it("a loot card that becomes a soul as it is played isn't also discarded, nor once a roll says it", async () => {

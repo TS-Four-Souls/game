@@ -4,8 +4,9 @@
  * official cards), a "choose one-" ability one per option. Box i of a card is for region i.
  *
  * Shared between the game server (Card) and the client (the card maker), like api.ts: keep the copy in
- * front-astro/src/shared/ identical. It has no dependencies.
+ * front-astro/src/shared/ identical. It has no dependencies (but api.ts's types).
  */
+import type { SerializedTranslation } from "./api";
 
 export interface TextRegion {
   startIndex: number;
@@ -14,8 +15,12 @@ export interface TextRegion {
   description: string;
 }
 
-/** The regions of each ability, or why the text can't be cut into regions (a line break the engine doesn't read). */
-export function cardTextRegions(effectOutcomes: readonly string[]): { ranges: TextRegion[][] } | { error: string } {
+/**
+ * The regions of each ability, or why the text can't be cut into regions (a line break the engine doesn't read): `error`
+ * in English, for the engine's errors and logs, and `issue`, the same as a message for authors (customIssues, rendered by
+ * the client with translateError).
+ */
+export function cardTextRegions(effectOutcomes: readonly string[]): { ranges: TextRegion[][] } | { error: string; issue: SerializedTranslation } {
   let id = 0;
   const ranges: TextRegion[][] = [];
   for (const effect of effectOutcomes) {
@@ -42,7 +47,10 @@ export function cardTextRegions(effectOutcomes: readonly string[]): { ranges: Te
       ranges.push(options);
     } else if (effect.includes("-\n") && !effect.includes("whiff-\n") && !/rolls \d+ times-\n/.test(effect)) {
       // Any number of times: Magic Marker can change it.
-      return { error: `Effect outcome "${effect}" has a newline but is not a roll or choose one effect.` };
+      return {
+        error: `Effect outcome "${effect}" has a newline but is not a roll or choose one effect.`,
+        issue: { key: "customIssues.textRegions.newline", interpolates: { effect } },
+      };
     } else {
       ranges.push([{ startIndex: id, endIndex: id, description: effect }]);
       id++;

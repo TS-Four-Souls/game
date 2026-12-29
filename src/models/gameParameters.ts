@@ -260,7 +260,8 @@ class DeckParameter {
     for (const card of this._cards) {
       card.param.reset(emitChange);
     }
-    this._currentCount = this._source.cards.length;
+    // The cards' counts, not their number: a card's default count can be more than one (coins, `defaultCount`).
+    this._currentCount = this._cards.reduce((total, card) => total + card.param.value, 0);
   }
 
   get total(): number {
