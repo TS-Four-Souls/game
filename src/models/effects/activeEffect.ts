@@ -573,7 +573,8 @@ export function destroyOneEffect(game: Game, selector: TargetsSelector, type: "n
 export function destroyOneEffect(game: Game, selector: TargetsSelector, type: "selectionOnResolve" | "next"): AsyncEffectFunction 
 export function destroyOneEffect(game: Game, selector: TargetsSelector, type: "selectionOnResolve" | "next"): EffectFunction {
     return async (data: EffectData) => {
-        let toDestroy = data.next as Card;
+        // Chosen as it resolves: the targets chosen on activation are left to the effects that follow it.
+        let toDestroy = (type === "selectionOnResolve" ? undefined : data.next) as Card;
         if(type === "selectionOnResolve") {
             if(data.issuer instanceof Player === false)
                 throw new GameError("Effect issuer is not a player.", toSerializedTranslation("error.effectIssuerMustBePlayer"));
@@ -2846,7 +2847,8 @@ export function eachPlayerLosesCoinsEffect(game: Game, amount: number): SyncEffe
 
 export function rerollItemEffect(game: Game, selectors: TargetsSelector[] = [], selectionOnResolve: boolean = false, anyNumber: boolean = false): AsyncEffectFunction {
     return async (data: EffectData) => {
-        let cards = [data.next];
+        // Chosen as it resolves: the targets chosen on activation are left to the effects that follow it.
+        let cards = selectionOnResolve === true ? [] : [data.next];
         if(selectionOnResolve === true)
         {
             if(data.issuer instanceof Player === false) 

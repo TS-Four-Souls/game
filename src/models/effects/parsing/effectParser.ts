@@ -702,7 +702,10 @@ if (s.startsWith("you may") &&
         return logic.noTargetEffect(effect);
     }
     // "Kill the player to your left/right" names who dies: read by its own `case`, not chosen here.
-    if (s.startsWith("kill ") && !s.includes("kill a monster named") && !s.includes("kill all ") && !s.startsWith("kill the player to your ")) {
+    // Not when other effects follow it ("kill a monster. at the end of the turn, …", "kill a player, then loot 1"): the
+    // text is split first (parseSplittedEffect), or they would be lost.
+    if (s.startsWith("kill ") && !s.includes("kill a monster named") && !s.includes("kill all ") && !s.startsWith("kill the player to your ")
+        && !/\. \S|, then /.test(s)) {
         const selector = decideEntitySelector(s, game);
         return inSelectionMode({ effectFunction: active.killTargetEffect(game, selector, selectionOnResolve), targetSelectors: selector }, game, selectionOnResolve);
     }

@@ -130,7 +130,16 @@ export function ParseWhenGainOrPurchaseThis(s: string, game: Game): SyncParsedEf
 export function parseThisBecomesAnItemEffect(s: string, game: Game): ParsedEffect {
     const restOfEffect = s.split("\"")[1];
     if (!restOfEffect) throw new GameError(`Could not parse 'this becomes an item with' effect: ${s}`, toSerializedTranslation("error.parsingError", {error: `Could not parse 'this becomes an item with' effect: ${s}`}));
-    const restParsed = effectParser(restOfEffect, game, true);
+    // The item's ability, parsed here only to find an error now. "[Paid Effect] Pay 1¢: Loot 1." is a cost and an effect;
+    // its tag may be gone already (prepareStringForParsing takes out the text's first "[… Effect] ").
+    const tag = /^\[(tap|paid) effect\]\s*/.exec(restOfEffect);
+    const ability = tag ? restOfEffect.substring(tag[0].length) : restOfEffect;
+    const colon = ability.indexOf(": ");
+    if (colon > 0 && tag?.[1] !== "tap") {
+        effectParser(ability.substring(0, colon), game);
+        effectParser(ability.substring(colon + 1).trim(), game, true);
+    } else if (tag) effectParser(ability, game, true);
+    else if (syncEffectParser(ability, game) === null) effectParser(ability, game, true);
     return {
         effectFunction: async (data: EffectData): Promise<boolean> => {
             // s is lowercased by the parser: retrieve the original text so that markers such as "[Tap Effect]" are kept.
@@ -142,16 +151,20 @@ export function parseThisBecomesAnItemEffect(s: string, game: Game): ParsedEffec
             }
             if (data.it instanceof LootCard === false) return false;
             const card = data.it;
-            if (!game.decks.loot.getFromDiscard(card) && game.cardHandler.movedSincePlayed(card)) return false; // from the discard, or still resolving
+            const fromDiscard = game.decks.loot.getFromDiscard(card);
+            if (!fromDiscard && game.cardHandler.movedSincePlayed(card)) return false; // from the discard, or still resolving
             data.it.effectOutcomes = [itemEffect];
             data.it.swapEffectInterfaces();
             data.it.trinket = true;
             data.it.afterEffect = "addInPlay";
             game.cardHandler.attachEffectsToCard(data.it, true);
-            game.cardHandler.addInPlay(data.issuer as Player, data.it);
+            // Still resolving (its whole effect): it enters play as it finishes, as a trinket does (handleLootCardEffectResolution).
+            if (fromDiscard)
+                game.cardHandler.addInPlay(data.issuer as Player, data.it);
             return true;
         },
-        targetSelectors: restParsed.targetSelectors
+        // The item's ability isn't used now: its targets are chosen when the item uses it.
+        targetSelectors: []
     };
 }
 
@@ -469,8 +482,10 @@ export function tillEndTurnOnAttackRoll(game: Game, s: string, values: number[])
         let offRoll: (() => void) | null = null;
         // Listen for the next would roll event on this player
         offRoll = game.emitter.on("on:attack:roll", ({eventIssuer, dice}: OnRollData) => {
-            if (values.includes(dice.value)) {                
-                // Add to stack instead of executing immediately
+            if (values.includes(dice.value)) {
+                // Each time, its targets are chosen anew (not those of the previous time), as it resolves.
+                data.targets = [];
+                data.clearSelectionRecord();
                 passive.addPassiveEffectToStack(game, restParsed, data, s);
             }
         });
