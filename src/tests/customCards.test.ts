@@ -123,6 +123,37 @@ describe("Custom set manifest", () => {
     expect(issues(delirium({}))[0]).toMatchObject({ cardId: "d", path: "rewards.soul" });
   });
 
+  it("tags eternal a treasure, a trinket, or a loot card or an event that becomes an item", () => {
+    const ok = (card: Record<string, unknown>) => expect(validateCustomSetManifest(set([card])).success).toBe(true);
+    ok(loot("sack", { type: "treasure", subtype: "paidtreasure", eternal: true, effectOutcome: ["[Tap Effect] Loot 1."] })); // Keeper's Sack
+    ok(loot("tick", { trinket: true, eternal: true, effectOutcome: ["+1 [ATK]"] })); // Tick
+    ok(loot("pill", { eternal: true, effectOutcome: ["This becomes an item with \"+1 [ATK] .\"\nGain it."] }));
+    const idol = ["When this enters play, it becomes an item. The active player gains it.", "[Tap Effect] Gain 1¢."];
+    ok(loot("idol", { type: "monster", subtype: "gevent", eternal: true, effectOutcome: idol, boxes: { en: [box, box] } })); // Golden Idol
+    expect(issues(set([loot("coin", { eternal: true })]))[0]).toMatchObject({ cardId: "coin", path: "eternal" });
+    expect(issues(set([loot("ev", { type: "monster", subtype: "bevent", eternal: true, effectOutcome: ["Each player takes 1 damage."] })]))[0])
+      .toMatchObject({ cardId: "ev", path: "eternal" });
+    const stats = { healthPoints: 3, attackPoints: 1, evasionPoints: 3 };
+    expect(issues(set([loot("fly", { type: "monster", subtype: "bmonster", eternal: true, stats })]))[0]).toMatchObject({ cardId: "fly", path: "eternal" });
+    expect(issues(set([loot("r", { type: "room", eternal: true })]))[0]).toMatchObject({ cardId: "r" });
+  });
+
+  it("tags indomitable only a monster that can be attacked", () => {
+    const stats = { healthPoints: 3, attackPoints: 1, evasionPoints: 3 };
+    expect(validateCustomSetManifest(set([loot("boss", { type: "monster", subtype: "boss", indomitable: true, stats })])).success).toBe(true);
+    expect(issues(set([loot("ev", { type: "monster", subtype: "gevent", indomitable: true })]))[0]).toMatchObject({ cardId: "ev", path: "indomitable" });
+  });
+
+  it("gives an ambush loot card the stats and rewards of the monster it becomes, and only it", () => {
+    const stats = { healthPoints: 8, attackPoints: 1, evasionPoints: 2 };
+    const butt = (extra: Record<string, unknown>) => set([loot("butt", { effectOutcome: ["Ambush"], ...extra })]);
+    expect(validateCustomSetManifest(butt({ stats, rewards: { coin: 13 } })).success).toBe(true);
+    expect(issues(butt({}))[0]).toMatchObject({ cardId: "butt", path: "stats" });
+    expect(issues(butt({ stats, trinket: true }))[0]).toMatchObject({ cardId: "butt", path: "trinket" });
+    expect(issues(set([loot("coin", { stats })]))[0]).toMatchObject({ cardId: "coin", path: "stats" });
+    expect(issues(set([loot("coin", { rewards: { coin: 3 } })]))[0]).toMatchObject({ cardId: "coin", path: "rewards" });
+  });
+
   it("requires English", () => {
     const result = issues(set([loot("a", { i18n: { fr: { name: "A" } }, boxes: { fr: [box] } })], { languages: ["fr"] }));
     expect(result.some((i) => i.path === "languages")).toBe(true);

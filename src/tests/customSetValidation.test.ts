@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
+import { createCardFromJson, type Card, type ItemCard, type LootCard, type MonsterCard } from "@/models/cards";
 import { customCardToEngineJson, validateCustomSet } from "@/models/customSets";
 import { Game } from "@/models/game";
 import { GameParameters } from "@/models/gameParameters";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
 import { customSetManifestSchema, type CustomSetManifest } from "@/shared/customCards";
+import { setupTestGame } from "./testHelpers";
 
 const box = { top: 0.62, bottom: 0.07, left: 0.09, right: 0.08 };
 const boxes = (n: number) => Array.from({ length: n }, () => box);
@@ -117,5 +119,66 @@ describe("Custom set validation", () => {
     const json = customCardToEngineJson(m.id, m.cards[0]!);
     json.effectOutcome!.push("x");
     expect(m.cards[0]!.effectOutcome.length).toBe(1);
+  });
+});
+
+describe("Custom card tags in a game", () => {
+  it("plays them: an ambush loot card, an eternal treasure, an eternal event that becomes an item, an indomitable monster", async () => {
+    const stats = (healthPoints: number) => ({ healthPoints, attackPoints: 1, evasionPoints: 2 });
+    const result = validateCustomSet(manifest([
+      card("butt", { effectOutcome: ["Ambush"], stats: stats(8), rewards: { coin: 13 } }),
+      card("sack", { type: "treasure", subtype: "paidtreasure", eternal: true, effectOutcome: ["[Tap Effect] Loot 1."] }),
+      card("idol", {
+        type: "monster", subtype: "gevent", eternal: true, boxes: { en: boxes(2) },
+        effectOutcome: ["When this enters play, it becomes an item. The active player gains it.", "[Tap Effect] Gain 1¢."],
+      }),
+      card("gorm", { type: "monster", subtype: "boss", indomitable: true, effectOutcome: [], boxes: { en: [] }, stats: stats(5), rewards: { soul: 1 } }),
+    ]));
+    if (!result.success) throw new Error(JSON.stringify(result.issues));
+    const { game, player1: p1 } = await setupTestGame({
+      characters: ["fsp2-guppy", "b2-lilith"], monsters: ["b2-fly", "b2-fatty"], monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"], playerCount: 2,
+    });
+    game.resetStack();
+    game.resetCallbacks();
+    const drain = async () => { for (let i = 0; i < 30 && !game.stack.isEmpty(); i++) await game.actions.resolveStack(); };
+    const make = <T extends Card>(id: string): T => {
+      const json = result.cards.find((c) => c.slug === `custom-abc123-${id}`)!;
+      const c = game.cardHandler.copyCard(createCardFromJson(-1, -1, json)) as T;
+      game.cardHandler.ensureEffectsAttached(c);
+      return c;
+    };
+
+    // Ambush: played, it is a monster in a slot, with its stats, that the active player must attack.
+    const butt = make<LootCard>("butt");
+    game.cardHandler.addCardToHand(p1, butt);
+    game.entityHandler.addLootPlay(p1, 1);
+    game.actions.playCard(p1, p1.hand.length - 1, []);
+    await drain();
+    const ambush = game.monsters.find((m) => m.card.slug === "custom-abc123-butt")!;
+    expect(ambush).toBeDefined();
+    expect([ambush.healthPoints, ambush.attackPoints, ambush.evasion]).toEqual([8, 1, 2]);
+    expect(p1.hasAttackRequirement).toBe(true);
+
+    // Eternal treasure.
+    const sack = make<ItemCard>("sack");
+    game.cardHandler.addInPlay(p1, sack);
+    expect(sack.eternal).toBe(true);
+
+    // An eternal event that becomes an item: the active player gains an eternal item.
+    const idol = make<MonsterCard>("idol");
+    game.encounters.forceSetMonsterAtSlot(0, idol);
+    await drain();
+    const gained = p1.inPlay.find((c) => c.name === "Custom idol");
+    expect(gained).toBeDefined();
+    expect(gained!.eternal).toBe(true);
+
+    // Indomitable: drawn for a slot, it goes into a new one.
+    const gorm = make<MonsterCard>("gorm");
+    expect(gorm.indomitable).toBe(true);
+    const slots = game.encounters._slots.length;
+    game.decks.monster.addTopPosition(gorm);
+    expect(game.encounters.draw(1)).toBe(false);
+    expect(game.encounters._slots.length).toBe(slots + 1);
+    expect(game.monsters.some((m) => m.card === gorm)).toBe(true);
   });
 });

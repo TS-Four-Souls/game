@@ -172,6 +172,16 @@ const baseCardSchema = z.object({
 });
 
 const guppy = { guppy: z.boolean().optional() };
+/**
+ * Eternal, as Keeper's Sack, Tick or Golden Idol: effects about non-eternal items (destroy, steal, swap, reroll…) can't
+ * pick it. A character's starting item is eternal by its type ("eternal").
+ */
+const eternal = { eternal: z.boolean().optional() };
+
+/** "Ambush" (rules, keyworded abilities): played, the loot card goes into a monster slot as a monster with its stats. */
+const hasAmbush = (lines: readonly string[]) => lines.some((line) => /^\s*ambush\s*\.?\s*$/i.test(line));
+/** "… becomes an item …" (effectCatalogue.ts): what is eternal about a loot card that isn't a trinket, or an event. */
+const becomesItem = (lines: readonly string[]) => lines.some((line) => /\bbecomes an item\b/i.test(line));
 
 /**
  * "This item can be attacked." / "This room can be attacked." (effectCatalogue.ts, CAN_BE_ATTACKED): the card is
@@ -205,6 +215,7 @@ const treasureCardSchema = baseCardSchema
     type: z.literal("treasure"),
     subtype: z.enum(["ptreasure", "atreasure", "paidtreasure", "otreasure", "streasure"]),
     ...guppy,
+    ...eternal,
     stats: statsSchema.optional(),
     rewards: rewardsSchema.optional(),
   })
@@ -212,8 +223,30 @@ const treasureCardSchema = baseCardSchema
   .superRefine(attackableByAbility("item"));
 
 const lootCardSchema = baseCardSchema
-  .extend({ type: z.literal("loot"), ...guppy, trinket: z.boolean().optional() })
-  .strict();
+  .extend({
+    type: z.literal("loot"),
+    ...guppy,
+    ...eternal,
+    trinket: z.boolean().optional(),
+    /** With "Ambush": the monster it becomes (cardHandler.ambush). */
+    stats: statsSchema.optional(),
+    rewards: rewardsSchema.optional(),
+  })
+  .strict()
+  .superRefine((card, ctx) => {
+    const ambush = hasAmbush(card.effectOutcome);
+    const s = card.stats;
+    if (ambush && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
+      ctx.addIssue({ code: "custom", path: ["stats"], message: "\"Ambush\" needs HP, attack and evasion: the card becomes a monster." });
+    if (!ambush && s !== undefined)
+      ctx.addIssue({ code: "custom", path: ["stats"], message: "Only a loot card with \"Ambush\" has stats." });
+    if (!ambush && card.rewards !== undefined)
+      ctx.addIssue({ code: "custom", path: ["rewards"], message: "Only a loot card with \"Ambush\" has rewards." });
+    if (ambush && card.trinket)
+      ctx.addIssue({ code: "custom", path: ["trinket"], message: "A trinket stays in play: it can't also go into a monster slot (\"Ambush\")." });
+    if (card.eternal && !card.trinket && !becomesItem(card.effectOutcome))
+      ctx.addIssue({ code: "custom", path: ["eternal"], message: "Only a trinket, or a loot card that becomes an item, is eternal." });
+  });
 
 const attackableMonsterSubtypes = ["bmonster", "cmonster", "hmonster", "boss", "epic"] as const;
 
@@ -223,11 +256,18 @@ const monsterCardSchema = baseCardSchema
     subtype: z.enum([...attackableMonsterSubtypes, "gevent", "bevent", "curse"]),
     stats: statsSchema.optional(),
     rewards: rewardsSchema.optional(),
+    /** Never covers a monster: it goes into a new monster slot. */
     indomitable: z.boolean().optional(),
+    /** An event that becomes an item: the item is eternal (Golden Idol). */
+    ...eternal,
   })
   .strict()
   .superRefine((card, ctx) => {
     const attackable = (attackableMonsterSubtypes as readonly string[]).includes(card.subtype);
+    if (card.indomitable && !attackable)
+      ctx.addIssue({ code: "custom", path: ["indomitable"], message: "Only a monster that can be attacked is indomitable." });
+    if (card.eternal && !((card.subtype === "gevent" || card.subtype === "bevent") && becomesItem(card.effectOutcome)))
+      ctx.addIssue({ code: "custom", path: ["eternal"], message: "Only an event that becomes an item is eternal." });
     const s = card.stats;
     if (attackable && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
       ctx.addIssue({ code: "custom", path: ["stats"], message: "An attackable monster needs HP, attack and evasion." });

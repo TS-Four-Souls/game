@@ -49,6 +49,7 @@ export function customCardToEngineJson(setId: string, card: CustomCard): Generic
         type: CardType.Treasure,
         subtype: card.subtype,
         ...(card.guppy ? { guppy: true as const } : {}),
+        ...(card.eternal ? { eternal: true as const } : {}),
         ...(card.rewards !== undefined ? { rewards: { ...card.rewards } } : {}),
         // "This item can be attacked." (customCards.ts): attacked with these stats (roomEffects.canBeAttackedEffect).
         ...(card.stats !== undefined ? { stats: { ...card.stats } } : {}),
@@ -59,6 +60,10 @@ export function customCardToEngineJson(setId: string, card: CustomCard): Generic
         type: CardType.Loot,
         ...(card.guppy ? { guppy: true as const } : {}),
         ...(card.trinket ? { trinket: true as const } : {}),
+        ...(card.eternal ? { eternal: true as const } : {}),
+        // "Ambush" (customCards.ts): the monster it becomes, with these stats and rewards (cardHandler.ambush).
+        ...(card.stats !== undefined ? { stats: { ...card.stats } } : {}),
+        ...(card.rewards !== undefined ? { rewards: { ...card.rewards } } : {}),
       };
     case "monster":
       return {
@@ -68,6 +73,7 @@ export function customCardToEngineJson(setId: string, card: CustomCard): Generic
         ...(card.stats !== undefined ? { stats: { ...card.stats } } : {}),
         ...(card.rewards !== undefined ? { rewards: { ...card.rewards } } : {}),
         ...(card.indomitable ? { indomitable: true as const } : {}),
+        ...(card.eternal ? { eternal: true as const } : {}),
       } as GenericCardType;
     case "room":
       return {

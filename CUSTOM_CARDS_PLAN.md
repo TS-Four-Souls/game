@@ -71,7 +71,11 @@ images/<cardId>/<lang>.png        # at least en
         "fr": { "name": "Pièce porte-bonheur" }
       },
       "eternalCard": "custom-a1b2c3-...", // characters only
-      "count": 1                          // default count in its deck
+      "count": 1,                         // default count in its deck
+      // tags: "guppy" (character, eternal, treasure, loot), "trinket" (loot), "eternal" (treasure, a
+      // trinket or a loot card that becomes an item, an event that becomes an item), "indomitable"
+      // (a monster that can be attacked). "Ambush" is an ability line; such a loot card has the stats
+      // and rewards of the monster it becomes.
     }
   ]
 }
@@ -599,9 +603,15 @@ maker (M7) will use for abilities.
   abilities, and the list at the caret (↑ ↓, Enter or Tab, Esc, Ctrl+Space to open it). An inserted
   text's first number is selected to type over, Tab goes to the next one. Under each ability, whether
   it is valid, its card wording ("Use this wording"), its issues, or where it stops being the
-  catalogue's. Then `validateCard` across the abilities, and the card's `effectOutcome` to copy. An
-  event that enters play as an item has its other abilities read as an item's. The page is in English
-  (no translation keys yet).
+  catalogue's. Then `validateCard` across the abilities, and the card's fields to copy (its tags and
+  `effectOutcome`). An event that enters play as an item has its other abilities read as an item's.
+  The page is in English (no translation keys yet).
+- Tags, per kind of card, each with what it does: Trinket (loot: the abilities are then a trinket's),
+  Ambush (loot: adds or takes away the "Ambush" ability), Guppy (item, loot), Eternal (item, loot,
+  event) and Indomitable (monster). Trinket and Ambush exclude each other, and the page says when
+  Eternal doesn't fit the card (`customCards.ts` refuses it the same way). The tags are checked in a
+  game in `src/tests/customSetValidation.test.ts`: an ambush loot card becomes a monster with its stats,
+  an eternal treasure or event item is eternal, an indomitable monster takes a new slot.
 - `src/tests/effectEditor.test.ts`: every leaf, lasting ability, trigger and cost, the logic, the
   rebuilt cards' trees, and the 1073 official abilities the coverage builds read back as written.
   Suggestions are tested for each form. Random walks that insert only what fits always give a valid
