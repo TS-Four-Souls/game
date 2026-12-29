@@ -1,0 +1,661 @@
+import { describe, expect, it } from "bun:test";
+import { createCardFromJson, EffectData, ItemCard, LootCard, MonsterCard, type Card } from "@/models/cards";
+import { customCardToEngineJson } from "@/models/customSets";
+import { Monster } from "@/models/entities/monster";
+import { Player } from "@/models/entities/player";
+import type { Game } from "@/models/game";
+import { DiceRoll, EffectOnStack } from "@/models/stackElement";
+import type { CustomCard } from "@/shared/customCards";
+import {
+    CARD_ABILITIES, CARD_FAMILY, ALL_LEAVES, CHOICE_LEAVES, COSTS, getLeaf, NOT_OFFERED, REFERS_BACK, getTrigger, LEAVES, renderAbility, renderEffect, TRIGGERS, validateAbility,
+    type AbilityNode, type CardKind, type Chosen, type EffectNode, type Leaf, type Referent,
+} from "@/shared/effectCatalogue";
+import { LEFT_OUT } from "@/shared/effectCatalogueLeaves";
+import { extractCaseLabels } from "../../scripts/effectAudit";
+import { chooseTargets, makeWorld, runEffect, VARIANTS, type RunResult, type World } from "../../scripts/effectAuditWorld";
+import { playUntilTurnOf } from "./testHelpers";
+
+// The effect catalogue (CUSTOM_CARDS_PLAN.md §4, src/shared/effectCatalogue.ts): what the card maker offers must parse
+// and run. The leaves themselves were run from each kind of card by scripts/effectCatalogue.ts (audit); here, the
+// catalogue is checked against the parser, triggers are fired, costs paid and random abilities built and played.
+
+/* Cards */
+
+let cardCount = 0;
+
+function customCard(kind: CardKind, effectOutcome: string[]): CustomCard {
+    const base = { id: `c${++cardCount}`, effectOutcome, boxes: {}, i18n: { en: { name: `Catalogue ${cardCount}` } }, count: 1, minimumPlayers: 1 };
+    switch (kind) {
+        case "item": return { ...base, type: "treasure", subtype: "ptreasure" } as CustomCard;
+        case "trinket": return { ...base, type: "loot", trinket: true } as CustomCard;
+        case "loot": return { ...base, type: "loot" } as CustomCard;
+        case "room": return { ...base, type: "room" } as CustomCard;
+        case "monster": return { ...base, type: "monster", subtype: "bmonster", stats: { healthPoints: 4, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 } } as CustomCard;
+        case "event": return { ...base, type: "monster", subtype: "gevent" } as CustomCard;
+        case "curse": return { ...base, type: "monster", subtype: "curse" } as CustomCard;
+    }
+}
+
+/** Parses the abilities as the custom set validation does (strict). Returns the error, if any. */
+function parseError(game: Game, kind: CardKind, effectOutcome: string[]): string | undefined {
+    try {
+        const card = createCardFromJson(-1, -1, customCardToEngineJson("cat", customCard(kind, effectOutcome)) as never);
+        game.cardHandler.attachEffectsToCard(card, true, true);
+        return undefined;
+    } catch (e) {
+        return (e as Error).message;
+    }
+}
+
+function makeCard(game: Game, kind: CardKind, effectOutcome: string[]): Card {
+    const card = game.cardHandler.copyCard(createCardFromJson(-1, -1, customCardToEngineJson("cat", customCard(kind, effectOutcome)) as never));
+    game.cardHandler.ensureEffectsAttached(card);
+    return card;
+}
+
+function quiet<T>(f: () => T): T {
+    const log = console.log;
+    console.log = () => {};
+    try {
+        return f();
+    } finally {
+        console.log = log;
+    }
+}
+
+/* Running */
+
+interface Trace {
+    /** Abilities of the card that went on the stack, with what they were given ("them", "it") as they resolved. */
+    resolved: { targets: string[]; error?: string }[];
+    /** ¢ gained from the card, by player. */
+    gained: Map<Player, number>;
+}
+
+const kindOf = (t: unknown): string =>
+    t instanceof Player ? "player" : t instanceof Monster ? "monster" : t instanceof DiceRoll ? "dice" : typeof t === "number" ? "number" : typeof t === "string" ? "text" : t === undefined ? "none" : (t as object).constructor?.name ?? typeof t;
+
+/** Follows what `card` does: its abilities resolving, and the ¢ it gives. */
+function trace(game: Game, card: Card): Trace {
+    const t: Trace = { resolved: [], gained: new Map() };
+    const gain = game.gainCoins.bind(game);
+    game.gainCoins = ((player: Player, coins: number, source: Card | "gift" | "debug") => {
+        if (source === card) t.gained.set(player, (t.gained.get(player) ?? 0) + coins);
+        return gain(player, coins, source);
+    }) as Game["gainCoins"];
+    const resolve = game.actions.resolveStack.bind(game.actions);
+    game.actions.resolveStack = async () => {
+        const top = game.stack.elements.at(-1);
+        const ours = top instanceof EffectOnStack && (top as unknown as { data: EffectData }).data.it === card;
+        const targets = ours ? (top as unknown as { data: EffectData }).data.targets.map(kindOf) : [];
+        try {
+            await resolve();
+            if (ours) t.resolved.push({ targets });
+        } catch (e) {
+            if (ours) t.resolved.push({ targets, error: (e as Error).message });
+            throw e;
+        }
+    };
+    return t;
+}
+
+async function drain(game: Game): Promise<void> {
+    for (let i = 0; i < 60 && !game.stack.isEmpty(); i++)
+        await game.actions.resolveStack();
+}
+
+function rolls(game: Game, value: number): void {
+    game.random = () => (value - 0.5) / 6;
+}
+
+async function attack(w: World, target: Monster, roll: number): Promise<void> {
+    const { game, p1 } = w;
+    game.actions.declareAttack(p1);
+    await game.actions.declareAttackOnEntity(p1, target);
+    await drain(game);
+    rolls(game, roll);
+    game.actions.attackRoll(p1);
+    await drain(game);
+}
+
+const src = (p: Player) => ({ card: p.character, visualEffectBox: undefined });
+
+/* Triggers: how to make each one happen. `card` is the card with the trigger: an item p1 controls, or a monster in slot 0. */
+
+interface Scene { w: World; card: Card; monster: Monster; other: Monster }
+type Fire = (s: Scene) => Promise<void>;
+
+/** The value given to each trigger's number, and how to make it happen. */
+const FIRES: Record<string, { n?: number[]; fire: Fire; who?: (s: Scene) => Player }> = {
+    "start-of-your-turn": { fire: async ({ w }) => { await playUntilTurnOf(w.game, w.p2); await playUntilTurnOf(w.game, w.p1); } },
+    "as-your-turn-starts": { fire: async ({ w }) => { await playUntilTurnOf(w.game, w.p2); await playUntilTurnOf(w.game, w.p1); } },
+    "end-of-your-turn": { fire: async ({ w }) => playUntilTurnOf(w.game, w.p2) },
+    "as-your-turn-ends": { fire: async ({ w }) => playUntilTurnOf(w.game, w.p2) },
+    "start-of-each-turn": { fire: async ({ w }) => playUntilTurnOf(w.game, w.p2) },
+    "end-of-each-turn": { fire: async ({ w }) => playUntilTurnOf(w.game, w.p2) },
+    "you-take-damage": { fire: async ({ w }) => { w.game.entityHandler.dealDamage(w.p2, w.p1, src(w.p2), 1); await drain(w.game); } },
+    "you-deal-damage": { fire: async ({ w, other }) => { w.game.entityHandler.dealDamage(w.p1, other, src(w.p1), 1); await drain(w.game); } },
+    "you-deal-combat-damage": { fire: async ({ w, other }) => attack(w, other, 6) },
+    "you-deal-combat-damage-to-monster": { fire: async ({ w, other }) => attack(w, other, 6) },
+    "you-deal-combat-damage-on-roll": { n: [6], fire: async ({ w, other }) => attack(w, other, 6) },
+    "you-take-combat-damage-on-roll": { n: [1], fire: async ({ w, other }) => attack(w, other, 1) },
+    "a-monster-takes-damage": { fire: async ({ w, other }) => { w.game.entityHandler.dealDamage(w.p1, other, src(w.p1), 1); await drain(w.game); } },
+    "this-takes-damage": { fire: async ({ w, monster }) => { w.game.entityHandler.dealDamage(w.p1, monster, src(w.p1), 1); await drain(w.game); } },
+    "this-takes-combat-damage": { fire: async ({ w, monster }) => attack(w, monster, 6) },
+    "this-takes-combat-damage-on-roll": { n: [6], fire: async ({ w, monster }) => attack(w, monster, 6) },
+    "this-deals-damage": { fire: async ({ w, monster }) => attack(w, monster, 1) },
+    "this-deals-combat-damage": { fire: async ({ w, monster }) => attack(w, monster, 1) },
+    "this-deals-combat-damage-to-a-player": { fire: async ({ w, monster }) => attack(w, monster, 1), who: ({ w }) => w.p1 },
+    "you-die": { fire: async ({ w }) => { w.game.entityHandler.kill(w.p2, w.p1, src(w.p2)); await drain(w.game); } },
+    "you-die-after-penalties": { fire: async ({ w }) => { w.game.entityHandler.kill(w.p2, w.p1, src(w.p2)); await drain(w.game); } },
+    "you-die-before-penalties": { fire: async ({ w }) => { w.game.entityHandler.kill(w.p2, w.p1, src(w.p2)); await drain(w.game); } },
+    "when-you-die-before-penalties": { fire: async ({ w }) => { w.game.entityHandler.kill(w.p2, w.p1, src(w.p2)); await drain(w.game); } },
+    "you-kill-a-monster": { fire: async ({ w, other }) => { w.game.entityHandler.kill(w.p1, other, src(w.p1)); await drain(w.game); } },
+    "you-kill-a-player": { fire: async ({ w }) => { w.game.entityHandler.kill(w.p1, w.p2, src(w.p1)); await drain(w.game); } },
+    "you-kill-a-monster-or-player": { fire: async ({ w, other }) => { w.game.entityHandler.kill(w.p1, other, src(w.p1)); await drain(w.game); } },
+    "first-kill-on-your-turn": { fire: async ({ w, other }) => { w.game.entityHandler.kill(w.p1, other, src(w.p1)); await drain(w.game); } },
+    "a-monster-dies": { fire: async ({ w, other }) => { w.game.entityHandler.kill(w.p2, other, src(w.p2)); await drain(w.game); } },
+    "another-player-dies": { fire: async ({ w }) => { w.game.entityHandler.kill(w.p3, w.p2, src(w.p3)); await drain(w.game); } },
+    "a-player-is-killed-by-another": { fire: async ({ w }) => { w.game.entityHandler.kill(w.p3, w.p2, src(w.p3)); await drain(w.game); } },
+    "this-dies": { fire: async ({ w, monster }) => { w.game.entityHandler.kill(w.p1, monster, src(w.p1)); await drain(w.game); } },
+    "this-dies-after-rewards": { fire: async ({ w, monster }) => { w.game.entityHandler.kill(w.p1, monster, src(w.p1)); await drain(w.game); } },
+    "this-dies-on-roll": { n: [6], fire: async ({ w, monster }) => { monster.setCurrentHealthPoints(1); await attack(w, monster, 6); } },
+    "this-kills-a-player": { fire: async ({ w, monster }) => { w.game.entityHandler.dealDamage(monster, w.p2, { card: monster.card, visualEffectBox: undefined }, 99); await drain(w.game); } },
+    "you-declare-an-attack": { fire: async ({ w }) => { w.game.actions.declareAttack(w.p1); await drain(w.game); } },
+    "you-miss-an-attack-roll": { fire: async ({ w, other }) => attack(w, other, 1) },
+    "you-roll-an-attack-roll-of": { n: [2], fire: async ({ w, other }) => attack(w, other, 2) },
+    "attack-declared-on-this": { fire: async ({ w, monster }) => { w.game.actions.declareAttack(w.p1); await w.game.actions.declareAttackOnEntity(w.p1, monster); await drain(w.game); } },
+    "attacking-player-misses": { fire: async ({ w, monster }) => attack(w, monster, 1) },
+    "attacking-player-rolls": { n: [2], fire: async ({ w, monster }) => attack(w, monster, 2), who: ({ w }) => w.p1 },
+    "attacking-player-rolls-of": { n: [2], fire: async ({ w, monster }) => attack(w, monster, 2), who: ({ w }) => w.p1 },
+    "a-player-rolls": { n: [4], fire: async ({ w }) => { rolls(w.game, 4); w.game.rollDice(w.p2, w.p2.character); await drain(w.game); } },
+    "a-player-rolls-they": { n: [4], fire: async ({ w }) => { rolls(w.game, 4); w.game.rollDice(w.p2, w.p2.character); await drain(w.game); }, who: ({ w }) => w.p2 },
+    "the-active-player-rolls": { n: [4], fire: async ({ w }) => { rolls(w.game, 4); w.game.rollDice(w.p1, w.p1.character); await drain(w.game); } },
+    "you-roll-the-same-twice": { fire: async ({ w }) => { rolls(w.game, 3); for (let i = 0; i < 2; i++) { w.game.rollDice(w.p1, w.p1.character); await drain(w.game); } } },
+    "a-player-rolls-the-same-twice": { fire: async ({ w }) => { rolls(w.game, 3); for (let i = 0; i < 2; i++) { w.game.rollDice(w.p1, w.p1.character); await drain(w.game); } } },
+    "you-activate-an-item": { fire: async ({ w }) => activate(w, w.p1) },
+    "a-player-activates-an-item": { fire: async ({ w }) => activate(w, w.p2), who: ({ w }) => w.p2 },
+    "you-purchase": { fire: async ({ w }) => { w.game.gainCoins(w.p1, 20, "debug"); w.game.actions.declarePurchase(w.p1); w.game.actions.purchase(w.p1, 0); await drain(w.game); } },
+    "you-gain-a-soul": { fire: async ({ w }) => { const soul = w.game.decks.monster.getCard((c: MonsterCard) => !c.isEvent && c.soul > 0)!; w.game.cardHandler.addSoul(w.p1, soul); await drain(w.game); } },
+    "you-gain-or-purchase-this": { fire: async ({ w, card }) => { w.game.decks.treasure.addTopPosition(card as never); w.game.gainTreasure(w.p1, 1); await drain(w.game); } },
+    "enters-play": { fire: async ({ w }) => drain(w.game) },
+    "this-reaches-hp": { n: [2], fire: async ({ w, monster }) => { w.game.entityHandler.dealDamage(w.p1, monster, src(w.p1), 2); await drain(w.game); } },
+    "nth-counter": { n: [3], fire: async ({ w, card }) => { w.game.cardHandler.addToCounter(w.p1, card, "normal", 3); await drain(w.game); } },
+};
+
+async function activate(w: World, player: Player): Promise<void> {
+    const item = makeCard(w.game, "item", ["[Tap Effect] Loot 1."]) as ItemCard;
+    w.game.cardHandler.addInPlay(player, item);
+    await w.game.actions.activateItemAtIndex(player, player.inPlay.indexOf(item));
+    await drain(w.game);
+}
+
+/**
+ * Puts a card with `ability` where its trigger can happen: an item p1 controls, or a monster in slot 0.
+ * @param inPlay false: the card stays out of play (the test has it gained).
+ */
+async function scene(on: "p" | "m", ability: string, inPlay = true): Promise<Scene & { t: Trace }> {
+    const w = await makeWorld();
+    const kind = on === "p" ? "item" : "monster";
+    w.p1.setCurrentHealthPoints(w.p1.healthPoints); // not killed by a monster's combat damage by chance
+    const card = makeCard(w.game, kind, [ability]);
+    const t = trace(w.game, card);
+    if (!inPlay) { /* gained by the test */ }
+    else if (on === "p") w.game.cardHandler.addInPlay(w.p1, card as ItemCard);
+    else w.game.encounters.forceSetMonsterAtSlot(0, card as MonsterCard);
+    await drain(w.game);
+    const monster = w.game.monsters.find(m => m.card === card) ?? w.game.monsters[0]!;
+    const other = w.game.monsters.find(m => m.card !== card)!;
+    return { w, card, monster, other, t };
+}
+
+/* Tests */
+
+describe("The catalogue and the parser", () => {
+    it("has every text of the parser, or says why not", () => {
+        const masked = (text: string) => text.replace(/\{\d+\}/g, "x").replace(/X/g, "x");
+        const leaves = new Set(LEAVES.map(l => masked(l.text)));
+        const missing = extractCaseLabels().map(c => c.label).filter(l => !leaves.has(l) && LEFT_OUT[l] === undefined);
+        expect(missing).toEqual([]);
+        // ... and nothing the parser doesn't have.
+        const labels = new Set(extractCaseLabels().map(c => c.label));
+        expect(LEAVES.map(l => masked(l.text)).filter(l => !labels.has(l))).toEqual([]);
+        expect(new Set(LEAVES.map(l => l.id)).size).toBe(LEAVES.length);
+    });
+
+    it("parses every leaf where it says it works", async () => {
+        const { game } = await makeWorld();
+        const failures: string[] = [];
+        const n = (leaf: Leaf) => leaf.slots?.map(([min, max]) => Math.min(max, Math.max(min, 2))) ?? [];
+        for (const leaf of ALL_LEAVES) {
+            const works = leaf.works.split(" ");
+            const tries: [CardKind, AbilityNode][] = [];
+            if (leaf.kind === "static") {
+                for (const kind of ["item", "monster"] as const)
+                    if (works.some(w => w[0] === CARD_FAMILY[kind])) tries.push([kind, { kind: "static", id: leaf.id, n: n(leaf) }]);
+            } else {
+                // "Then, …" continues the effect before it.
+                const self: EffectNode = { kind: "leaf", id: leaf.id, n: n(leaf) };
+                const after = (first: string): EffectNode => /^then\b/.test(leaf.text)
+                    ? { kind: "sequence", link: "period", parts: [{ kind: "leaf", id: first, n: [1] }, self] } : self;
+                const effect = after("gain-xc");
+                if (works.includes("ps")) tries.push(["item", { kind: "tap", effect }]);
+                if (works.includes("pr")) tries.push(["item", { kind: "trigger", id: "end-of-your-turn", effect }], ["item", { kind: "trigger", id: "enters-play", effect }]);
+                if (works.includes("ls")) tries.push(["loot", { kind: "play", effect }]);
+                if (works.includes("er")) tries.push(["event", { kind: "event", effect }]);
+                if (works.includes("mr")) tries.push(["monster", { kind: "trigger", id: "this-dies", effect: after("the-active-player-gains-xc") }]);
+                if (works.includes("os")) tries.push(["room", { kind: "paid", cost: { id: "pay-coins", n: [3] }, effect }]);
+                if (works.includes("or")) tries.push(["room", { kind: "trigger", id: "start-of-each-turn", effect }]);
+            }
+            if (CHOICE_LEAVES.has(leaf.id) || NOT_OFFERED[leaf.id]) continue; // the "choose" node: see "Choosing a player"
+            // About "them": after a choice (a trigger's referent: see "Triggers").
+            if (leaf.needs || REFERS_BACK[leaf.id] === "them") {
+                const effect: EffectNode = { kind: "choose", who: "player", link: "then", effect: { kind: "leaf", id: leaf.id, n: n(leaf) } };
+                const other: EffectNode = { kind: "choose", who: "playerOrMonster", link: "then", effect: { kind: "leaf", id: leaf.id, n: n(leaf) } };
+                for (const e of [effect, other])
+                    tries.push(["item", { kind: "tap", effect: e }], ["monster", { kind: "trigger", id: "this-dies", effect: e }]);
+                tries.push(["item", { kind: "trigger", id: "a-player-rolls", n: [4], effect: { kind: "leaf", id: leaf.id, n: n(leaf) } }]);
+            }
+            const valid = tries.filter(([kind, ability]) => validateAbility(ability, kind).length === 0);
+            if (valid.length === 0) failures.push(`${leaf.id}: no ability accepts it`);
+            for (const [kind, ability] of valid) {
+                const text = renderAbility(ability);
+                const error = quiet(() => parseError(game, kind, [text]));
+                if (error) failures.push(`${kind} ${JSON.stringify(text)}: ${error.slice(0, 100)}`);
+            }
+        }
+        expect(failures).toEqual([]);
+    });
+});
+
+describe("Triggers", () => {
+    it("each one has a way to happen in the test", () => {
+        expect(TRIGGERS.map(t => t.id).filter(id => FIRES[id] === undefined)).toEqual([]);
+    });
+
+    for (const trigger of TRIGGERS) {
+        // On an item (the cards a player controls) and on a monster, where the trigger may be. Rooms: see the parse test.
+        for (const on of (trigger.on.split("") as ("p" | "m")[]).filter(on => !trigger.cards || trigger.cards.includes(on === "p" ? "item" : "monster"))) {
+            it(`${trigger.id} on a ${on === "p" ? "player's card" : "monster"} fires, and gives ${trigger.gives ?? "nothing"}`, async () => {
+                const f = FIRES[trigger.id]!;
+                // The probe: "gain 1¢" for a player (who may be the one it is about: "they"), else the active player gains it.
+                const asPlayer = (trigger.as ?? on) === "p";
+                const probe: EffectNode = asPlayer ? { kind: "leaf", id: "gain-xc", n: [1] } : { kind: "leaf", id: "the-active-player-gains-xc", n: [1] };
+                const ability: AbilityNode = { kind: "trigger", id: trigger.id, n: f.n, effect: probe };
+                expect(validateAbility(ability, on === "p" ? "item" : "monster")).toEqual([]);
+                const s = await scene(on, renderAbility(ability), trigger.id !== "you-gain-or-purchase-this");
+                s.t.resolved.length = 0; // "when this enters play" already happened
+                if (trigger.id === "enters-play") {
+                    const s2 = await scene(on, renderAbility(ability));
+                    expect(s2.t.resolved.length).toBeGreaterThan(0);
+                    expect(s2.t.gained.get(s2.w.p1)).toBe(1);
+                    return;
+                }
+                await f.fire(s);
+                expect(s.t.resolved.map(r => r.error).filter(Boolean)).toEqual([]);
+                // On the stack, or done at once ("as your turn starts": a replacement effect).
+                const total = [...s.t.gained.values()].reduce((a, b) => a + b, 0);
+                expect(s.t.resolved.length + total).toBeGreaterThan(0);
+                // The controller gains it, or the player the trigger is about ("they"); from a monster, the active player.
+                const who = f.who?.(s) ?? (asPlayer && !trigger.as ? s.w.p1 : undefined);
+                if (who) expect(s.t.gained.get(who) ?? 0).toBeGreaterThanOrEqual(1);
+                else expect(total).toBeGreaterThanOrEqual(1);
+                // What it gives its effect, as "them" / "it".
+                const given = new Set(s.t.resolved.flatMap(r => r.targets).filter(k => ["player", "monster", "dice"].includes(k)));
+                const expected: Record<Referent, string> = { p: "player", m: "monster", d: "dice" };
+                expect([...given]).toEqual(trigger.gives ? [expected[trigger.gives]] : []);
+            });
+        }
+    }
+});
+
+describe("Costs", () => {
+    for (const cost of COSTS) {
+        it(`"${cost.text}" is paid before the effect`, async () => {
+            const n = cost.slots?.map(([min]) => min);
+            const ability: AbilityNode = { kind: "paid", cost: { id: cost.id, n }, effect: { kind: "leaf", id: "gain-xc", n: [1] } };
+            expect(validateAbility(ability, "item")).toEqual([]);
+            const w = await makeWorld();
+            const card = makeCard(w.game, "item", [renderAbility(ability)]) as ItemCard;
+            w.game.cardHandler.addInPlay(w.p1, card);
+            w.game.cardHandler.addToCounter(w.p1, card, "normal", 10);
+            w.game.gainCoins(w.p1, 20, "debug");
+            const t = trace(w.game, card);
+            const id = card.activeEffectList.find(e => e.index !== "tap")!.index;
+            const selectors = card.getEffectTarget(id as number);
+            const targets = chooseTargets(selectors, w.p1, card)!;
+            await w.game.actions.activateItemAtIndex(w.p1, w.p1.inPlay.indexOf(card), targets, id);
+            await drain(w.game);
+            expect(t.gained.get(w.p1)).toBe(1);
+        });
+    }
+});
+
+/* Running an ability's effect in the audit's game (scripts/effectAuditWorld.ts): from a player's card, a loot card, an
+   event or a monster, its targets chosen as it is activated or as it resolves, with what a trigger gives ("them"). */
+
+function effectText(effect: EffectNode): string {
+    const t = renderEffect(effect);
+    return /[.)\-:]$/.test(t) ? t : `${t}.`;
+}
+
+/** How the ability's effect runs, or null when it isn't run here (a lasting ability; "they …", run by the trigger tests). */
+function runnerOf(kind: CardKind, ability: AbilityNode): { text: string; mode: "select" | "resolve"; variant: string } | null {
+    switch (ability.kind) {
+        case "tap":
+        case "paid": return { text: effectText(ability.effect), mode: "select", variant: kind === "loot" ? "loot" : kind === "room" ? "room" : "item" };
+        case "play": return { text: effectText(ability.effect), mode: "select", variant: "loot" };
+        case "event": return { text: effectText(ability.effect), mode: "resolve", variant: "event" };
+        case "static": return null;
+        case "trigger": {
+            const t = getTrigger(ability.id)!;
+            if (t.they) return null;
+            // A room's trigger runs from a room; one that gives a referent, from an item (no room variant has one).
+            const base = (t.as ?? CARD_FAMILY[kind]) === "m" ? "monster" : kind === "room" && !t.gives ? "room" : "item";
+            const variant = t.gives ? `${base}+${({ p: "player", m: "monster", d: "dice" } as const)[t.gives]}` : base;
+            return VARIANTS.some(v => v.name === variant) ? { text: effectText(ability.effect), mode: "resolve", variant } : null;
+        }
+    }
+}
+
+async function runAbility(kind: CardKind, ability: AbilityNode): Promise<RunResult | null> {
+    const runner = runnerOf(kind, ability);
+    if (!runner) return null;
+    return quietAsync(() => runEffect(runner.text, runner.mode, undefined, VARIANTS.find(v => v.name === runner.variant)!, "last"));
+}
+
+async function quietAsync<T>(f: () => Promise<T>): Promise<T> {
+    const log = console.log;
+    console.log = () => {};
+    try {
+        return await f();
+    } finally {
+        console.log = log;
+    }
+}
+
+const failed = (r: RunResult): string | undefined =>
+    !r.parsed ? `not parsed: ${r.error}` : r.error ? `error: ${r.error}` : r.timeout ? "timeout" : r.noTargets ? undefined : !r.ran ? "didn't run" : undefined;
+
+/** Where an effect can be, on each kind of card that runs one. */
+const PLACES: [CardKind, (effect: EffectNode) => AbilityNode][] = [
+    ["item", effect => ({ kind: "tap", effect })],
+    ["item", effect => ({ kind: "trigger", id: "end-of-your-turn", effect })],
+    ["loot", effect => ({ kind: "play", effect })],
+    ["event", effect => ({ kind: "event", effect })],
+    ["monster", effect => ({ kind: "trigger", id: "this-dies", effect })],
+];
+
+describe("Choosing a player", () => {
+    const about = LEAVES.filter(l => /\b[pm]p\b/.test(l.needs ?? "") || REFERS_BACK[l.id] === "them");
+    const leaf = (l: Leaf): EffectNode => ({ kind: "leaf", id: l.id, n: l.slots?.map(([min, max]) => Math.min(max, Math.max(min, 2))) });
+    const forms: [Chosen, "then" | "period"][] = [["player", "then"], ["player", "period"], ["anotherPlayer", "period"], ["playerOrMonster", "then"], ["playerOrMonster", "period"]];
+    /** It changes nothing the test sees even when given a player ("they reveal their hand"): the choice can't be checked by it. */
+    const silent = async (l: Leaf, kind: CardKind) => {
+        const variant = VARIANTS.find(v => v.name === (kind === "monster" ? "monster+player" : "item+player"))!;
+        const r = await quietAsync(() => runEffect(effectText(leaf(l)), "resolve", undefined, variant, "last"));
+        return r.changed !== true;
+    };
+    for (const l of about) {
+        it(`"${l.text}" runs after each choice that allows it`, async () => {
+            const failures: string[] = [];
+            let accepted = 0;
+            for (const [kind, place] of PLACES) {
+                const other: EffectNode = { kind: "leaf", id: kind === "monster" ? "the-active-player-gains-xc" : "gain-xc", n: [1] };
+                const inners: [EffectNode, boolean][] = [
+                    [leaf(l), true],
+                    [{ kind: "roll", results: [{ from: 1, to: 6, effect: leaf(l) }] }, false],
+                    [{ kind: "youMay", effect: leaf(l) }, false],
+                    [{ kind: "chooseOne", options: [leaf(l), other] }, false],
+                    [{ kind: "sequence", link: "period", parts: [leaf(l), other] }, false],
+                    [{ kind: "sequence", link: "then", parts: [leaf(l), other] }, false],
+                ];
+                for (const [who, link] of forms)
+                    for (const [effect, everyForm] of inners) {
+                        if (!everyForm && !(who === "player" && link === "then") && who !== "anotherPlayer") continue;
+                        const ability = place({ kind: "choose", who, link, effect });
+                        if (validateAbility(ability, kind).length > 0) continue;
+                        accepted++;
+                        const text = renderAbility(ability);
+                        const { game } = await makeWorld();
+                        const error = quiet(() => parseError(game, kind, [text]));
+                        if (error) { failures.push(`${kind} ${JSON.stringify(text)}: ${error.slice(0, 100)}`); continue; }
+                        const r = (await runAbility(kind, ability))!;
+                        const why = failed(r) ?? (r.noTargets ? "no targets" : r.changed || await silent(l, kind) ? undefined : "changed nothing");
+                        if (why) failures.push(`${kind} ${JSON.stringify(text)}: ${why}`);
+                    }
+            }
+            expect(failures).toEqual([]);
+            expect(accepted).toBeGreaterThan(0);
+        }, 120_000);
+    }
+});
+
+describe("Random abilities", () => {
+    // Abilities built at random, kept when the catalogue accepts them: each must parse on its card, and run.
+    function random(seed: number): () => number {
+        let s = seed >>> 0;
+        return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+    }
+    const pick = <T,>(r: () => number, a: readonly T[]): T => a[Math.floor(r() * a.length)]!;
+    const numbers = (r: () => number, slots?: readonly (readonly [number, number, string])[]) =>
+        slots?.map(([min, max]) => min + Math.floor(r() * (Math.min(max, min + 3) - min + 1)));
+    const actions = LEAVES.filter(l => l.kind !== "static" && !CHOICE_LEAVES.has(l.id));
+    const aboutThem = actions.filter(l => /\b[pm]p\b/.test(l.needs ?? "") || REFERS_BACK[l.id] === "them");
+    const statics = ALL_LEAVES.filter(l => l.kind === "static");
+    const rolledByActivePlayer = actions.filter(l => l.works.split(" ").includes("ma"));
+    const leafOf = (r: () => number, pool = actions): EffectNode => { const l = pick(r, pool); return { kind: "leaf", id: l.id, n: numbers(r, l.slots) }; };
+    const linkOf = (r: () => number) => r() < 0.5 ? "then" as const : "period" as const;
+    /** A line of "choose one-" or a roll: an effect, sometimes two one after the other. */
+    const lineOf = (r: () => number): EffectNode => r() < 0.75 ? leafOf(r) : { kind: "sequence", link: linkOf(r), parts: [leafOf(r), leafOf(r)] };
+    function sequenceOf(r: () => number): EffectNode {
+        const outer = linkOf(r);
+        // Sometimes the last effect is itself two, joined the other way ("A. B, then C").
+        const last: EffectNode = r() < 0.3 ? { kind: "sequence", link: outer === "then" ? "period" : "then", parts: [leafOf(r), leafOf(r)] } : leafOf(r);
+        return { kind: "sequence", link: outer, parts: [leafOf(r), last] };
+    }
+    function effectOf(r: () => number): EffectNode {
+        const x = r();
+        if (x < 0.3) return leafOf(r);
+        if (x < 0.4) return { kind: "youMay", effect: leafOf(r) };
+        if (x < 0.5) return { kind: "chooseOne", options: [lineOf(r), lineOf(r)] };
+        if (x < 0.6) {
+            const cut = 1 + Math.floor(r() * 5);
+            // Sometimes made by the active player, as a monster has it ("the active player rolls-"): single effects.
+            if (r() < 0.3) return { kind: "roll", by: "activePlayer", results: [{ from: 1, to: cut, effect: leafOf(r, rolledByActivePlayer) }, { from: cut + 1, to: 6, effect: leafOf(r, rolledByActivePlayer) }] };
+            return { kind: "roll", results: [{ from: 1, to: cut, effect: lineOf(r) }, { from: cut + 1, to: 6, effect: lineOf(r) }] };
+        }
+        if (x < 0.72) return sequenceOf(r);
+        if (x < 0.84) {
+            const second = r() < 0.7 ? leafOf(r) : { kind: "sequence" as const, link: linkOf(r), parts: [leafOf(r), leafOf(r)] };
+            return r() < 0.5
+                ? { kind: "conditional", link: "ifYouDo", first: leafOf(r), second }
+                : { kind: "conditional", link: "otherwise", first: { kind: "youMay", effect: leafOf(r) }, second };
+        }
+        const who = pick(r, ["player", "anotherPlayer", "playerOrMonster"] as const);
+        const link = who === "anotherPlayer" ? "period" : pick(r, ["then", "period"] as const);
+        // Sometimes done by the chosen player: "Choose another player. They gain 5¢."
+        if (who !== "playerOrMonster" && r() < 0.3) return { kind: "choose", who, link, effect: leafOf(r), they: true };
+        const effect: EffectNode = r() < 0.7 ? leafOf(r, aboutThem)
+            : { kind: "roll", results: [{ from: 1, to: 3, effect: leafOf(r, aboutThem) }, { from: 4, to: 6, effect: leafOf(r) }] };
+        return { kind: "choose", who, link, effect };
+    }
+    function abilityOf(r: () => number, kind: CardKind): AbilityNode {
+        const cost = () => { const c = pick(r, COSTS); return { id: c.id, n: c.slots?.map(([min]) => min) }; };
+        switch (pick(r, CARD_ABILITIES[kind])) {
+            case "tap": return r() < 0.3 ? { kind: "tap", cost: cost(), effect: effectOf(r) } : { kind: "tap", effect: effectOf(r) };
+            case "paid": return { kind: "paid", cost: cost(), effect: effectOf(r) };
+            case "play": return { kind: "play", effect: effectOf(r) };
+            case "event": return { kind: "event", effect: effectOf(r) };
+            case "static": { const l = pick(r, statics); return { kind: "static", id: l.id, n: numbers(r, l.slots) }; }
+            case "trigger": {
+                const t = pick(r, TRIGGERS);
+                return { kind: "trigger", id: t.id, n: t.slots?.map(([min, max]) => min + Math.floor(r() * (max - min + 1))), effect: effectOf(r) };
+            }
+        }
+    }
+
+    const PER_KIND = 80;
+    for (const kind of Object.keys(CARD_ABILITIES) as CardKind[]) {
+        it(`${PER_KIND} random abilities of a ${kind} card parse and run`, async () => {
+            const r = random(kind.length * 7919 + kind.charCodeAt(0) + Number(process.env.CATALOGUE_FUZZ_SEED ?? 0)); // another seed: CATALOGUE_FUZZ_SEED=n
+            const { game } = await makeWorld();
+            const failures: string[] = [];
+            const seen = new Set<string>();
+            for (let tries = 0; seen.size < PER_KIND && tries < 50_000; tries++) {
+                const ability = abilityOf(r, kind);
+                if (validateAbility(ability, kind).length > 0) continue;
+                const text = renderAbility(ability);
+                if (seen.has(text)) continue;
+                seen.add(text);
+                const error = quiet(() => parseError(game, kind, [text]));
+                if (error) { failures.push(`${JSON.stringify(text)}: ${error.slice(0, 100)}`); continue; }
+                const run = await runAbility(kind, ability);
+                if (process.env.CATALOGUE_FUZZ_PRINT) console.log( // CATALOGUE_FUZZ_PRINT=1: each ability and how its run went
+kind, JSON.stringify(text), run ? `ran=${run.ran} changed=${run.changed} noTargets=${run.noTargets ?? false} error=${run.error ?? ""}` : "not run");
+                const why = run && failed(run);
+                if (why) failures.push(`${JSON.stringify(text)}: ${why}`);
+            }
+            expect(failures).toEqual([]);
+            expect(seen.size).toBe(PER_KIND);
+        }, 300_000);
+    }
+});
+
+describe("Validation", () => {
+    const leaf = (id: string, n?: number[]): EffectNode => ({ kind: "leaf", id, n });
+    const issues = (a: AbilityNode, kind: CardKind = "item") => validateAbility(a, kind).map(i => i.message);
+
+    it("accepts a simple ↷ ability and renders it as an official card would be written", () => {
+        const a: AbilityNode = { kind: "tap", effect: leaf("deal-x-damage-to-a-monster", [1]) };
+        expect(issues(a)).toEqual([]);
+        expect(renderAbility(a)).toBe("[Tap Effect] Deal 1 damage to a monster.");
+    });
+
+    it("renders logic as the parser reads it", () => {
+        const a: AbilityNode = {
+            kind: "trigger", id: "a-player-rolls", n: [6], effect: {
+                kind: "conditional", link: "otherwise",
+                first: { kind: "youMay", effect: leaf("loot-x", [1]) },
+                second: leaf("gain-xc", [2]),
+            },
+        };
+        expect(issues(a)).toEqual([]);
+        expect(renderAbility(a)).toBe("Each time a player rolls a 6, you may loot 1. Otherwise, gain 2¢.");
+        const roll: AbilityNode = { kind: "tap", effect: { kind: "roll", results: [{ from: 1, to: 3, effect: leaf("gain-xc", [1]) }, { from: 4, to: 6, effect: leaf("loot-x", [1]) }] } };
+        expect(renderAbility(roll)).toBe("[Tap Effect] Roll-\n1-3: Gain 1¢.\n4-6: Loot 1.");
+        const paid: AbilityNode = { kind: "paid", cost: { id: "pay-coins", n: [3] }, effect: { kind: "chooseOne", options: [leaf("loot-x", [1]), leaf("gain-xc", [2])] } };
+        expect(renderAbility(paid)).toBe("[Paid Effect] Pay 3¢:\nChoose one-\nLoot 1.\nGain 2¢.");
+    });
+
+    it("refuses what the engine would run wrong", () => {
+        const statics = LEAVES.find(l => l.kind === "static" && l.works.includes("p"))!;
+        expect(issues({ kind: "tap", effect: leaf(statics.id, statics.slots?.map(s => s[0])) })).toContain("A lasting ability: only a passive ability on its own.");
+        expect(issues({ kind: "tap", effect: leaf("steal-xc-from-them", [1]) })[0]).toContain("Needs to know who");
+        expect(issues({ kind: "tap", effect: leaf("gain-xc", [99]) })).toContain("Must be between 1 and 30.");
+        expect(issues({ kind: "tap", effect: { kind: "sequence", link: "then", parts: [{ kind: "youMay", effect: leaf("loot-x", [1]) }, leaf("gain-xc", [1])] } })[0]).toContain("You may");
+        expect(issues({ kind: "tap", effect: { kind: "sequence", link: "then", parts: [{ kind: "roll", results: [{ from: 1, to: 6, effect: leaf("loot-x", [1]) }] }, leaf("gain-xc", [1])] } })[0]).toContain("put it last");
+        expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("loot-x", [1]) })).toContain("This trigger doesn't fit this kind of card.");
+        expect(issues({ kind: "tap", effect: leaf("loot-x", [1]) }, "monster")).toContain("A monster card can't have this kind of ability.");
+        expect(issues({ kind: "trigger", id: "this-dies", effect: leaf("gain-xc", [1]) }, "monster")).toContain("Doesn't work on this kind of card, or here.");
+    });
+
+    it("says who \"them\" is with a choice, as official cards do", () => {
+        const betrayal: AbilityNode = { kind: "event", effect: { kind: "choose", who: "anotherPlayer", link: "period", effect: { kind: "roll", results: [
+            { from: 1, to: 2, effect: leaf("steal-xc-from-them", [5]) },
+            { from: 3, to: 6, effect: leaf("steal-a-loot-card-from-them-at-random") },
+        ] } } };
+        expect(issues(betrayal, "event")).toEqual([]);
+        expect(renderAbility(betrayal)).toBe("Choose another player. Roll-\n1-2: Steal 5¢ from them.\n3-6: Steal a loot card from them at random.");
+        const penny: AbilityNode = { kind: "tap", effect: { kind: "choose", who: "player", link: "then", effect: leaf("that-player-loses-all-c") } };
+        expect(issues(penny)).toEqual([]);
+        expect(renderAbility(penny)).toBe("[Tap Effect] Choose a player, then that player loses all ¢.");
+        // The choice alone, a choice nothing is about, "that player" for a monster, a ", then" after a period.
+        expect(issues({ kind: "tap", effect: leaf("choose-a-player") })[0]).toContain("Say what happens");
+        expect(issues({ kind: "tap", effect: { kind: "choose", who: "player", link: "then", effect: leaf("gain-xc", [1]) } })).toContain("Say what happens to the chosen player (\"them\", \"that player\").");
+        expect(issues({ kind: "tap", effect: { kind: "choose", who: "playerOrMonster", link: "then", effect: leaf("that-player-dies") } })).toContain("Says \"that player\": the chosen one may be a monster.");
+        expect(issues({ kind: "tap", effect: { kind: "choose", who: "player", link: "period", effect: leaf("they-give-you-half-of-their-c-and-loot-cards-rounded-down-then-g") } })[0]).toContain("Says \", then\"");
+        expect(issues({ kind: "tap", effect: { kind: "choose", who: "anotherPlayer", link: "then", effect: leaf("steal-xc-from-them", [1]) } })).toContain("\"Choose another player\" is followed by a new sentence.");
+    });
+
+    it("reads the chosen player next, not a count an earlier effect left (\"put a shop item into discard\")", async () => {
+        const event: AbilityNode = { kind: "event", effect: { kind: "conditional", link: "ifYouDo", first: leaf("put-a-shop-item-into-discard"),
+            second: leaf("choose-a-player-they-take-x-damage-put-this-in-the-monster-deck", [3, 1]) } };
+        expect(issues(event, "event")).toEqual([]);
+        const run = await runAbility("event", event);
+        expect(run!.error).toBeUndefined();
+        expect(failed(run!)).toBeFalsy();
+    });
+
+    it("has the chosen player do it, as Charmed monsters do", () => {
+        const charmed: AbilityNode = { kind: "trigger", id: "this-dies-after-rewards", effect: { kind: "choose", who: "anotherPlayer", link: "period", they: true, effect: leaf("gain-xc", [5]) } };
+        expect(issues(charmed, "monster")).toEqual([]);
+        expect(renderAbility(charmed)).toBe("When this dies, after gaining rewards, choose another player. They gain 5¢.");
+        // "They" doesn't say "you", and a monster isn't "they".
+        expect(issues({ kind: "tap", effect: { kind: "choose", who: "anotherPlayer", link: "period", they: true, effect: leaf("put-a-card-from-your-hand-on-top-of-the-loot-deck") } })).toContain("Says \"you\": doesn't read after \"they\".");
+        expect(issues({ kind: "tap", effect: { kind: "choose", who: "playerOrMonster", link: "then", they: true, effect: leaf("loot-x", [1]) } })).toContain("\"They\" is a player: choose a player.");
+    });
+
+    it("doesn't have a monster roll, decide or pick an option: the active player rolls", () => {
+        const roll: EffectNode = { kind: "roll", results: [{ from: 1, to: 6, effect: leaf("the-active-player-gains-xc", [1]) }] };
+        expect(issues({ kind: "trigger", id: "this-dies", effect: roll }, "monster")[0]).toContain("A monster doesn't roll");
+        const rolled: AbilityNode = { kind: "trigger", id: "this-dies", effect: { kind: "roll", by: "activePlayer", results: [
+            { from: 1, to: 3, effect: leaf("the-active-player-gains-xc", [1]) },
+            { from: 4, to: 6, effect: leaf("the-active-player-discards-a-loot-card") },
+        ] } };
+        expect(issues(rolled, "monster")).toEqual([]);
+        expect(renderAbility(rolled)).toBe("When this dies, the active player rolls-\n1-3: The active player gains 1¢.\n4-6: The active player discards a loot card.");
+        // At the start of each turn, a monster's ability is for the active player: they roll.
+        expect(issues({ kind: "trigger", id: "start-of-each-turn", effect: { kind: "roll", results: [{ from: 1, to: 6, effect: leaf("gain-xc", [1]) }] } }, "monster")).toEqual([]);
+    });
+
+    it("has the active player roll at the start of each turn, as Evis does, and it runs", async () => {
+        const evis: AbilityNode = { kind: "trigger", id: "start-of-each-turn", effect: { kind: "roll", by: "activePlayer", results: [
+            { from: 1, to: 2, effect: leaf("put-a-gut-counter-on-the-active-player") },
+        ] } };
+        expect(issues(evis, "monster")).toEqual([]);
+        expect(renderAbility(evis)).toBe("At the start of each turn, the active player rolls-\n1-2: Put a gut counter on the active player.");
+        // On a player's card (or a room), "you" roll.
+        expect(issues(evis, "room")).toContain("On a player's card, the roll is theirs: \"roll-\".");
+        const { game } = await makeWorld();
+        expect(quiet(() => parseError(game, "monster", [renderAbility(evis)]))).toBeUndefined();
+        const run = await quietAsync(() => runEffect(renderAbility(evis).slice("At the start of each turn, ".length), "resolve", undefined, VARIANTS.find(v => v.name === "item")!, "last"));
+        expect(failed(run)).toBeFalsy();
+    });
+
+    it("puts a room into discard, as Beggar does: checked and run from a room in play", async () => {
+        const beggar: AbilityNode = { kind: "paid", cost: { id: "pay-coins", n: [3] }, effect: { kind: "roll", results: [
+            { from: 1, to: 5, effect: leaf("gain-xc", [2]) },
+            { from: 6, to: 6, effect: { kind: "sequence", link: "period", parts: [leaf("gain-x-treasure", [1]), leaf("put-this-into-discard")] } },
+        ] } };
+        expect(issues(beggar, "room")).toEqual([]);
+        expect(renderAbility(beggar)).toBe("[Paid Effect] Pay 3¢:\nRoll-\n1-5: Gain 2¢.\n6: Gain 1 treasure. Put this into discard.");
+        // An item is destroyed, not put into discard.
+        expect(issues(beggar, "item")).toContain("Doesn't work on this kind of card, or here.");
+        const discard: AbilityNode = { kind: "paid", cost: { id: "pay-coins", n: [3] }, effect: { kind: "sequence", link: "period", parts: [leaf("gain-x-treasure", [1]), leaf("put-this-into-discard")] } };
+        expect(issues(discard, "room")).toEqual([]);
+        const run = await runAbility("room", discard);
+        expect(run).not.toBeNull();
+        expect(failed(run!)).toBeFalsy();
+        expect(run!.changed).toBe(true);
+    });
+
+    it("says \"it\" only when the text says what it is", () => {
+        const gains = leaf("it-gains-x-atk-till-end-of-turn", [1]);
+        const dark: AbilityNode = { kind: "trigger", id: "this-takes-damage", effect: gains };
+        expect(issues(dark, "monster")).toEqual([]);
+        expect(renderAbility(dark)).toBe("Each time this takes damage, it gains 1 [atk] till end of turn.");
+        expect(issues({ kind: "tap", effect: gains })[0]).toContain("Says \"it\"");
+        expect(issues({ kind: "trigger", id: "a-monster-dies", effect: gains }, "monster")[0]).toContain("Says \"it\"");
+        expect(issues({ kind: "trigger", id: "enters-play", effect: leaf("put-a-counter-on-it") })).toEqual([]);
+        expect(issues({ kind: "tap", effect: leaf("you-and-that-player-each-gain-x-treasure", [1]) })[0]).toContain("choose a player first");
+        expect(issues({ kind: "tap", effect: leaf("then-if-this-has-x-counters-it-becomes-a-soul-and-loses-all-abil", [6]) })[0]).toContain("Starts with \"then\"");
+    });
+
+    it("every kind of card has the abilities its family allows", () => {
+        for (const [kind, abilities] of Object.entries(CARD_ABILITIES))
+            expect(abilities.length).toBeGreaterThan(0);
+        expect(getLeaf("gain-xc")).toBeDefined();
+        expect(getTrigger("this-dies")).toBeDefined();
+    });
+});

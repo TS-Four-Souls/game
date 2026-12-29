@@ -288,6 +288,71 @@ interface EffectTemplate {
 - The structured effect a player builds is a tree of these entries. Rendering the tree gives the
   canonical English text that is stored in `effectOutcome` and fed to the parser.
 
+**Done (M6).** The real shape is a little different from the sketch above. The catalogue is
+`src/shared/effectCatalogue.ts` (blocks, rules, rendering, validation; shared with the client) and
+`src/shared/effectCatalogueLeaves.ts` (generated, see §4.3). An ability is a tree:
+
+- **Ability**: ↷ (cost optional), $ (with a cost), loot play, event, static (a lasting ability on its
+  own), or trigger + effect. `CARD_ABILITIES` says what each kind of card may have: item ↷ $ static
+  trigger; trinket static trigger; loot play $; room $ static trigger; monster and curse static
+  trigger; event event.
+- **Effect**: a leaf; "you may" + effect; "choose one-" and its lines; a roll ("roll-", or "the active
+  player rolls-" on a monster) with 1 to 6 results; 2 to 4 effects joined by ", then" or ". "; "A. If
+  you do, B" or "You may A. Otherwise, B"; "choose a player / another player / a player or monster",
+  then the effect about them (", then …" or ". …"), or "Choose another player. They …" (the chosen
+  player does it).
+- **Leaves (636)**: 634 parser `case` labels, their numbers turned into slots, plus 2 hand-written
+  lasting abilities. 457 are effects, 179 lasting abilities. Each leaf has:
+  - `works`: where it works on its own, as family + mode. Families: `p` a card a player controls,
+    `l` a loot card, `e` an event, `m` a monster in a slot, `o` a room (run from a room in play).
+    Modes: `s` targets chosen on activation, `r` chosen as it resolves, `a` a result of a roll the
+    active player makes from a monster.
+  - `needs`: what it needs from a trigger ("steal 1¢ from them": a player).
+  - the bounds of its numbers (from official cards, widened to sane defaults), a category for the
+    maker's lists, and an official card that uses it.
+- **Triggers (54)** and **costs (11)**, hand-written from the parser's trigger and cost branches.
+  Each trigger has the cards it fits, what it gives its effect (a player, a monster, a dice roll),
+  and who "you" is ("at the start of each turn, ": the active player).
+- **29 parser texts are left out**, each with its reason (`LEFT_OUT`):
+  - 18 did nothing in the test games. They need a state the test game can't build: a damage
+    instance, a coin gain, "roll again"…
+  - 6 name an official card, which a custom set can't rely on.
+  - 3 are markers or an empty result.
+  - 1 is a room's bookkeeping ("note each goal as players complete them").
+  - 1 is about a player no trigger gives.
+
+`validateAbility(tree, kind)` lists what is wrong, with its place in the tree. The card maker shows
+these messages and only saves a valid tree. The rules are of two kinds.
+
+- **The engine runs it right**, from the parser's code and the audit:
+  - A leaf is accepted only where it worked for that family and mode.
+  - After ". " or "if you do", a part is parsed for targets chosen on activation, and those targets
+    are chosen as it resolves: that is select mode.
+  - The order in which `parseSplittedEffect` cuts a text (conditional, first ", then", first ". ",
+    " and ", ","). So these are refused: a ", then" after a period, a roll or a choice that isn't
+    last, and a sequence inside a sequence joined the same way.
+  - The "They …" form can't say "you" or "they" itself (the parser reads "they" as "you").
+- **It is realistic**:
+  - "it", "them" and "that player" only once the text says who or what they are (a trigger, a
+    choice; `REFERS_BACK`).
+  - "this" only on cards it fits (`THIS_IS`): "recharge this" on an item, "this dies" on a monster,
+    "put this into discard" on a monster, event, curse or room.
+  - A monster doesn't roll, answer "you may" or pick an option: the active player rolls.
+  - No trigger inside a trigger; "Then, …" only after another effect.
+  - 2 leaves that the rules leave nowhere to go are not offered (`NOT_OFFERED`).
+
+Engine bugs the catalogue found, now fixed:
+
+- `chooseOneOfListEffect` put the chosen player after the targets an earlier effect left unread.
+  "Put a shop item into discard. If you do, choose a player. They take 3 damage." dealt the damage
+  to the number of items discarded. The chosen one is now read next (`EffectData.putNext`).
+- Stat changes and damage prevention took whatever target was left, for example the option chosen
+  in "choose one-". They now take a player or monster left for them, or else the issuer
+  (`chosenEntityOrIssuer`). "Prevent the next X damage you would take" is always the issuer.
+- 4 triggered abilities parsed their effect for targets chosen on activation, which a trigger
+  doesn't have: "each time this deals damage", "each time you take combat damage", "each time this
+  takes combat damage", "when this is put into a monster slot".
+
 ### 4.2 Selection-mode audit (required)
 `effectParser` has a `selectionOnResolve` flag. Targets are picked either when the effect goes
 on the stack, or when it resolves (triggers, "look at the top X …"). For **every** catalogue entry:
@@ -302,6 +367,53 @@ on the stack, or when it resolves (triggers, "look at the top X …"). For **eve
 - Write a test for each combination (entry × mode × context). They become the regression suite
   for the catalogue.
 
+**Done.** Two tools in `scripts/`:
+
+- `bun scripts/effectAudit.ts <out.json>` (static): parses each of the 670 `case` labels of
+  `effectParser.ts`, with `x` replaced by 1, in both modes, and records their target selectors.
+- `bun scripts/effectAudit.ts run <out.json> [filter]` (dynamic): runs each label in a seeded
+  3-player test game (`scripts/effectAuditWorld.ts`). The game state is prepared from the effect's
+  selectors: a curse, a combat, a loot card or an ability on the stack, a dice roll.
+  - In select mode it goes through an `EffectOnStack` with the first valid targets.
+  - In resolve mode it is a triggered ability (`addPassiveEffectToStack`, no targets) and answers
+    the prompts.
+  - Each label is tried from an item, an item with a player, monster or dice referent (what
+    triggers provide), a monster, an event and a loot card. It counts as ok when the state changes
+    or the effect reports success.
+- `bun scripts/effectAudit.ts compose <run.json> <out.json>`: runs every leaf that is ok in both
+  modes inside "you may", "choose one-", a roll result, ", then", ". " and "if you do".
+
+The resolve mode had real bugs. About 95 effects read the targets chosen on activation
+(`data.next`), which a triggered ability does not have: they fell back on the issuer, threw, or
+did nothing. They are now marked `targetsOnActivation` in the parser. When parsed with
+`selectionOnResolve`, such an effect asks for the same targets as it resolves
+(`active.selectTargetsOnResolveEffect`). With `selectionOnResolve`, a parsed effect also no longer
+exposes target selectors: "you may deal 1 damage to a monster" asked for the monster twice.
+"Choose one-", "recharge an item", "recharge an eternal item", "kill …", "destroy X items you
+control" and "you may put/play …" were fixed as well (`src/tests/effectSelectionModes.test.ts`).
+
+Results on the 670 labels:
+
+| Result | Count | Meaning |
+|---|---|---|
+| ok in both modes, from any source | 599 | **both** |
+| ok in both modes, needs a context | 47 | 21 monster ("this" is the monster), 19 player referent ("they", "that player"), 2 dice referent, 2 event, 2 loot, 1 monster referent |
+| ok in select mode, referent in resolve mode | 2 | "deal X damage to them": a monster target in select mode, the trigger's player in resolve mode. Intended (Mom's Razor) |
+| needs a state the test game doesn't build | 17 | a damage instance ("add X to that instance of damage"), a coin gain ("gain X¢ instead"), a roll result ("roll again"), counters already on the card, an attack roll, an item referent ("recharge it"), Mom… |
+| select only | 2 | "before a dice is rolled, choose a number …": the choice is made before the roll, so it cannot be triggered |
+| passive only | 2 | "you may look at the top card of the treasure deck at any time …", "you may add or subtract 1 from any of your non-attack rolls" (static abilities) |
+
+No effect still breaks in a mode where it should work. The composite run gives the
+**composition rules** of §4.1:
+
+- a "choose one-" option or a roll result is a single line: a leaf that contains a line break
+  cannot be one;
+- a static ability ("this can't be attacked", "other monsters have …") cannot follow "you may",
+  nor be a "choose one-" option (the option would read the choice as its targets);
+- a leaf that contains " and ", ", then" or ". " is cut by `parseSplittedEffect` when it is
+  composed: it can be the last part of a sequence, but not followed by "if you do"/"otherwise";
+- "then", ". " and "if you do" accept every both-mode leaf.
+
 ### 4.3 Keeping the catalogue in sync
 - Building the catalogue by hand is a one-time job: walk through `effectParser.ts`,
   `logicParsers.ts`, `selectors.ts`, `activeEffect.ts`, `passiveEffect.ts`, `monsterEffects.ts` and `roomEffects.ts`.
@@ -313,6 +425,44 @@ on the stack, or when it resolves (triggers, "look at the top X …"). For **eve
   This measures coverage and catches drift when the parser changes.
 - Long term, the catalogue could become the source of truth for the parser. That is out of
   scope here, but keep the option open.
+
+**Done (M6).**
+
+- `bun scripts/effectCatalogue.ts usage | audit | rolled | variant | generate` rebuilds the leaves.
+  It records how official cards use each parser text (numbers, contexts). It runs each text from
+  each kind of card in both modes, using the audit world of §4.2 plus a room in play and the active
+  player's roll (about ten minutes). Then it writes `effectCatalogueLeaves.ts`
+  (`scripts/effectCatalogueGenerate.ts`). Run it again when the parser changes: the catalogue test
+  fails when a parser text is neither a leaf nor left out.
+- `src/tests/effectCatalogue.test.ts` (116 tests):
+  - every leaf renders and parses where it says it works;
+  - every trigger fires, on a player's card and on a monster where it fits, and gives its referent;
+  - every "them" leaf runs after each kind of choice;
+  - 80 random abilities per kind of card, built by the rules, parse strictly and run in a test game
+    without error and change it (another seed: `CATALOGUE_FUZZ_SEED=n`; seeds 0 to 45 pass);
+  - unit tests for each rule.
+- `bun scripts/effectCatalogueCoverage.ts [--list]` reads every official ability (bonus souls
+  aside) back into a tree, validates it for its kind of card and compares the texts.
+  **927 of the 1103 official abilities (84%) can be built**, with the same text but for layout:
+
+  | Kind | Built |
+  |---|---|
+  | item | 452 / 516 |
+  | loot | 192 / 202 |
+  | monster | 163 / 214 |
+  | room | 49 / 74 |
+  | event | 38 / 54 |
+  | trinket | 20 / 28 |
+  | curse | 13 / 15 |
+
+  The other 176:
+  - 164 use wording no block reads: a card's own sentence, level abilities ("[LV1 Effect]"),
+    "expand monster slots" (not in the parser), roll faces such as "1 or 6".
+  - 10 are refused. The engine handles them for that one card: a room that can be attacked, an
+    event that stays in play, an item that becomes a soul from a roll…
+  - 2 differ only by a typo on the card.
+- To do with the card maker (M7): copy `effectCatalogue.ts` and `effectCatalogueLeaves.ts` to
+  `front-astro/src/shared/`, as `customCards.ts` was. Effect text in other languages is M8.
 
 ### 4.4 Bonus: translations of effect text
 Every effect is built from templates, and every template has a `render` per language, so
@@ -433,7 +583,7 @@ Option A in detail:
 | M3 ✅ | Validation | Conversion to engine JSON, dry-run parse in a throwaway game, box count, official names (§3.2) | M2 |
 | M4 ✅ | Upload flow | HTTP upload, socket messages, room service, image relay, lobby panel, catalogue viewer, `custom-set` tool (§2.3) | M2, M3 |
 | M5 | Reload | Hash in logs, ask for the set on reload | M4 |
-| M6 | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI | M3 |
+| M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 84% of official abilities can be built (§4) | M3 |
 | M7 | Card maker | Form, effect builder, boxes editor, import/export, validation | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
 | M9 | Bots + fuzzing | | M4, M6 |

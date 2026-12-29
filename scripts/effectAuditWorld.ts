@@ -8,12 +8,13 @@
  * The world has three players with ¢, loot cards, items (some deactivated), a soul and counters, monsters in the slots,
  * and cards in each discard, so that most effects have something to act on.
  */
-import { EffectData, ItemCard, LootCard, MonsterCard, type TargetsSelector } from "@/models/cards";
+import { EffectData, ItemCard, LootCard, MonsterCard, RoomCard, type TargetsSelector } from "@/models/cards";
 import { effectParser, type ParsedEffect } from "@/models/effects/parsing/effectParser";
 import { addPassiveEffectToStack } from "@/models/effects/passiveEffect";
 import { EffectOnStack, LootCardEffect, type StackElement } from "@/models/stackElement";
 import { isChooseOneOptions } from "@/models/targetSelector";
 import type { Game } from "@/models/game";
+import { Entity } from "@/models/entities/entity";
 import type { Player } from "@/models/entities/player";
 import { setupTestGame } from "@/tests/testHelpers";
 
@@ -34,6 +35,8 @@ export interface RunResult {
     /** Choices asked while resolving. */
     prompts?: number;
     timeout?: boolean;
+    /** It left a lasting ability on its card (a cleaner, as a static or triggered ability does). */
+    persistent?: boolean;
 }
 
 export interface World {
@@ -55,9 +58,11 @@ function obtain(game: Game, slug: string) {
     }
 }
 
-export async function makeWorld(seed = "audit"): Promise<World> {
+/** @param rooms rooms in play (only for the "room" variant: the other variants' worlds stay as they were audited). */
+export async function makeWorld(seed = "audit", rooms = false): Promise<World> {
     const { game, players } = await setupTestGame({
         playerCount: 3,
+        rooms,
         characters: ["b2-isaac", "b2-judas", "b2-samson"],
         monsters: ["b2-fatty", "b2-pooter"],
         randomSeed: seed,
@@ -83,7 +88,7 @@ export async function makeWorld(seed = "audit"): Promise<World> {
         if (soul) game.cardHandler.addSoul(p, soul);
     }
     // The card the ability belongs to: a non-eternal item p1 controls, with counters on it.
-    const source = obtain(game, "b2-the_d6") as ItemCard ?? obtain(game, "b2-spoon_bender") as ItemCard;
+    const source = obtain(game, "b2-spoon_bender") as ItemCard ?? obtain(game, "b2-sack_of_pennies") as ItemCard; // not eternal: "destroy this"
     game.cardHandler.ensureEffectsAttached(source);
     game.cardHandler.addInPlay(p1, source);
     game.cardHandler.addToCounter(p1, source, "normal", 3);
@@ -147,12 +152,15 @@ export async function prepare(world: World, keys: string[], text = ""): Promise<
         const data = new EffectData(item, () => p2, []);
         game.addToStack(new EffectOnStack(async () => true, data, "test ability", has("selector.itemAbility") ? "active" : "passive"));
     }
+    // Something to heal: the monsters are hurt, as p1 is ("this heals 2 [hp]" changes nothing at full health).
+    if (/\bheals?\b/.test(text))
+        for (const monster of game.monsters) if (monster && monster.healthPoints > 1) monster.setCurrentHealthPoints(monster.healthPoints - 1);
     if (has("selector.diceRoll"))
         await putRollOnStack(world, p2);
 }
 
-/** Chooses the first valid targets for the selectors, or null if one has too few options. */
-export function chooseTargets(selectors: readonly TargetsSelector[], player: Player, card: ItemCard): unknown[] | null {
+/** Chooses the first (or last) valid targets for the selectors, or null if one has too few options. */
+export function chooseTargets(selectors: readonly TargetsSelector[], player: Player, card: ItemCard, pick: "first" | "last" = "first"): unknown[] | null {
     const targets: unknown[] = [];
     const queue = [...selectors];
     while (queue.length > 0) {
@@ -160,7 +168,7 @@ export function chooseTargets(selectors: readonly TargetsSelector[], player: Pla
         const options = sel.selector(player, card);
         if (options.length < sel.min) return null;
         const n = Math.min(options.length, Math.max(sel.min, Math.min(1, sel.max)));
-        for (const option of options.slice(0, n)) {
+        for (const option of pick === "first" ? options.slice(0, n) : options.slice(options.length - n)) {
             if (isChooseOneOptions(option)) {
                 targets.push(option.description);
                 queue.unshift(...option.admissibleTargets);
@@ -206,12 +214,13 @@ async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout">
 /**
  * Where the ability comes from, and what a trigger gives it.
  * - source "item": an item p1 controls (issuer p1); "monster": a monster in a slot (issuer: the monster); "event": an
- *   event card resolving (issuer: the active player p1); "loot": a loot card p1 plays.
+ *   event card resolving (issuer: the active player p1); "loot": a loot card p1 plays; "room": a room in play (issuer:
+ *   the active player p1).
  * - referent: the target a trigger gives the ability ("they", "it", "that player", "that roll").
  */
 export interface Variant {
     name: string;
-    source: "item" | "monster" | "event" | "loot";
+    source: "item" | "monster" | "event" | "loot" | "room";
     referent?: "player" | "monster" | "dice";
 }
 
@@ -224,9 +233,10 @@ export const VARIANTS: Variant[] = [
     { name: "monster+player", source: "monster", referent: "player" },
     { name: "event", source: "event" },
     { name: "loot", source: "loot" },
+    { name: "room", source: "room" },
 ];
 
-function sourceOf(world: World, variant: Variant): { card: ItemCard | MonsterCard | LootCard; issuer: () => any } {
+function sourceOf(world: World, variant: Variant): { card: ItemCard | MonsterCard | LootCard | RoomCard; issuer: () => any } {
     const { game, p1 } = world;
     switch (variant.source) {
         case "item":
@@ -245,6 +255,12 @@ function sourceOf(world: World, variant: Variant): { card: ItemCard | MonsterCar
             game.cardHandler.ensureEffectsAttached(loot);
             return { card: loot, issuer: () => p1 };
         }
+        case "room": {
+            // With counters on it, as the item source has ("remove 2 counters from this").
+            const room = game.rooms!.activeRooms[0]!;
+            if (room.counters.getIfDefined("normal") === undefined) game.cardHandler.addToCounter(p1, room, "normal", 3);
+            return { card: room, issuer: () => game.currentPlayer };
+        }
     }
 }
 
@@ -262,8 +278,8 @@ async function referentOf(world: World, variant: Variant): Promise<unknown[]> {
  * Runs `text` in a fresh world in the given mode.
  * @param prepareKeys selectors whose needs are put on the stack first (by default, the select-mode selectors).
  */
-export async function runEffect(text: string, mode: Mode, prepareKeys?: string[], variant: Variant = VARIANTS[0]!): Promise<RunResult> {
-    const world = await makeWorld();
+export async function runEffect(text: string, mode: Mode, prepareKeys?: string[], variant: Variant = VARIANTS[0]!, pick: "first" | "last" = "first"): Promise<RunResult> {
+    const world = await makeWorld("audit", variant.source === "room");
     const { game, p1 } = world;
     let parsed: ParsedEffect;
     try {
@@ -277,17 +293,24 @@ export async function runEffect(text: string, mode: Mode, prepareKeys?: string[]
     const { card: source, issuer } = sourceOf(world, variant);
     let targets: unknown[] = await referentOf(world, variant);
     if (mode === "select") {
-        const chosen = chooseTargets(parsed.targetSelectors, p1, source as ItemCard);
+        const chosen = chooseTargets(parsed.targetSelectors, p1, source as ItemCard, pick);
         if (chosen === null) return { ...result, noTargets: true };
         targets = [...targets, ...chosen];
     }
     let prompts = 0;
     const select = game.select.bind(game);
-    game.select = (async (...args: Parameters<Game["select"]>) => { prompts++; return select(...args); }) as Game["select"];
+    // "last": a choice of players or monsters made as it resolves takes the last one too (not yourself, the first).
+    game.select = (async (...args: Parameters<Game["select"]>) => {
+        prompts++;
+        const [player, min, max, options, ...rest] = args;
+        const reversed = pick === "last" && options.length > 0 && options.every(o => o instanceof Entity);
+        return select(player, min, max, reversed ? [...options].reverse() : options, ...rest);
+    }) as Game["select"];
     const selectMultiple = game.selectMultiple.bind(game);
     game.selectMultiple = (async (...args: Parameters<Game["selectMultiple"]>) => { prompts++; return selectMultiple(...args); }) as Game["selectMultiple"];
 
     const before = digest(game);
+    const cleanersBefore = source.cleaners.length;
     const below: StackElement[] = [...game.stack.elements];
     let ran = false;
     let returned: unknown;
@@ -314,7 +337,7 @@ export async function runEffect(text: string, mode: Mode, prepareKeys?: string[]
     } catch (e) {
         return { ...result, ran, returned, prompts, error: (e as Error).message.slice(0, 200) };
     }
-    return { ...result, ran, returned, prompts, changed: digest(game) !== before };
+    return { ...result, ran, returned, prompts, changed: digest(game) !== before, persistent: source.cleaners.length > cleanersBefore };
 }
 
 export function isOk(r: RunResult): boolean {
