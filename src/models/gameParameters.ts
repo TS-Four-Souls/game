@@ -2,7 +2,7 @@ import { GameError } from "@/models/GameError";
 import { BASE_CARDS, BASE_CARD_SETS } from "@/models/handlers/cardHandler";
 import { LoadsCardSets, type CardSetsCollection } from "./cards";
 import type { GenericCardType } from "@/types/cardTypes";
-import { CUSTOM_SLUG_PREFIX, parseCustomCardSlug } from "@/shared/customCards";
+import { CUSTOM_SLUG_PREFIX, parseCustomCardSlug, type CustomSetRecord } from "@/shared/customCards";
 import type {
   CharacterCardConfig,
   DeckConfig,
@@ -404,6 +404,18 @@ export class GameParameters {
     for (const deck of [this.character, this.monster, this.treasure, this.loot, this.bsoul, this.room])
       deck.setCardSource(this._cardSets[deck.type]);
     if (emitChange) this._onChange();
+  }
+
+  private _customSets: readonly CustomSetRecord[] = [];
+  /**
+   * The custom sets the cards come from, in order, as the game's log records them (CUSTOM_CARDS_PLAN.md §2.4): a replay
+   * (load, rollback) builds the same cards from them. Set with the cards (setCards).
+   */
+  get customSets(): readonly CustomSetRecord[] {
+    return this._customSets;
+  }
+  setCustomSets(sets: readonly CustomSetRecord[]): void {
+    this._customSets = sets;
   }
 
   /** Custom sets of the room whose cards are left out (like an expansion toggle). */

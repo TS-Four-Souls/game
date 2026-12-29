@@ -1198,7 +1198,14 @@ const enterRoomRequestSchema = z.discriminatedUnion("type", [
 ]);
 const setJoinPermissionSchema = z.boolean();
 
-const loadGameRequestSchema = z.string();
+/**
+ * The saved logs, as text. With `withoutImages`, the host agreed to play without the images of the custom sets the save
+ * uses but the room doesn't have (the cards come from the save): see Responses.LoadGame.
+ */
+const loadGameRequestSchema = z.union([
+  z.string(),
+  z.object({ logs: z.string(), withoutImages: z.literal(true) }),
+]);
 
 const loadGameParametersRequestSchema = z.string();
 
@@ -1458,7 +1465,17 @@ export namespace Responses {
   export type KickFromRoom = BasicResponse;
   export type MakeCopyOfPlayer = BasicResponse;
   export type SaveGame = SaveGameResponse;
-  export type LoadGame = BasicResponse;
+  /**
+   * 409: the save uses custom sets the room doesn't have, or has in another version. Nothing is loaded: the host may
+   * upload them and load again, or send the logs again with `withoutImages` to play with the save's cards, as text.
+   */
+  export type LoadGame =
+    | BasicResponse
+    | {
+        status: 409;
+        error: string;
+        missingCustomSets: { id: string; name: string }[];
+      };
   export type LoadGameParameters = BasicResponse;
   export type ResetGameParameters = BasicResponse;
   export type SelectCharacter = BasicResponse;

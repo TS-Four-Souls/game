@@ -572,8 +572,27 @@ export const customSetSummarySchema = z.object({
   hash: z.string(),
   enabled: z.boolean(),
   cardCount: z.number().int(),
+  /**
+   * Added from a saved game whose set wasn't uploaded (CUSTOM_CARDS_PLAN.md §2.4): its cards come from the save and have
+   * no image. Clients show them as text (name, abilities, stats) and don't ask for images.
+   */
+  withoutImages: z.literal(true).optional(),
 });
 export type CustomSetSummary = z.infer<typeof customSetSummarySchema>;
+
+/**
+ * A custom set of a room as a game's log records it (CUSTOM_CARDS_PLAN.md §2.4): the replay builds the cards from it, and
+ * a saved game is loaded with it when the set isn't uploaded again. No images.
+ */
+export interface CustomSetRecord {
+  id: string;
+  name: string;
+  /** The uploaded archive's hash (images included). */
+  hash: string;
+  /** The manifest's hash: the same set uploaded again, even with other images, has the same one (customManifestHash). */
+  manifestHash: string;
+  manifest: CustomSetManifest;
+}
 
 /** What a client needs to show a custom card. */
 export interface CustomCatalogueCard {
@@ -584,6 +603,8 @@ export interface CustomCatalogueCard {
   i18n: CustomCard["i18n"];
   boxes: CustomCard["boxes"];
   numberBoxes?: CustomCard["numberBoxes"];
+  /** Printed stats (a character, a monster, a card that can be attacked): shown on a card without its image. */
+  stats?: { healthPoints?: number; attackPoints?: number; evasionPoints?: number };
 }
 
 export interface CustomSetCatalogue {

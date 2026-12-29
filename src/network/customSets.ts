@@ -7,7 +7,8 @@
 import { createHash } from "node:crypto";
 import { readCustomSetArchive } from "@/models/customSetArchive";
 import { convertCardImage } from "@/models/customSetImages";
-import { validateCustomSet } from "@/models/customSets";
+import { customManifestHash, validateCustomSet } from "@/models/customSets";
+import type { HistoricEntry } from "@/models/handlers/historyHandler";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
 import {
   CUSTOM_CARD_LIMITS,
@@ -18,8 +19,10 @@ import {
   type CustomSetCatalogue,
   type CustomSetIssue,
   type CustomSetManifest,
+  type CustomSetRecord,
   type CustomSetSummary,
   type CustomSetUploadResponse,
+  validateCustomSetManifest,
 } from "@/shared/customCards";
 import type { GenericCardType } from "@/types/cardTypes";
 import { RoomManager } from "./roomManager";
@@ -30,6 +33,10 @@ const L = CUSTOM_CARD_LIMITS;
 export interface RoomCustomSet {
   manifest: CustomSetManifest;
   hash: string;
+  /** customManifestHash: a saved game finds the set by it. */
+  manifestHash: string;
+  /** From a saved game whose set wasn't uploaded: its cards have no images (CUSTOM_CARDS_PLAN.md §2.4). */
+  withoutImages?: true;
   cards: GenericCardType[];
   catalogue: CustomSetCatalogue;
   /** Key: `${cardId}_${width}_${lang}`. */
@@ -85,10 +92,15 @@ export function roomCustomSets(room: Room): RoomCustomSet[] {
   return (room.customSets ??= []);
 }
 
+const record = (s: RoomCustomSet): CustomSetRecord =>
+  ({ id: s.manifest.id, name: s.manifest.name, hash: s.hash, manifestHash: s.manifestHash, manifest: s.manifest });
+
 /** Puts the room's cards (official + every custom set) in its parameters and character choices. */
 function applyRoomCards(room: Room): void {
   const sets = roomCustomSets(room);
   room.params.setCards(sets.length === 0 ? BASE_CARDS : [...BASE_CARDS, ...sets.flatMap((s) => s.cards)], false);
+  // What a game started from these parameters records in its log, to be replayed (load, rollback).
+  room.params.setCustomSets(sets.map(record));
   room.characters = RoomManager.generateCharacterAndEternalPairs(room.params.cardSets);
 }
 
@@ -107,6 +119,7 @@ function buildCatalogue(manifest: CustomSetManifest, hash: string): CustomSetCat
       i18n: card.i18n,
       boxes: card.boxes,
       ...(card.numberBoxes !== undefined ? { numberBoxes: card.numberBoxes } : {}),
+      ...("stats" in card && card.stats !== undefined ? { stats: { ...card.stats } } : {}),
     })),
   };
 }
@@ -183,7 +196,7 @@ async function prepareCustomSet(room: Room, archive: Uint8Array): Promise<RoomCu
   if (issues.length > 0) return failure(400, "The custom set has errors.", issues);
 
   const hash = createHash("sha256").update(archive).digest("hex").slice(0, 16);
-  return { manifest, hash, cards: validated.cards, catalogue: buildCatalogue(manifest, hash), images, bytes };
+  return { manifest, hash, manifestHash: customManifestHash(manifest), cards: validated.cards, catalogue: buildCatalogue(manifest, hash), images, bytes };
 }
 
 export function removeCustomSetFromRoom(room: Room, setId: string): boolean {
@@ -220,7 +233,72 @@ export function customSetSummaries(room: Room): CustomSetSummary[] {
     hash: s.hash,
     enabled: room.params.isCustomSetEnabled(s.manifest.id),
     cardCount: s.cards.length,
+    ...(s.withoutImages ? { withoutImages: true as const } : {}),
   }));
+}
+
+/* Saved games (CUSTOM_CARDS_PLAN.md §2.4) */
+
+/** The custom sets a game's log records (its first "CustomSets" entry): none for a game without custom cards. */
+function recordedCustomSets(logs: readonly HistoricEntry[]): CustomSetRecord[] {
+  const entry = logs.find((e) => e.type === "CustomSets" && "private" in e);
+  return entry && "sets" in entry && Array.isArray(entry.sets) ? entry.sets : [];
+}
+
+/** A custom set as the saved game's log records it. */
+export type SavedCustomSet = CustomSetRecord & { enabled: boolean };
+
+export type SavedGameCustomSets =
+  /** `sets` is what the replay plays: the log's sets as they were checked, in place of what the file says. */
+  | { status: "ready"; sets: SavedCustomSet[]; apply: () => void }
+  | { status: "missing"; missing: { id: string; name: string }[] }
+  | { status: "error"; error: string };
+
+/**
+ * What loading a saved game needs of the room's custom sets. The game is replayed with the cards of its log; a set the room
+ * has with the same manifest brings its images. One it doesn't have (or has in another version) is missing: the host is
+ * asked first, then (`withoutImages`) it is added to the room from the log, without images, in place of the other version.
+ * Nothing changes until `apply()`, called once the game is loaded.
+ */
+export function customSetsForSavedGame(room: Room, logs: readonly HistoricEntry[], withoutImages: boolean): SavedGameCustomSets {
+  const sets = roomCustomSets(room);
+  const missing: { manifest: CustomSetManifest; manifestHash: string }[] = [];
+  const saved: SavedCustomSet[] = [];
+  for (const record of recordedCustomSets(logs) as unknown[]) {
+    // The log is the player's file: its sets are checked as an upload is, and found by the hash of what they say.
+    const fields = typeof record === "object" && record !== null ? (record as Partial<Record<keyof SavedCustomSet, unknown>>) : {};
+    const read = validateCustomSetManifest(fields.manifest);
+    if (!read.success) return { status: "error", error: `The saved game's custom set "${String(fields.name ?? "?")}" has errors.` };
+    const { manifest } = read;
+    const manifestHash = customManifestHash(manifest);
+    if (saved.some((s) => s.id === manifest.id)) return { status: "error", error: `The saved game has the custom set "${manifest.name}" twice.` };
+    saved.push({ id: manifest.id, name: manifest.name, hash: typeof fields.hash === "string" ? fields.hash : manifestHash, manifestHash, manifest, enabled: fields.enabled !== false });
+    if (!sets.some((s) => s.manifest.id === manifest.id && s.manifestHash === manifestHash)) missing.push({ manifest, manifestHash });
+  }
+  if (missing.length === 0) return { status: "ready", sets: saved, apply: () => {} };
+  if (!withoutImages) return { status: "missing", missing: missing.map((m) => ({ id: m.manifest.id, name: m.manifest.name })) };
+
+  const added: RoomCustomSet[] = [];
+  for (const { manifest, manifestHash } of missing) {
+    const checked = validateCustomSet(manifest);
+    if (!checked.success) return { status: "error", error: `The saved game's custom set "${manifest.name}" has errors.` };
+    // Its catalogue's URL is the manifest's hash: the server made it, and it changes with what the set says.
+    added.push({ manifest, hash: manifestHash, manifestHash, withoutImages: true, cards: checked.cards, catalogue: buildCatalogue(manifest, manifestHash), images: new Map(), bytes: 0 });
+  }
+  const kept = sets.filter((s) => !added.some((a) => a.manifest.id === s.manifest.id));
+  if (kept.length + added.length > L.setsPerRoom)
+    return { status: "error", error: `The saved game needs ${added.length} more custom set${added.length === 1 ? "" : "s"}, and a room holds at most ${L.setsPerRoom}: remove some first.` };
+  const cards = [...kept, ...added].reduce((total, s) => total + s.cards.length, 0);
+  if (cards > L.cardsPerRoom) return { status: "error", error: `The saved game's custom cards would make ${cards} in this room, and it holds at most ${L.cardsPerRoom}: remove some sets first.` };
+  return {
+    status: "ready",
+    sets: saved,
+    apply: () => {
+      for (const replaced of sets.filter((s) => !kept.includes(s))) totalImageBytes -= replaced.bytes;
+      room.customSets = [...kept, ...added];
+      applyRoomCards(room);
+    },
+  };
 }
 
 export function findCustomSet(room: Room, setId: string, hash: string): RoomCustomSet | undefined {

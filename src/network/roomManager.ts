@@ -190,10 +190,12 @@ export class RoomManager {
       const anonymous = new Map(
         game.players.map((player, index) => [player.id, `p${index}`]),
       );
+      // The custom sets' cards stay as they are: a card's text may be a player's name, and the replay needs it.
+      const replacer = (_key: string, value: unknown) =>
+        typeof value === "string" ? (anonymous.get(value) ?? value) : value;
       const logs = JSON.stringify(
-        game.log,
-        (_key, value) =>
-          typeof value === "string" ? (anonymous.get(value) ?? value) : value,
+        game.log.map((entry) => (entry.type === "CustomSets" ? entry : JSON.parse(JSON.stringify(entry, replacer)))),
+        null,
         2,
       );
 

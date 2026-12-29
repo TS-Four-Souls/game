@@ -6,6 +6,7 @@ import {
   type UserRequest,
   isStackElementJson,
 } from "@/models/handlers/historyHandler";
+import { applyCustomSetRecords } from "@/models/customSets";
 import { TargetBuilder } from "@/models/targetBuilder";
 import type { DetailedState } from "@/shared/api";
 import * as helper from "@/utils/gameRequestHelpers";
@@ -168,6 +169,9 @@ export async function loadGameFromLogs(
         case "randomSeed":
           if (!seedsAppliedDuringStart.has(entry))
             game.seed = entry.seed;
+          break;
+        case "CustomSets": // Before GameParameters: the deck counts include their cards.
+          applyCustomSetRecords(game.gameParameters, entry.sets);
           break;
         case "GameParameters":
           game.gameParameters.loadFromJson(entry.gameParameters);

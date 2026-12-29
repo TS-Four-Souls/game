@@ -118,7 +118,7 @@ from `data/cards`, and every lookup goes through it.
 - **Performance.** The base list is shared by reference. A room with custom cards builds its own
   `CardSet`s once per `setCards`, and effects are parsed when a card instance is built, as today.
   Images are the only heavy part (§6).
-- Still to do in M5: `loadGameFromLogs` must restore the custom cards from the log before replaying.
+- `loadGameFromLogs` restores the custom cards from the log before replaying (M5, §2.4).
 
 ### 2.2 Room flow
 1. The host creates a room → **custom set step** (optional): upload one or more `.fscards` files.
@@ -151,8 +151,8 @@ from `data/cards`, and every lookup goes through it.
   time) and limited per connection. Images are freed when a set is removed or the room deleted.
 - **Toggles**: `GameParameters.setCustomSetEnabled(setId, enabled)` works like an expansion
   toggle (filter on `custom-<setId>-`). `Game` copies them with the cards.
-- The replay (M5) will need the custom sets in the log: uploads aren't socket requests, so they
-  don't appear in `IGNORED_REQUESTS`.
+- Uploads aren't socket requests, so they aren't in the log: the game records its custom sets itself
+  (§2.4).
 - **Client**: `front-astro/src/utils/customCards.ts` keeps the room's sets and catalogues
   (synced on every room update). The language context falls back to custom names for
   `cardNames.custom-…` keys and merges custom boxes into its dictionaries, so every place showing
@@ -162,21 +162,33 @@ from `data/cards`, and every lookup goes through it.
 - **Tool** until the card maker exists: `bun run custom-set example <folder>` writes a sample
   set, `bun run custom-set build <folder>` zips a set folder and runs the server's checks.
 
-### 2.4 Logs and reload
-- The game log records `{ setId, name, hash }` for each custom set in use.
-- `LoadGame`: if the log references custom sets, the server asks for them. The game resumes once
-  every set is uploaded and its hash matches, or once the host chooses to play without the
-  missing ones (below).
-- The log also stores the **full card JSON** (manifest without images). It is small, and it
-  keeps bug reports and replays usable for debugging when no one has the set anymore. To resume
-  a game with its images, the players must still re-upload the set.
+### 2.4 Logs and reload (done, M5)
+- The game log records a `CustomSets` entry, before `GameParameters` (its deck counts include the
+  custom cards): for each set of the room, in order, its id, name, archive hash, **manifest hash**
+  (`customManifestHash`: everything but the images, keys sorted) and **manifest** (cards, texts,
+  boxes; no images), and whether it is turned on. The room keeps these records in its parameters
+  (`GameParameters.customSets`), and a game copies them.
+- The replay (`loadGameFromLogs`, so both **load** and **rollback**) builds the cards from that
+  entry (`applyCustomSetRecords`): the same cards in the same order, so the same ids, and the same
+  sets turned off. It always plays the log's cards, never the room's.
+- The log is small (a few hundred KB for a large set) and keeps bug reports and replays usable for
+  debugging when no one has the set anymore. Bug logs replace player names everywhere but in this
+  entry (a card's text may be a player's name).
+- `LoadGame` (lobby): each set of the log is checked as an upload is (schema; a set twice is
+  refused), and looked for in the room by id and manifest hash, computed again from the log's
+  manifest. The replay plays that checked copy, not what the file says. Found: its images are
+  used, even if it was exported again with other images. Missing, or another version: the server
+  answers `409` with `missingCustomSets` and loads nothing.
 - **Missing set on load.** A game must stay loadable without its custom sets, to debug a
   reported game. When the log references a set that wasn't uploaded, or whose hash doesn't match,
   `LoadGame` sends the host a choice: "This game uses custom cards, and some of them weren't found
   (*set names*). Play without their images?"
-  - **Yes**: the game loads with the card JSON from the log. Those cards are shown without an
-    image: a placeholder with their name and text.
-  - **No**: the host goes back to the settings page, where they can upload the set and load again.
+  - **Yes**: the client sends the logs again with `withoutImages`. Each missing set is checked as an
+    upload is (schema and engine) and added to the room from the log, in place of another version
+    with the same id, without images (`withoutImages` in its summary, within the room's limits).
+    Those cards are shown as text: their name, abilities and stats. Nothing changes in the room
+    until the game is loaded.
+  - **No**: the host stays on the settings page, where they can upload the set and load again.
 
   A set that was uploaded and matches still brings its images; the choice is only about the
   missing ones. Only the host is asked: the other players see the result. The log of the
@@ -740,7 +752,7 @@ Option A in detail:
 | M2 ✅ | Card list per room | `GameParameters.cards` / `setCards`, remove global `CARDS`, tests still pass | M1 |
 | M3 ✅ | Validation | Conversion to engine JSON, dry-run parse in a throwaway game, box count, official names (§3.2) | M2 |
 | M4 ✅ | Upload flow | HTTP upload, socket messages, room service, image relay, lobby panel, catalogue viewer, `custom-set` tool (§2.3) | M2, M3 |
-| M5 | Reload | Hash and card JSON in logs, ask for the set on reload, or play without images (§2.4) | M4 |
+| M5 ✅ | Reload | Hash and card JSON in logs, ask for the set on reload, or play without images (§2.4). Done: the `CustomSets` log entry, `applyCustomSetRecords`, `customSetsForSavedGame`, `src/tests/customSetReload.test.ts` | M4 |
 | M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 97.3% of official abilities can be built, souls' abilities, 28 official cards rebuilt and tested, the effect editor page `/effects` (§4) | M3 |
 | M7 | Card maker | Form, effect builder, boxes editor, import/export, validation | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |

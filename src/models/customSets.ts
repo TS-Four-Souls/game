@@ -5,14 +5,17 @@
  * engine itself, so that a custom card the engine can't run is refused before any game starts:
  * cards are built and their abilities parsed exactly as in a real game, in a throwaway game.
  */
+import { createHash } from "node:crypto";
 import { createCardFromJson, type Card } from "@/models/cards";
 import { Game } from "@/models/game";
+import type { GameParameters } from "@/models/gameParameters";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
 import {
   customCardSlug,
   type CustomCard,
   type CustomSetIssue,
   type CustomSetManifest,
+  type CustomSetRecord,
 } from "@/shared/customCards";
 import { CardOrigin, CardType, type GenericCardType } from "@/types/cardTypes";
 
@@ -85,6 +88,38 @@ export function customCardToEngineJson(setId: string, card: CustomCard): Generic
         ...(card.rewards !== undefined ? { rewards: { ...card.rewards } } : {}),
       } as GenericCardType;
   }
+}
+
+/** JSON with its keys sorted: the same data gives the same text, whatever the order it was written in. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object")
+    return `{${Object.keys(value).sort().filter((k) => (value as Record<string, unknown>)[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+
+/**
+ * Hash of a manifest (cards, texts, boxes, everything but the images): a saved game finds its custom set in a room by it
+ * (CUSTOM_CARDS_PLAN.md §2.4), even when the set was exported again with other images.
+ */
+export function customManifestHash(manifest: CustomSetManifest): string {
+  return createHash("sha256").update(canonicalJson(manifest)).digest("hex").slice(0, 16);
+}
+
+/** The engine cards of custom sets, in order: as the room adds them after the official cards. */
+export function customSetCards(sets: readonly Pick<CustomSetRecord, "id" | "manifest">[]): GenericCardType[] {
+  return sets.flatMap((set) => set.manifest.cards.map((card) => customCardToEngineJson(set.id, card)));
+}
+
+/**
+ * Gives a game the cards of the custom sets its log records (the "CustomSets" entry), before the deck counts of
+ * GameParameters: the same cards, in the same order (and so the same ids), with the same sets left out.
+ */
+export function applyCustomSetRecords(params: GameParameters, sets: readonly (CustomSetRecord & { enabled: boolean })[]): void {
+  for (const set of sets) params.setCustomSetEnabled(set.id, set.enabled, false);
+  params.setCards([...BASE_CARDS, ...customSetCards(sets)], false);
+  params.setCustomSets(sets.map(({ enabled: _enabled, ...set }) => set));
 }
 
 const normalizeName = (name: string): string => name.trim().toLowerCase();

@@ -8,6 +8,7 @@ import {
   type Requests,
   type StackElementJson,
 } from "../../shared/api";
+import type { CustomSetRecord } from "../../shared/customCards";
 import type { Game } from "../game";
 
 /* This class is responsible for handling historic data.
@@ -130,6 +131,12 @@ export type PrivateData =
       gameParameters: GameParametersJson;
     }
   | {
+      /** The custom sets the game's cards come from (CUSTOM_CARDS_PLAN.md §2.4), before GameParameters: its counts are theirs. */
+      private: true;
+      type: "CustomSets";
+      sets: (CustomSetRecord & { enabled: boolean })[];
+    }
+  | {
       private: true;
       type: "GameState";
       gameState: DetailedState;
@@ -193,6 +200,13 @@ export class HistoricHandler {
   }
 
   recordInitialGameState(game: Game): void {
+    const params = game.gameParameters;
+    if (params.customSets.length > 0)
+      this.addToHistory({
+        private: true,
+        type: "CustomSets",
+        sets: params.customSets.map((set) => ({ ...set, enabled: params.isCustomSetEnabled(set.id) })),
+      });
     this.addToHistory({
       private: true,
       type: "GameParameters",

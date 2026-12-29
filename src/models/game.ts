@@ -116,6 +116,7 @@ export class Game {
       for (const setId of gameParameters.disabledCustomSets)
         this.gameParameters.setCustomSetEnabled(setId, false, false);
       this.gameParameters.setCards(gameParameters.cards, false);
+      this.gameParameters.setCustomSets(gameParameters.customSets);
       this.gameParameters.loadFromJson(
         gameParameters.toJson(),
         gameParameters.deckMode,

@@ -6,7 +6,7 @@ import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
 import { generateUserId } from "@/utils/random";
 import { toSerializedTranslation } from "@/utils/translation";
 import { enterGameStep } from "./gameStep";
-import { removeCustomSetFromRoom, setRoomCustomSetEnabled } from "./customSets";
+import { customSetsForSavedGame, removeCustomSetFromRoom, setRoomCustomSetEnabled } from "./customSets";
 import { globalEndpoints } from "./global";
 import { enterIntroStep } from "./introStep";
 import { MAX_PLAYER_COUNT, roomManager } from "./roomManager";
@@ -389,7 +389,8 @@ export const enterStartStep = (
           callback,
           async (payload) => {
             // Ensure requester is an authorized player in the current room game.
-            const logs = parseSavedJson(payload) as HistoricEntry[];
+            const request = typeof payload === "string" ? { logs: payload, withoutImages: false } : payload;
+            const logs = parseSavedJson(request.logs) as HistoricEntry[];
             if (!Array.isArray(logs))
               throw new GameError(
                 "Logs are not valid JSON or not in the expected format.",
@@ -398,7 +399,23 @@ export const enterStartStep = (
                     "Logs are not valid JSON or not in the expected format.",
                 }),
               );
-            const game = await loadGameFromLogs(logs);
+            // Its custom sets (CUSTOM_CARDS_PLAN.md §2.4): those the room doesn't have are played without images, once
+            // the host agrees (the request sent again with withoutImages).
+            const customSets = customSetsForSavedGame(room, logs, request.withoutImages);
+            if (customSets.status === "missing")
+              return callback({
+                status: 409,
+                error: `This game uses custom cards, and some of them weren't found: ${customSets.missing.map((s) => s.name).join(", ")}.`,
+                missingCustomSets: customSets.missing,
+              });
+            if (customSets.status === "error")
+              throw new GameError(
+                customSets.error,
+                toSerializedTranslation("error.parsingError", { error: customSets.error }),
+              );
+            const game = await loadGameFromLogs(
+              logs.map((entry) => (entry.type === "CustomSets" ? { ...entry, sets: customSets.sets } : entry)),
+            );
             // Every player of the room must be in the saved game (and only them): otherwise the room
             // would hold a game it cannot show to its users, and every later broadcast would fail.
             const roomNames = room.users.flatMap((user) =>
@@ -415,6 +432,7 @@ export const enterStartStep = (
                   players: savedNames.join(", "),
                 }),
               );
+            customSets.apply();
             room.game = game;
             room.gameCount++;
 
