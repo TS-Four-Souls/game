@@ -10,7 +10,7 @@
 import { readdirSync, readFileSync } from "fs";
 import { layoutFree, normalize } from "./effectCatalogueText";
 import {
-    ALL_LEAVES as LEAVES, cardKind, CONDITIONS, COSTS, renderAbility, TRIGGERS, validateAbility, validateCard,
+    ALL_LEAVES as LEAVES, cardKind, CONDITIONS, COSTS, renderAbility, SOUL_TEXT, TRIGGERS, validateAbility, validateCard,
     type AbilityNode, type CardKind, type Chosen, type EffectNode, type Leaf,
 } from "../src/shared/effectCatalogue";
 
@@ -167,6 +167,9 @@ function readAbility(raw: string, kind: CardKind): AbilityNode[] {
     const level = /^\[lv(\d+) effect\] /.exec(lower);
     if (level) return readAbility(text.slice(level[0].length), kind)
         .flatMap(ability => ability.kind === "static" || ability.kind === "trigger" ? [{ kind: "level", level: num(level[1]!), ability } as AbilityNode] : []);
+    // "While you control this soul, …": a lasting ability or a trigger its controller has, as from an item.
+    if (kind === "monster" && lower.startsWith(SOUL_TEXT)) return readAbility(text.slice(SOUL_TEXT.length), "item")
+        .flatMap(ability => ability.kind === "static" || ability.kind === "trigger" ? [{ kind: "soul", ability } as AbilityNode] : []);
     const out: AbilityNode[] = matchStatics(text);
     const t = normalize(text);
     for (const trigger of TRIGGERS) {
@@ -198,6 +201,7 @@ const WORDING_VARIANTS: [string, string][] = [
     ["at the start of your turn each player", "no comma after the trigger"],
     ["treasure deck, you may put it on the bottom", "a comma for a period"],
     ["gain 1 treasure, put a counter on this, then", "a list with commas: \"A, B, then C\""],
+    ["each time you would deal damage while you control this soul", "word order: \"while you control this soul\" inside the trigger"],
 ];
 const wordingVariant = (text: string): string | undefined => WORDING_VARIANTS.find(([part]) => normalize(text).includes(part))?.[1];
 
@@ -251,11 +255,11 @@ const built = rows.filter(r => r.built).length;
 console.log(`${built} of ${rows.length} official abilities can be built (the same text but for layout, ${(100 * built / rows.length).toFixed(1)}%)`);
 for (const [kind, [b, t]] of [...byKind].sort()) console.log(`  ${kind.padEnd(8)} ${b}/${t}`);
 const reasons = new Map<string, number>();
-const apart = (r: Row): string | undefined => wordingVariant(r.text) ? "official typo or punctuation" : dropped(r.text) ? "dropped by decision" : undefined;
+const apart = (r: Row): string | undefined => wordingVariant(r.text) ? "official typo, punctuation or word order" : dropped(r.text) ? "dropped by decision" : undefined;
 for (const r of rows) if (!r.built) { const k = apart(r) ?? r.why!.replace(/:.*/, ""); reasons.set(k, (reasons.get(k) ?? 0) + 1); }
 console.log("Not built:", Object.fromEntries(reasons));
 const variants = rows.filter(r => !r.built && wordingVariant(r.text)).length;
-console.log(`Without the official typos and punctuation variants: ${built} of ${rows.length - variants} (${(100 * built / (rows.length - variants)).toFixed(1)}%)`);
+console.log(`Without the official typos, punctuation and word order variants: ${built} of ${rows.length - variants} (${(100 * built / (rows.length - variants)).toFixed(1)}%)`);
 const decided = rows.filter(r => !r.built && apart(r)).length;
 console.log(`Without them and the abilities dropped by decision: ${built} of ${rows.length - decided} (${(100 * built / (rows.length - decided)).toFixed(1)}%)`);
 if (process.argv.includes("--list"))

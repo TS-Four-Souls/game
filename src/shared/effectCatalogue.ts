@@ -12,6 +12,8 @@
  *   "till end of turn, each time …" inside an ability that resolves, "if a non-active player died, …".
  * - Cards that become items: "this becomes an item with "…"" (a loot card, an event, a monster as it dies), and an event
  *   that becomes an item as it enters play, with the item's abilities (abilityKind).
+ * - A soul's ability: "while you control this soul, …" before a lasting ability or a trigger, on a monster that gives a
+ *   soul.
  * - Costs: before the effect of a $ ability, or of a ↷ ability with a cost.
  *
  * Besides what the engine runs, the rules keep the text realistic: "it", "them" and "that player" only once the text
@@ -250,7 +252,7 @@ export const CARD_ABILITIES: Record<CardKind, readonly AbilityNode["kind"][]> = 
     trinket: ["static", "trigger"],
     loot: ["play", "paid"],
     room: ["paid", "static", "trigger"],
-    monster: ["static", "trigger"],
+    monster: ["static", "trigger", "soul"],
     event: ["event", "entersAsItem"],
     curse: ["static", "trigger"],
 };
@@ -302,10 +304,10 @@ export type EffectNode =
 export const CONDITIONS: readonly { id: string; text: string; official: number }[] = [
     { id: "a-non-active-player-died", text: "if a non-active player died, ", official: 1 },
 ];
-const TILL_END_OF_TURN = "till end of turn, each time a player rolls an attack roll of {0} or {1}, ";
-const TILL_END_OF_TURN_SLOTS: readonly Slot[] = [D6, D6];
+export const TILL_END_OF_TURN = "till end of turn, each time a player rolls an attack roll of {0} or {1}, ";
+export const TILL_END_OF_TURN_SLOTS: readonly Slot[] = [D6, D6];
 /** After "this becomes an item with "…"", for each kind of card, as official cards have it. */
-const BECOMES_ITEM_TAIL = {
+export const BECOMES_ITEM_TAIL = {
     loot: "\ngain it",
     event: " and loses all other abilities. gain it",
     monster: " and loses all other abilities. the active player gains it",
@@ -314,7 +316,7 @@ const BECOMES_ITEM_TAIL = {
 const DIES: ReadonlySet<string> = new Set(["this-dies", "this-dies-on-roll"]);
 
 export type Chosen = "player" | "anotherPlayer" | "playerOrMonster";
-const CHOSEN_TEXT: Record<Chosen, string> = { player: "choose a player", anotherPlayer: "choose another player", playerOrMonster: "choose a player or monster" };
+export const CHOSEN_TEXT: Record<Chosen, string> = { player: "choose a player", anotherPlayer: "choose another player", playerOrMonster: "choose a player or monster" };
 /** What "them" is after it: a player, or a player or a monster. */
 const CHOSEN_GIVES: Record<Chosen, string> = { player: "p", anotherPlayer: "p", playerOrMonster: "pm" };
 /** The leaves that are the choice itself: the card maker offers them as the "choose" node, with what happens after. */
@@ -379,6 +381,14 @@ export const NOT_OFFERED: Readonly<Record<string, string>> = {
     "it-becomes-an-item-the-active-player-gains-it": "an event becomes an item with \"When this enters play, it becomes an item. The active player gains it.\"",
 };
 
+/**
+ * Lasting abilities and triggers that a soul doesn't give its controller as a card they control would, with why. Found by
+ * the catalogue test ("Souls"), which gains and loses a soul with each one.
+ */
+export const SOUL_UNSUPPORTED: Readonly<Record<string, string>> = {
+    "when-you-start-the-game-look-at-the-top-x-cards-of-the-treasure": "it happens as the game starts, before anyone has a soul",
+};
+
 /** Leaves that can be a card's ability only if it can be attacked: they need its stats (validateCard, customCards.ts). */
 export const CAN_BE_ATTACKED: ReadonlySet<string> = new Set(["this-item-can-be-attacked", "this-room-can-be-attacked"]);
 
@@ -433,7 +443,13 @@ export type AbilityNode =
      * "When this enters play, it becomes an item. The active player gains it." (Golden Idol): an event that is an item;
      * its other abilities are the item's (abilityKind).
      */
-    | { kind: "entersAsItem" };
+    | { kind: "entersAsItem" }
+    /**
+     * "While you control this soul, …" (Delirium): the monster's soul gives the player who controls it that lasting
+     * ability or trigger, as a card they control would (whileYouControlThisSoulEffect: it starts as the soul is gained and
+     * is undone as it is lost). The monster gives a soul (customCards.ts).
+     */
+    | { kind: "soul"; ability: Extract<AbilityNode, { kind: "static" | "trigger" }> };
 
 /* Lookup */
 
@@ -454,7 +470,8 @@ export { LEAVES };
 
 /* Rendering */
 
-function fill(text: string, n: readonly number[] = []): string {
+/** A catalogue text with its numbers, as written on cards ("+1 [atk]", "the 3rd counter"). */
+export function fill(text: string, n: readonly number[] = []): string {
     // A stat bonus is written as on cards, "+1 [atk]" (the parser ignores the "+").
     return text.replace(/^(?=\{0\} \[)/, "+").replace(/\{(\d+)\}/g, (_, i: string) => {
         const value = n[Number(i)] ?? 1;
@@ -501,7 +518,7 @@ const SEQUENCE_LINK = { then: ", then ", period: " ", and: " and " } as const;
  * After "choose another player. They ": the parser reads the rest with each "they" as "you" (parseTheyEffect), so "you"
  * is written "they" ("They recharge an item they control.").
  */
-function asThey(text: string): string {
+export function asThey(text: string): string {
     return text.replace(/\byou\b/g, "they");
 }
 
@@ -543,10 +560,16 @@ export function renderAbility(node: AbilityNode): string {
             return `[LV${node.level} Effect] ${renderAbility(node.ability)}`;
         case "entersAsItem":
             return ENTERS_AS_ITEM;
+        case "soul": {
+            const inner = renderAbility(node.ability);
+            return `${SOUL_TEXT[0]!.toUpperCase()}${SOUL_TEXT.slice(1)}${inner.charAt(0).toLowerCase()}${inner.slice(1)}`;
+        }
     }
 }
 
-const ENTERS_AS_ITEM = "When this enters play, it becomes an item. The active player gains it.";
+export const ENTERS_AS_ITEM = "When this enters play, it becomes an item. The active player gains it.";
+/** In front of a soul's ability (the parser reads it anywhere in the text: parseWhileYouControlThisSoulEffect). */
+export const SOUL_TEXT = "while you control this soul, ";
 
 /* Validation */
 
@@ -983,6 +1006,15 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
         }
         case "entersAsItem":
             break; // its other abilities: see validateCard and abilityKind
+        case "soul": {
+            const inner = node.ability;
+            if (inner.kind !== "static" && inner.kind !== "trigger") { issues.push({ path: ["ability"], message: "A lasting ability or a trigger." }); break; }
+            // Its controller's, as a card they control: "you" is the player, and "this" would be the soul.
+            for (const issue of validateAbility(inner, "item")) issues.push({ ...issue, path: ["ability", ...issue.path] });
+            if (/\bthis\b/.test(renderAbility(inner).toLowerCase())) issues.push({ path: ["ability"], message: "Says \"this\": a soul's ability is about the player who controls it, not the card." });
+            if (SOUL_UNSUPPORTED[inner.id]) issues.push({ path: ["ability"], message: `Not from a soul: ${SOUL_UNSUPPORTED[inner.id]}.` });
+            break;
+        }
     }
     const text = renderAbility(node);
     if (text.length > CUSTOM_CARD_LIMITS.charactersPerAbility) issues.push({ path: [], message: `At most ${CUSTOM_CARD_LIMITS.charactersPerAbility} characters.` });
@@ -990,7 +1022,7 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
 }
 
 /** The highest level a "[LVn Effect]" ability can have (official cards go up to 25). */
-const MAX_LEVEL = 30;
+export const MAX_LEVEL = 30;
 /** Abilities that give a card levels: its "[LVn Effect]" abilities need one. */
 const GIVES_LEVELS = /\bthis levels up\b|\bthis starts at level\b/;
 /** Abilities about the card being attacked: on a room or an item, it needs "This room/item can be attacked." */

@@ -233,6 +233,9 @@ const monsterCardSchema = baseCardSchema
       ctx.addIssue({ code: "custom", path: ["stats"], message: "An attackable monster needs HP, attack and evasion." });
     if (!attackable && s !== undefined)
       ctx.addIssue({ code: "custom", path: ["stats"], message: "Only attackable monsters have stats." });
+    // "While you control this soul, …" (effectCatalogue.ts, a "soul" ability): the soul of a monster that is killed.
+    if (card.effectOutcome.some((line) => /^\s*while you control this soul\b/i.test(line)) && (!attackable || !card.rewards?.soul))
+      ctx.addIssue({ code: "custom", path: ["rewards", "soul"], message: "An ability \"while you control this soul\" needs an attackable monster that gives a soul." });
   });
 
 const roomCardSchema = baseCardSchema

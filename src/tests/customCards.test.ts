@@ -114,6 +114,15 @@ describe("Custom set manifest", () => {
     expect(issues(set([loot("r", { type: "room", stats })]))[0]).toMatchObject({ cardId: "r", path: "stats" });
   });
 
+  it("gives a soul's ability only to an attackable monster that gives a soul", () => {
+    const stats = { healthPoints: 3, attackPoints: 1, evasionPoints: 3 };
+    const delirium = (extra: Record<string, unknown>) =>
+      set([loot("d", { type: "monster", subtype: "boss", effectOutcome: ["While you control this soul, your death penalty item is chosen at random."], stats, ...extra })]);
+    expect(validateCustomSetManifest(delirium({ rewards: { soul: 1, coin: 3 } })).success).toBe(true);
+    expect(issues(delirium({ rewards: { coin: 3 } }))[0]).toMatchObject({ cardId: "d", path: "rewards.soul" });
+    expect(issues(delirium({}))[0]).toMatchObject({ cardId: "d", path: "rewards.soul" });
+  });
+
   it("requires English", () => {
     const result = issues(set([loot("a", { i18n: { fr: { name: "A" } }, boxes: { fr: [box] } })], { languages: ["fr"] }));
     expect(result.some((i) => i.path === "languages")).toBe(true);

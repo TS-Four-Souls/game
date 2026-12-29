@@ -8,6 +8,7 @@
  * - The 18 leaves the audit's games first saw do nothing (§4.1): each is on one of these cards.
  * - The cards built with "at the end of the turn, …", "till end of turn, each time …", "if a non-active player died, …",
  *   and the cards that become items.
+ * - The souls with an ability ("while you control this soul, …": Delirium).
  *
  * The trees come from `bun scripts/effectCatalogueCoverage.ts --trees=…`. effectCatalogue.test.ts checks that each is
  * valid on its card and renders the official ability, layout aside (or with the official typo corrected: `typo`).
@@ -110,6 +111,12 @@ export const REBUILT: readonly Rebuilt[] = [
         { kind: "entersAsItem" },
         { kind: "static", id: "while-you-control-x-or-more-non-eternal-items-monsters-have-x-dc", n: [1, 1] },
         { kind: "paid", cost: { id: "destroy-an-item" }, effect: leaf("give-this-to-another-player") }] },
+    // Souls with an ability. Delirium says "while you control this soul" inside its trigger: the catalogue puts it first.
+    { slug: "box-delirium", tests: ["src/tests/UnboxingOfIsaac/monsters.test.ts", "src/tests/regressions/cheats.test.ts", "src/tests/interactions/copy.test.ts"],
+        typo: ["Each time you would deal damage while you control this soul, roll-", "While you control this soul, each time you would deal damage roll-"], abilities: [
+        { kind: "soul", ability: { kind: "static", id: "each-time-you-would-deal-damage-roll-x-prevent-that-damage", n: [1] } }] },
+    { slug: "box-delirium_2", tests: ["src/tests/UnboxingOfIsaac/monsters.test.ts"], abilities: [
+        { kind: "soul", ability: { kind: "static", id: "your-death-penalty-item-is-chosen-at-random" } }] },
 ];
 
 /** Puts the rendered texts in the official cards (before any game is made). */

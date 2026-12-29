@@ -26,14 +26,15 @@ import { BASE_CARDS } from "@/models/handlers/cardHandler";
 
 let cardCount = 0;
 
-function customCard(kind: CardKind, effectOutcome: string[]): CustomCard {
+/** `soul`: a monster that gives a soul (for "while you control this soul, …"). */
+function customCard(kind: CardKind, effectOutcome: string[], soul = false): CustomCard {
     const base = { id: `c${++cardCount}`, effectOutcome, boxes: {}, i18n: { en: { name: `Catalogue ${cardCount}` } }, count: 1, minimumPlayers: 1 };
     switch (kind) {
         case "item": return { ...base, type: "treasure", subtype: "ptreasure" } as CustomCard;
         case "trinket": return { ...base, type: "loot", trinket: true } as CustomCard;
         case "loot": return { ...base, type: "loot" } as CustomCard;
         case "room": return { ...base, type: "room" } as CustomCard;
-        case "monster": return { ...base, type: "monster", subtype: "bmonster", stats: { healthPoints: 4, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 } } as CustomCard;
+        case "monster": return { ...base, type: "monster", subtype: "bmonster", stats: { healthPoints: 4, attackPoints: 1, evasionPoints: 3 }, rewards: soul ? { soul: 1 } : { coin: 1 } } as CustomCard;
         case "event": return { ...base, type: "monster", subtype: "gevent" } as CustomCard;
         case "curse": return { ...base, type: "monster", subtype: "curse" } as CustomCard;
     }
@@ -50,8 +51,8 @@ function parseError(game: Game, kind: CardKind, effectOutcome: string[]): string
     }
 }
 
-function makeCard(game: Game, kind: CardKind, effectOutcome: string[]): Card {
-    const card = game.cardHandler.copyCard(createCardFromJson(-1, -1, customCardToEngineJson("cat", customCard(kind, effectOutcome)) as never));
+function makeCard(game: Game, kind: CardKind, effectOutcome: string[], soul = false): Card {
+    const card = game.cardHandler.copyCard(createCardFromJson(-1, -1, customCardToEngineJson("cat", customCard(kind, effectOutcome, soul)) as never));
     game.cardHandler.ensureEffectsAttached(card);
     return card;
 }
@@ -345,6 +346,92 @@ describe("Triggers", () => {
     }
 });
 
+/* Souls: "while you control this soul, …" (Delirium). The monster is killed by p1, who gains its soul and the ability. */
+
+/** A monster whose soul has `abilities`, killed by p1: p1 controls its soul. */
+async function soulScene(abilities: string[]): Promise<Scene & { t: Trace }> {
+    const w = await makeWorld();
+    w.p1.setCurrentHealthPoints(w.p1.healthPoints);
+    const card = makeCard(w.game, "monster", abilities, true) as MonsterCard;
+    const t = trace(w.game, card);
+    w.game.encounters.forceSetMonsterAtSlot(0, card);
+    await drain(w.game);
+    const monster = w.game.monsters.find(m => m.card === card)!;
+    w.game.entityHandler.kill(w.p1, monster, src(w.p1));
+    await drain(w.game);
+    const other = w.game.monsters.find(m => m.card !== card)!;
+    return { w, card, monster: other, other, t };
+}
+
+/** What p1's state shows, souls aside. */
+function playerState(w: World): string {
+    const { game, p1 } = w;
+    return JSON.stringify({
+        atk: game.entityHandler.getAttack(p1), hp: [p1.currentHealthPoints, p1.healthPoints], coins: p1.coins, hand: p1.hand.cards.length,
+        loots: p1.remainingLootPlay, temp: p1.temporaryEffects.length, inPlay: p1.inPlay.map(c => [c.slug, c.charged]),
+    });
+}
+
+describe("Souls", () => {
+    const probe: EffectNode = { kind: "leaf", id: "gain-xc", n: [1] };
+    const soulOf = (ability: Extract<AbilityNode, { kind: "static" | "trigger" }>): AbilityNode => ({ kind: "soul", ability });
+
+    for (const trigger of TRIGGERS) {
+        const ability = soulOf({ kind: "trigger", id: trigger.id, n: FIRES[trigger.id]?.n, effect: probe });
+        if (validateAbility(ability, "monster").length > 0) continue;
+        it(`"${trigger.id}" from a soul fires for its controller until the soul is lost`, async () => {
+            const f = FIRES[trigger.id]!;
+            const s = await soulScene([renderAbility(ability)]);
+            expect(s.w.p1.souls).toContain(s.card as MonsterCard);
+            s.t.resolved.length = 0;
+            s.t.gained.clear();
+            await f.fire(s);
+            expect(s.t.resolved.map(r => r.error).filter(Boolean)).toEqual([]);
+            const total = () => [...s.t.gained.values()].reduce((a, b) => a + b, 0);
+            const who = f.who?.(s) ?? (trigger.as ? undefined : s.w.p1);
+            if (who) expect(s.t.gained.get(who) ?? 0).toBeGreaterThanOrEqual(1);
+            else expect(total()).toBeGreaterThanOrEqual(1);
+            // Lost before it happens: it doesn't fire (another game: an attack or a purchase is made once a turn).
+            const lost = await soulScene([renderAbility(ability)]);
+            lost.w.game.cardHandler.removeSoul(lost.w.p1, lost.card as MonsterCard);
+            await drain(lost.w.game);
+            lost.t.gained.clear();
+            await f.fire(lost);
+            expect([...lost.t.gained.values()].reduce((a, b) => a + b, 0)).toBe(0);
+        });
+    }
+
+    it("each lasting ability from a soul is its controller's, and is undone when the soul is lost", async () => {
+        const failures: string[] = [];
+        let accepted = 0;
+        for (const leaf of ALL_LEAVES.filter(l => l.kind === "static")) {
+            const ability = soulOf({ kind: "static", id: leaf.id, n: leaf.slots?.map(([min, max]) => Math.min(max, Math.max(min, 2))) });
+            if (validateAbility(ability, "monster").length > 0) continue;
+            accepted++;
+            const text = renderAbility(ability);
+            try {
+                // The same monster without the ability, killed the same way: what p1 shows without it.
+                const control = await soulScene([]);
+                const s = await soulScene([text]);
+                const card = s.card as MonsterCard;
+                if (!s.w.p1.souls.includes(card)) { failures.push(`${text}: the soul wasn't gained`); continue; }
+                const errors = s.t.resolved.map(r => r.error).filter(Boolean);
+                if (errors.length > 0) { failures.push(`${text}: ${errors[0]}`); continue; }
+                const held = card.cleaners.length;
+                s.w.game.cardHandler.removeSoul(s.w.p1, card);
+                await drain(s.w.game);
+                // What it set up is undone, and p1 shows what they would without it.
+                if (card.cleaners.length >= held) failures.push(`${text}: nothing was undone as the soul was lost`);
+                if (playerState(s.w) !== playerState(control.w)) failures.push(`${text}: p1 isn't back to how they'd be without it`);
+            } catch (e) {
+                failures.push(`${text}: ${(e as Error).message.slice(0, 120)}`);
+            }
+        }
+        expect(failures).toEqual([]);
+        expect(accepted).toBeGreaterThan(100);
+    }, 300_000);
+});
+
 describe("Costs", () => {
     for (const cost of COSTS) {
         it(`"${cost.text}" is paid before the effect`, async () => {
@@ -384,7 +471,8 @@ function runnerOf(kind: CardKind, ability: AbilityNode): { text: string; mode: "
         case "play": return { text: effectText(ability.effect), mode: "select", variant: named("loot") };
         case "event": return { text: effectText(ability.effect), mode: "resolve", variant: named("event") };
         case "static":
-        case "entersAsItem": return null;
+        case "entersAsItem":
+        case "soul": return null; // see "Souls"
         case "level": return runnerOf(kind, ability.ability);
         case "trigger": {
             const t = getTrigger(ability.id)!;
@@ -565,6 +653,11 @@ describe("Random abilities", () => {
                 return ability.kind === "static" || ability.kind === "trigger" ? { kind: "level", level: 1 + Math.floor(r() * 10), ability } : ability;
             }
             case "entersAsItem": return { kind: "entersAsItem" };
+            case "soul": {
+                // What the soul's controller has: a lasting ability or a trigger, as on an item.
+                const ability = abilityOf(r, "item");
+                return ability.kind === "static" || ability.kind === "trigger" ? { kind: "soul", ability } : ability;
+            }
         }
     }
 
@@ -1045,6 +1138,34 @@ describe("Validation", () => {
         expect(validateCard([{ kind: "entersAsItem" }, { kind: "entersAsItem" }, idol[1]!], "event").map(i => i.message)).toContain("The card becomes an item once.");
         // A monster in a slot would stay there: only an event's.
         expect(issues({ kind: "trigger", id: "enters-play", effect: leaf("it-becomes-an-item-the-active-player-gains-it") }, "monster")[0]).toContain("Not offered");
+    });
+
+    it("gives a soul's controller a lasting ability or a trigger, as Delirium does", async () => {
+        const delirium: AbilityNode = { kind: "soul", ability: { kind: "static", id: "your-death-penalty-item-is-chosen-at-random" } };
+        expect(issues(delirium, "monster")).toEqual([]);
+        expect(renderAbility(delirium)).toBe("While you control this soul, your death penalty item is chosen at random.");
+        const loots: AbilityNode = { kind: "soul", ability: { kind: "trigger", id: "start-of-your-turn", effect: leaf("loot-x", [1]) } };
+        await builds("monster", loots, "While you control this soul, at the start of your turn, loot 1.");
+        // A monster's soul only, about its controller, not the card ("this"), with a trigger a player's card can have.
+        expect(issues(delirium, "item")).toContain("An item card can't have this kind of ability.");
+        const aboutThis = "Says \"this\": a soul's ability is about the player who controls it, not the card.";
+        expect(issues({ kind: "soul", ability: { kind: "trigger", id: "start-of-your-turn", effect: leaf("put-a-counter-on-this") } }, "monster")).toContain(aboutThis);
+        expect(issues({ kind: "soul", ability: { kind: "trigger", id: "this-takes-damage", effect: leaf("gain-xc", [1]) } }, "monster")).toContain("This trigger doesn't fit this kind of card.");
+        expect(issues({ kind: "soul", ability: { kind: "static", id: "when-you-start-the-game-look-at-the-top-x-cards-of-the-treasure", n: [3] } }, "monster"))
+            .toContain("Not from a soul: it happens as the game starts, before anyone has a soul.");
+        // Played: the player who kills it loots at the start of their turns, until the soul is lost.
+        const s = await soulScene([renderAbility(loots)]);
+        const hand = () => s.w.p1.hand.cards.length;
+        let before = hand();
+        await playUntilTurnOf(s.w.game, s.w.p2);
+        await playUntilTurnOf(s.w.game, s.w.p1);
+        expect(hand()).toBeGreaterThanOrEqual(before + 2); // the turn's loot and the soul's
+        s.w.game.cardHandler.removeSoul(s.w.p1, s.card as MonsterCard);
+        await drain(s.w.game);
+        await playUntilTurnOf(s.w.game, s.w.p2);
+        before = hand();
+        await playUntilTurnOf(s.w.game, s.w.p1);
+        expect(hand()).toBe(before + 1); // the turn's loot only
     });
 
     it("every kind of card has the abilities its family allows", () => {
