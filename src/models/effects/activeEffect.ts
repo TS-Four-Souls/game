@@ -1816,9 +1816,8 @@ export function giveThisToAnotherPlayerEffect(game: Game, selectionOnResolve: bo
         if (otherPlayers.length === 0) return true;
         const chosenPlayer = selectionOnResolve ? (await effectData.selectAndRecord(game, effectData.issuer, 1, 1, otherPlayers, qq("pending.playerToGiveItemTo"), effectData.serializedCardAndBox, true, true)).selected[0]!
         : effectData.next;
-        if (chosenPlayer !== undefined ) {
-            game.cardHandler.give(effectData.issuer, chosenPlayer, effectData.it);
-        }
+        if (!(chosenPlayer instanceof Player) || chosenPlayer === effectData.issuer) return false;
+        game.cardHandler.give(effectData.issuer, chosenPlayer, effectData.it);
         return true;
     };
 }
@@ -4391,6 +4390,11 @@ export function putThisOnBottomOfLootDeckEffect(game: Game): SyncEffectFunction 
         if(data.it.parentCard)
             return false; // a copy (e.g. Blank Card) can't be put in a deck, so "if you do" fails.
         data.it.afterEffect = "nothing"; // card placement is handled by the effect itself.
+        // A trinket in play leaves play first: its abilities stop ("each time you would die, put this on the bottom …").
+        const it = data.it;
+        const holder = game.players.find(p => (p.inPlay as Card[]).includes(it));
+        if (holder !== undefined)
+            game.cardHandler.removeInPlay(holder, it);
         game.cardHandler.addBottomPosition("loot", data.it);
         
         return true;
@@ -4469,6 +4473,10 @@ export function thisBecomeSoulGainItEffect(game: Game): SyncEffectFunction {
         // A loot card being played is the soul now: it isn't discarded once it resolves (as Ambush, the monster).
         if(data.it instanceof LootCard)
             data.it.afterEffect = "nothing";
+        // A curse becoming a soul (a custom curse's "each time …, this becomes a soul. Gain it.") leaves its player's curses.
+        const cursed = game.players.find(p => (p.curses as Card[]).includes(it));
+        if (cursed !== undefined)
+            game.cardHandler.removeCurse(cursed, it as MonsterCard);
         game.cardHandler.addSoul(data.issuer, data.it);
         return true;
     };

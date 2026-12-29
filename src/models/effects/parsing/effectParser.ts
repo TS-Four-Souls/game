@@ -507,7 +507,8 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
                 return [...player.inPlay, ...player.souls].some(other => other !== card && (other.name === "Cube Of Meat" || other.name === "Ultra Flesh Kid!"))
             }, ["on:enter:play:after", "on:item:destroyed", "on:item:removed:after", "on:soul:gained", "on:soul:removed", "on:card:copy:changed"], game, false));
     }    
-    if (s.startsWith("when this dies, ") && !s.includes("killed")) // effects that include "killed" refers to the killer and need to be handled differently.
+    // Effects that include "killed" refer to the killer and are handled differently; a quoted ability (an item it becomes) doesn't count.
+    if (s.startsWith("when this dies, ") && !s.replace(/"[^"]*"/g, "").includes("killed"))
         return logic.parseWhenThisDiesEffect(s, game);
     if (s.startsWith("when the active player rolls a"))
         return logic.parseWhenActivePlayerRollsEffect(s, game, nr);
@@ -799,7 +800,9 @@ export function parseRollEffect(s: string, nr: NumberRobustString, game: Game, i
             const issuer = issuerIsCurrentPlayer ? game.currentPlayer : data.issuer;
             if (issuer instanceof Player === false) return false;
             const result = game.rollDice(issuer, data.it);
-            result.attachEffect(effects, data.it, data.targets, data.issuer);
+            // The targets not read yet: a cost's targets (the items destroyed to pay) or the trigger's come first, and
+            // "that player" in a result is the one chosen before the roll.
+            result.attachEffect(effects, data.it, data.remaining, data.issuer);
             return true;
         },
         targetSelectors: [] // roll has special target handling based on the roll result
@@ -1075,7 +1078,9 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
             return targetsOnActivation({ effectFunction: active.putMonstersFromDiscardIntoSlotsEffect(game, numberToPut), targetSelectors: selectXCardsFromDiscard(game, "monster", 0, numberToPut, (card) => card instanceof MonsterCard && !card.isEvent) });
         case "give this to another player":
         case "give this card to another player":
-            return logic.noTargetEffect(active.giveThisToAnotherPlayerEffect(game, selectionOnResolve));
+            // Chosen as it resolves, or with the ability's other targets (an item's ↷ or $ ability).
+            return selectionOnResolve ? logic.noTargetEffect(active.giveThisToAnotherPlayerEffect(game, true))
+                : { effectFunction: active.giveThisToAnotherPlayerEffect(game, false), targetSelectors: selectAnotherPlayer(game) };
         case "recharge it":
             return logic.noTargetEffect(active.rechargeItemsEffect(game, false));
         case "roll again":

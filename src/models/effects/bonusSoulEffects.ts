@@ -56,6 +56,20 @@ export function bSoulEffectParser(card: BsoulCard, game: Game): OffEffectFunctio
 }
 
 
+/**
+ * Gives a "first player to …" bonus soul once. The emitter calls the listeners it had as the event began, so a check can
+ * run again after an event inside it gave the soul (Soul of Greed: each player gains ¢, one after the other); and an
+ * ability triggered by the gain may throw: the soul is given by then, and its check must stop all the same.
+ */
+function grantOnce(game: Game, player: Player, card: Card, cleanup: () => void): void {
+    if ((card as BsoulCard).granted) return cleanup();
+    try {
+        game.cardHandler.addSoul(player, card);
+    } finally {
+        if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
+    }
+}
+
 function soulOfGluttonyEffect(game: Game, card: Card): OffEffectFunction {
 
     let offEffect: (() => void) | null = null;
@@ -69,8 +83,7 @@ function soulOfGluttonyEffect(game: Game, card: Card): OffEffectFunction {
     offEffect = game.emitter.on("on:loot:added:after", (eventData: OnLootAddedAfterData) => {
         const { eventIssuer, card: lootCard } = eventData;
         if (eventIssuer.hand.length < 10) return;
-        game.cardHandler.addSoul(eventIssuer, card);
-        if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
+        grantOnce(game, eventIssuer, card, cleanup);
     });
     return offEffect;
 }
@@ -89,8 +102,7 @@ function soulOfGreedEffect(game: Game, card: Card): OffEffectFunction {
     // "Have 25¢": checked when a player gains ¢ or is given ¢ (gift, steal).
     const check = (player: Player): void => {
         if (player.coins < 25) return;
-        game.cardHandler.addSoul(player, card);
-        if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
+        grantOnce(game, player, card, cleanup);
     };
     offGain = game.emitter.on("on:coin:gained:after", (eventData: OnCoinGainedData) => check(eventData.eventIssuer));
     offGiven = game.emitter.on("on:coin:given", (eventData: OnCoinGivenData) => check(eventData.target));
@@ -112,8 +124,7 @@ function soulOfGuppyEffect(game: Game, card: Card): OffEffectFunction {
         const cards: Card[] = eventIssuer.hasCharacter ? [eventIssuer.character, ...eventIssuer.inPlay] : eventIssuer.inPlay;
         if (cards.filter((c: Card) => c instanceof ItemCard && c.isGuppy()).length < 2)
             return;
-        game.cardHandler.addSoul(eventIssuer, card);
-        if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
+        grantOnce(game, eventIssuer, card, cleanup);
     });
     return offEffect;
 }
@@ -159,10 +170,10 @@ function soulOfLustEffect(game: Game, card: Card): OffEffectFunction {
 
     offDeath = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
         if(!(eventData.target instanceof Player)) return;
+        if ((card as BsoulCard).granted) return cleanup(); // granted from an event this one is inside of
         game.cardHandler.addToCounter(eventData.eventIssuer, card, "normal", 1);
         if(card.counters.value("normal") < 6) return;
-        game.cardHandler.addSoul(game.currentPlayer, card);
-        if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
+        grantOnce(game, game.currentPlayer, card, cleanup);
     });
 
     return offDeath;
@@ -181,10 +192,10 @@ function soulOfPrideEffect(game: Game, card: Card): OffEffectFunction {
         if(!(eventData.card instanceof TreasureCard)) return;
         // "Each time a player gains a treasure": stealing, giving and swapping are giving (rules, Gaining and Giving).
         if(eventData.changeOfControl) return;
+        if ((card as BsoulCard).granted) return cleanup(); // granted from an event this one is inside of
         game.cardHandler.addToCounter(eventData.eventIssuer, card, "normal", 1);
         if(card.counters.value("normal") < 6) return;
-        game.cardHandler.addSoul(game.currentPlayer, card);
-        if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
+        grantOnce(game, game.currentPlayer, card, cleanup);
     });
 
     return offDeath;
@@ -201,10 +212,10 @@ function soulOfWrathEffect(game: Game, card: Card): OffEffectFunction {
 
     offDeath = game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
         if(!(eventData.eventIssuer instanceof Player)) return;
+        if ((card as BsoulCard).granted) return cleanup(); // granted from an event this one is inside of
         game.cardHandler.addToCounter(eventData.eventIssuer, card, "normal", 1);
         if(card.counters.value("normal") < 6) return;
-        game.cardHandler.addSoul(game.currentPlayer, card);
-        if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
+        grantOnce(game, game.currentPlayer, card, cleanup);
     });
 
     return offDeath;
@@ -272,8 +283,7 @@ function strawberrySoulEffect(game: Game, card: Card): OffEffectFunction {
         if(eventData.dice.value !== 1) return;
         playerRolls.set(eventData.eventIssuer.id, (playerRolls.get(eventData.eventIssuer.id) ?? 0) + 1);
         if(playerRolls.get(eventData.eventIssuer.id)! >= 3) {
-            game.cardHandler.addSoul(eventData.eventIssuer, card);
-            if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available
+            grantOnce(game, eventData.eventIssuer, card, cleanup);
         }
     });
 

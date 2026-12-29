@@ -661,6 +661,9 @@ export class TargetBuilder {
     */
     static verifyPaiementCanBeMade(game: Game, player: Player, card: ItemCard, s: string): Capability {
         s = s.trim().toLowerCase();
+        // A ↷ ability whose first line is a cost ("[Tap Effect] Remove 1 counter from this:\n…") pays it as a $ ability does.
+        if (s.startsWith("[tap effect]") && s.split("\n")[0]!.trim().endsWith(":"))
+            s = "[paid effect]" + s.substring("[tap effect]".length);
         const coins = parseNumber(s, /^\[paid effect\] pay\s+(\d+)\u00A2:?/u);
         if (coins !== null) {
             if (!game.canLoseCoins(player, coins, false, "paiement")) {

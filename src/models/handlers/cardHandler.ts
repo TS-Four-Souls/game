@@ -231,8 +231,8 @@ export class CardHandler {
       (card.type === "loot" && (card as LootCard).trinket === false) ||
       (card instanceof MonsterCard &&
         card.encounterType === MonsterType.EVENT &&
-        outcome !==
-        "The active player may attack an additional time this turn.")
+        // After the event's effect (XL Floor), this line lasts beside it; alone (a custom event), it is the effect.
+        (outcome !== "The active player may attack an additional time this turn." || card.effectOutcomes.length === 1))
     )
       type = "active";
     return type;
@@ -1571,7 +1571,8 @@ export class CardHandler {
                 card.owner = effectIssuer;
                 const effectsWithValidTargets = card.activeEffectList.filter(e => {
                     if(TargetBuilder.validTargetExists(this.game, effectIssuer, card, e.index, e.visualEffectBox.startIndex) !== true) return false;
-                    return (e.index === "tap" || TargetBuilder.verifyPaiementCanBeMade(this.game, effectIssuer, card, e.description) === true);
+                    // A ↷ ability may have a cost too ("[Tap Effect] Discard 2 loot cards: …").
+                    return TargetBuilder.verifyPaiementCanBeMade(this.game, effectIssuer, card, e.description) === true;
                 });
                 if(effectsWithValidTargets.length === 0)
                     return false;
