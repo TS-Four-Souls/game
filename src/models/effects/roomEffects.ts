@@ -104,15 +104,17 @@ export function otherPlayersAreAttackableEffect(game: Game, evasion: number, onl
     return (data: EffectData) => {
         let offTurnStart: (() => void) | null = null;
         let offTurnEnd: (() => void) | null = null;
-        // Applies now (only on its controller's turn if onlyIssuerCanAttack), till its turn end.
-        let active = !onlyIssuerCanAttack || game.currentPlayer === data.issuer;
+        // Applies now (only on its controller's turn if onlyIssuerCanAttack), till its turn end. Before the first turn (a
+        // starting item), no player is active: the first turn applies it.
+        const started = game.turnHandler.isInitialized;
+        let active = started && (!onlyIssuerCanAttack || game.currentPlayer === data.issuer);
         if(active)
             for(const player of game.players) {
                 if(player !== game.currentPlayer && condition(player)) {
                     game.entityHandler.makePlayerAttackable(player, evasion, data.cardAndBox);
                 }
             }
-        game.entityHandler.makePlayerUnattackable(game.currentPlayer, data.cardAndBox);
+        if (started) game.entityHandler.makePlayerUnattackable(game.currentPlayer, data.cardAndBox);
         // The condition may change during the turn (Backstabber: "players who control more souls than you"): the
         // players it applies to are checked again each time a soul is gained or lost.
         const refresh = (): void => {
@@ -243,8 +245,9 @@ export function cheaperShopItemsEffect(game: Game, discount: number): SyncEffect
         let offEndTurn: (() => void) | null = null;
         // The player who has the discount now: it is given back to them only (removed between two turns, the
         // room must not make the next player's items more expensive).
-        let appliedTo: Player | null = game.currentPlayer;
-        appliedTo.priceModifier -= discount;
+        // A starting item enters play before there is an active player: the first turn's start gives it.
+        let appliedTo: Player | null = game.turnHandler.isInitialized ? game.currentPlayer : null;
+        if (appliedTo) appliedTo.priceModifier -= discount;
         const remove = (): void => {
             if (appliedTo) appliedTo.priceModifier += discount;
             appliedTo = null;
@@ -328,9 +331,11 @@ export function doubleRewardsEffect(game: Game): SyncEffectFunction {
 export function activePlayerMustAttackTopDeck(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         let offTurnStart: (() => void) | null = null;
-        game.entityHandler.playerMustAttack(game.currentPlayer, "topDeck", data.it, true);
+        // Before the first turn (a starting item), no player is active: the first turn applies it.
+        const started = game.turnHandler.isInitialized;
+        if (started) game.entityHandler.playerMustAttack(game.currentPlayer, "topDeck", data.it, true);
         // Already applied for this turn; every later turn applies it, including an extra turn of the same player.
-        const initTurnId = game.turnHandler.turnId;
+        const initTurnId = started ? game.turnHandler.turnId : undefined;
 
         offTurnStart = game.emitter.on("on:turn:start", (eventData) => {
             if(game.turnHandler.turnId === initTurnId)
@@ -340,7 +345,7 @@ export function activePlayerMustAttackTopDeck(game: Game): SyncEffectFunction {
 
         // Store cleanup function on the card for when it's removed/destroyed
         data.it.cleaners.push(() => {
-            game.currentPlayer.clearAttackRequirementsFromSource(data.it);
+            if (game.turnHandler.isInitialized) game.currentPlayer.clearAttackRequirementsFromSource(data.it);
             offTurnStart?.();
             offTurnStart = null;
         });
@@ -351,9 +356,11 @@ export function activePlayerMustAttackTopDeck(game: Game): SyncEffectFunction {
 export function activePlayerMustAttackAdditionalTimeEffect(game: Game): SyncEffectFunction {
      return (data: EffectData) => {
         let offTurnStart: (() => void) | null = null;
-        game.entityHandler.playerMustAttack(game.currentPlayer, "any", data.it, false);
+        // Before the first turn (a starting item), no player is active: the first turn applies it.
+        const started = game.turnHandler.isInitialized;
+        if (started) game.entityHandler.playerMustAttack(game.currentPlayer, "any", data.it, false);
         // Already applied for this turn; every later turn applies it, including an extra turn of the same player.
-        const initTurnId = game.turnHandler.turnId;
+        const initTurnId = started ? game.turnHandler.turnId : undefined;
 
         offTurnStart = game.emitter.on("on:turn:start", (eventData) => {
             if(game.turnHandler.turnId === initTurnId)
@@ -363,7 +370,7 @@ export function activePlayerMustAttackAdditionalTimeEffect(game: Game): SyncEffe
 
         // Store cleanup function on the card for when it's removed/destroyed
         data.it.cleaners.push(() => {
-            game.currentPlayer.clearAttackRequirementsFromSource(data.it);
+            if (game.turnHandler.isInitialized) game.currentPlayer.clearAttackRequirementsFromSource(data.it);
             offTurnStart?.();
             offTurnStart = null;
         });
@@ -998,6 +1005,7 @@ export function playersWithFewestSoulsShopItemPriceReductionEffect(
         function applyEffect(): void {
             // Idempotent: safe after turn-start, soul-gain, or initialization.
             removeEffect();
+            if (!game.turnHandler.isInitialized) return; // a starting item: no active player yet (the first turn's start applies it)
 
             if (!canUseFreePurchase || playerItIsAppliedTo !== null || !currentPlayerHasFewestSouls()) {
                 return;

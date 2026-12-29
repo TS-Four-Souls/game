@@ -159,10 +159,8 @@ export abstract class Entity {
   }
   
   addAttackPoints(amount: number): void {
-    // Attack points cannot be negative.
-    if (this._attackPoints + amount < 0) {
-      throw new GameError("Attack points cannot be negative.", toSerializedTranslation("error.attackPointsCannotBeNegative"));
-    }
+    // Any sum, as the evasion: shown at 0 at least (the getter). Modifiers then add and come off in any order: refused
+    // below 0, a +1 coming off after a -2 would throw as its card leaves play (a room discarded), mid-resolution.
     this._attackPoints += amount;
   }
 
@@ -171,7 +169,7 @@ export abstract class Entity {
   }
 
   get attackPoints(): number {
-    return this._attackPoints;
+    return Math.max(0, this._attackPoints);
   }
 
   get attackDiceModifier(): number {

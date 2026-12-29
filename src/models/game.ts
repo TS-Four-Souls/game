@@ -191,6 +191,16 @@ export class Game {
   get encounters(): Encounters {
     return this._encounters;
   }
+  /** Monster modifiers given before the monster slots exist (a starting item's lasting ability, as players get them). */
+  private _monsterModifiersBeforeSlots = { attack: 0, dc: 0, health: 0 };
+  /** Adds to a modifier of every monster in a slot ("all monsters have +1 [dc]"), now or once the slots exist. */
+  addMonsterModifier(kind: "attack" | "dc" | "health", value: number): void {
+    const slots = this._encounters as Encounters | undefined;
+    if (slots === undefined) this._monsterModifiersBeforeSlots[kind] += value;
+    else if (kind === "attack") slots.addAttackModifier(value);
+    else if (kind === "dc") slots.addDCModifier(value);
+    else slots.addHealthModifier(value);
+  }
   get rooms(): Rooms | undefined {
     return this._rooms;
   }
@@ -575,6 +585,12 @@ export class Game {
       this.decks["monster"],
       this
     );
+    // The starting items' monster modifiers, given before the slots existed.
+    for (const kind of ["attack", "dc", "health"] as const) {
+      const value = this._monsterModifiersBeforeSlots[kind];
+      this._monsterModifiersBeforeSlots[kind] = 0;
+      if (value !== 0) this.addMonsterModifier(kind, value);
+    }
     this.gameParameters.playWithRooms.value = this.gameParameters.playWithRooms.value && this.decks["room"] !== undefined && this.decks["room"]._order!.length > 0;
     // fill empty spot may call game.encounters, so it must be called after this._encounters initialization.
     this._encounters.fillEmptySpots(true);
@@ -1385,6 +1401,8 @@ export class Game {
   /** A replacement effect on a gain starts to apply: asks each player now under two or more of them for their order. */
   probeGainReplacements(event: GainReplacementEvent): void {
     for (const player of this.players) {
+      // A player still without a character (the players get theirs one by one, with their starting items): nothing to order.
+      if (!player.hasCharacter) continue;
       const replacements: Replacement[] = [];
       if (event === "on:coin:gained")
         this.emitter.emit(event, { eventIssuer: player, coinGained: [1], source: player.character, replacements });

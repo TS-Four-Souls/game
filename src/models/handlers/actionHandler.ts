@@ -312,16 +312,29 @@ export class ActionHandler {
     if (elem === undefined) return;
     if (await this.game.loopHandler.onResolve(elem))
       return; // players voted to reset the stack: nothing left to resolve.
-    if(elem instanceof DiceRoll)
-      return this.game.resolveDiceRoll();
-    if(elem instanceof DamageOnStack)
-      return this.game.entityHandler.resolveDamageOnStack();
-    if(elem instanceof DeathOnStack)
-      return this.game.entityHandler.resolveDeathOnStack();
-    if(elem instanceof LootStepOnStack === false) // loot step handle it's stack element on its own.
-     this.game.stack.resolve();
+    try {
+      if(elem instanceof DiceRoll)
+        return await this.game.resolveDiceRoll();
+      if(elem instanceof DamageOnStack)
+        return await this.game.entityHandler.resolveDamageOnStack();
+      if(elem instanceof DeathOnStack)
+        return await this.game.entityHandler.resolveDeathOnStack();
+      if(elem instanceof LootStepOnStack === false) // loot step handle it's stack element on its own.
+       this.game.stack.resolve();
 
-    await elem.onResolve();
+      await elem.onResolve();
+    } catch (error) {
+      // Still on the stack: refused before it resolved. Taken off, it has begun to change the game: refusing the request
+      // now would drop it from the log while the game kept what it did (a reload would differ), and leave its card
+      // nowhere (a loot card played). What a card's effect can't do (a custom card's ability where nothing official
+      // has it) ends its resolution there, as an effect that did nothing more.
+      if (this.game.stack.elements.includes(elem)) throw error;
+      console.error(`${elem.debugLogs}: its resolution stopped:`, error);
+      if (elem instanceof DiceRoll || elem instanceof DamageOnStack || elem instanceof DeathOnStack || elem instanceof LootStepOnStack) {
+        this.game.dispatch();
+        return;
+      }
+    }
     // Add to history
     if(elem instanceof LootStepOnStack === false) // loot step handle it's history element on its own.
       this.game.addToHistory(elem.json);
@@ -448,26 +461,47 @@ export class ActionHandler {
       const handCard = index === "topLootCard" ? this.game.decks.loot.cards[0] : player.hand.playableCards[index]!;
       // Checked before drawing, so a refused play doesn't take the top card off the loot deck (it is never free).
       this.canPlayCard(player, true, handCard);
+      // So is the cost of a "[Paid Effect]" loot card (Fiend Fire): a play refused for it changes nothing.
+      if (handCard !== undefined && handCard.hasTapEffect()) {
+        if (index === "topLootCard") this.game.cardHandler.ensureEffectsAttached(handCard);
+        const cost = TargetBuilder.verifyPaiementCanBeMade(this.game, player, handCard, handCard.getActiveEffect()?.description ?? "");
+        if (cost !== true)
+          throw new GameError(`The cost of ${handCard.slug} can't be paid.`, cost);
+      }
       // The top card is only drawn once the play is allowed (resetting the discard keeps the same top card).
       const card = index === "topLootCard" ? this.game.decks.loot.draw() : handCard!;
       if(index === "topLootCard")
         this.game.cardHandler.ensureEffectsAttached(card);
       const isFree = player.hand.isFree(card);
+      const from = isFree ? { free: player.hand.freeCards.find(f => f.card === card)! } : { position: player.hand.cards.indexOf(card) };
       if(isFree)
         player.hand.removeFreeCard(card, true);
       else if(index !== "topLootCard" )
         this.game.cardHandler.removeCardFromHand(player, card, true);
       const playedCard: LootCard = card;
-  
+      // A cost refused all the same (it was checked above) gives the card back: taken, it would be in no zone at all.
+      const putBack = (error: unknown): never => {
+        if (error instanceof GameError) {
+          if (index === "topLootCard") this.game.decks.loot.addTopPosition(card);
+          else player.hand.unplay(card, from);
+        }
+        throw error;
+      };
+
       if (targets.length === 0 && card.trinket === false) {
         if (playedCard.getTargetSelectors().length === 1)
           if (playedCard.getTargetSelectors()[0]?.selector(player, playedCard).length === 1)
             targets = [playedCard.getTargetSelectors()[0]!.selector(player, playedCard)[0]];
       }
       // The cost to play the card is paid before it goes on the stack, and stays paid if it is cancelled.
-      const paidTargets = playedCard.payPlayCost(player, targets);
+      let paidTargets: any[] | Promise<any[]>;
+      try {
+        paidTargets = playedCard.payPlayCost(player, targets);
+      } catch (error) {
+        return putBack(error);
+      }
       if (paidTargets instanceof Promise)
-        return paidTargets.then(t => this.putPlayedLootOnStack(player, playedCard, index, isFree, t));
+        return paidTargets.then(t => this.putPlayedLootOnStack(player, playedCard, index, isFree, t), putBack);
       return this.putPlayedLootOnStack(player, playedCard, index, isFree, paidTargets);
     }
 

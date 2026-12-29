@@ -2543,6 +2543,8 @@ export function chooseAndCopyEternalItemAbilitiesEffect(game: Game): AsyncEffect
     return async (data: EffectData) => {
         const issuer = data.issuer;
         if(issuer instanceof Player === false) return false;
+        // Out of play since it was activated (destroyed as its player died): it gains nothing, in the discard or anywhere.
+        if(game.cardHandler.getOwner(data.it, "inplay") === null) return false;
         const eternals = game.players.filter((p) => p !== issuer).flatMap((p) => p.inPlay.filter((card) => card instanceof ItemCard && card.eternal)) as ItemCard[];
         if(eternals.length === 0) return false;
         const selection = await data.selectAndRecord(game, issuer, 1, 1, eternals, qq("selector.eternalItemAnotherPlayerControls"), data.serializedCardAndBox, true, true);
@@ -3218,20 +3220,20 @@ export function activePlayerChoosePlayerIfThisWouldDieEffect(game: Game, lootCar
             return true;
         });
 
-        // "This turn" lasts through the end phase (a monster can die from an end of turn effect).
-        onTurnEnd = game.emitter.on("till:turn:end", (eventData) => {
+        const clean = (): void => {
             onWouldDeath?.();
-            onWouldDeath = null;
             onTurnEnd?.();
+            onWouldDeath = null;
             onTurnEnd = null;
+        };
+        // "This turn" lasts through the end phase (a monster can die from an end of turn effect). Over, its cleaner goes
+        // too: one would be left on the card each time this resolved.
+        onTurnEnd = game.emitter.on("till:turn:end", () => {
+            clean();
+            data.it.removeCleaner(clean);
             return true;
         });
-        data.it.cleaners.push(() => {
-            onWouldDeath?.();
-            onTurnEnd?.();
-            onWouldDeath = null;
-            onTurnEnd = null;
-        });
+        data.it.cleaners.push(clean);
         return true;
     };
 }
@@ -3376,8 +3378,9 @@ export function putOnTopOfMonsterDeckOnRollEffect(game: Game, rolls: number[]): 
         roll.attachEffect([1,2,3,4,5,6].map(n => (data:EffectData): boolean => {
             if(!(data.it instanceof MonsterCard))
                 throw new GameError("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards.", toSerializedTranslation("error.behaviorError", { error: "putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards."}));
-            game.encounters.removeFromSlot(data.it);
+            // Missed: it stays where it is, and goes on as usual (an event to discard, a dead monster to its soul or discard).
             if(!rolls.includes(n)) return false;
+            game.encounters.removeFromSlot(data.it);
             data.it.afterEffect = "handled"; // set once rolled: if the roll is cancelled, the card goes to the discard or a soul as usual
             if(game.decks.monster.discard.includes(data.it)) {
                 game.encounters.obtainCardFromDiscard(data.it.slug, data.it.globalId);

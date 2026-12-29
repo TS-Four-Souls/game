@@ -1620,6 +1620,17 @@ class Hand {
         return false;
     }
 
+    /**
+     * A play refused once the card was taken (its cost couldn't be paid after all): the card is back where it was, in the
+     * hand at that position or as a free card, and not played this turn.
+     */
+    unplay(card: LootCard, from: { position: number } | { free: FreeLootCard }): void {
+        const played = this._cardPlayedThisTurn.lastIndexOf(card);
+        if (played >= 0) this._cardPlayedThisTurn.splice(played, 1);
+        if ("free" in from) this._freeCards.push(from.free);
+        else this._hand.splice(Math.min(from.position, this._hand.length), 0, card);
+    }
+
     newTurn(){
         this._cardPlayedThisTurn = [];
     }

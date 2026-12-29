@@ -1046,13 +1046,12 @@ export function rollXChoose1Effect(game: Game, x: number, exactlyOnce: boolean, 
                 offRoll = null;
             }
         });
-        data.it.cleaners.push(() => {
-            if(!exactlyOnce)
-            {
+        // "The next time …" lasts till that roll, its card in play or not (an effect that resolved): no cleaner on it.
+        if(!exactlyOnce)
+            data.it.cleaners.push(() => {
                 offRoll?.();
                 offRoll = null;
-            }
-        });
+            });
         return true;
     };
 }
@@ -2225,9 +2224,8 @@ export function stealCoinOnGainEffect(amount: number, game: Game): SyncEffectFun
         offCoinGain = game.emitter.on("on:coin:gained:after", ({ eventIssuer, coinGained, source }) => {
             if(source === "gift") return;
             if (data.issuer === eventIssuer) return;
-            if(!(data.issuer instanceof Player)) {
-                throw new GameError("stealCoinOnGainEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "stealCoinOnGainEffect can only be applied to Players."}));
-            }
+            // A listener throwing would stop what made the player gain ¢: a "you" that isn't a player gets nothing.
+            if(!(data.issuer instanceof Player)) return;
             if(source.slug === data.it.slug && source.slug) return; // Avoid infinite loops.
             const effect = (effectData: EffectData): boolean => {
                 if(!(data.issuer instanceof Player)) {
@@ -2600,7 +2598,8 @@ export function redirectSoulGainEffect(game: Game): SyncEffectFunction {
 
         // // Store cleanup function on the card for when it's removed/destroyed
         data.it.cleaners.push(() => {
-            if(data.issuer.isDead) // Soul will be gained, and will remove the listener.
+            // This monster died: its soul will be gained, and that removes the listener. Not a player whose card this is.
+            if(data.issuer.card === data.it && data.issuer.isDead)
                 return;
             offSoulGain?.();
             offSoulGain = null;
@@ -3299,8 +3298,16 @@ export function giveThisToAnotherPlayerInsteadOfDiscardEffect(game: Game): SyncE
             offDiscard = null;
             addPassiveEffectToStack(game, effect, data, `Give this card to another player instead of discarding it.`, undefined, discard);
         });
-        // Store cleanup function on the card for when it's removed/destroyed
+        // Out of play, it is replaced if put into discard in the same step (removed from its player, then discarded:
+        // CardHandler.destroyCurse). Else (shuffled into the monster deck, …) its listener goes once the step is over: it
+        // would add up each time the card comes back, and act wherever the card is (discarded from the monster deck).
         data.it.cleaners.push(() => {
+            const off = offDiscard;
+            queueMicrotask(() => {
+                if (off === null || offDiscard !== off) return; // already off (it replaced a discard), or listening anew
+                off();
+                offDiscard = null;
+            });
         });
         return true;
     };

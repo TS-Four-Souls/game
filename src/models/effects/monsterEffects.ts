@@ -569,9 +569,9 @@ export function monstersGainDCEffect(game: Game, amount: number, includeSelf: bo
 
 export function monstersGainHPEffect(game: Game, amount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        game.encounters.addHealthModifier(amount);
+        game.addMonsterModifier("health", amount);
         data.it.cleaners.push(() => {
-            game.encounters.addHealthModifier(-amount);
+            game.addMonsterModifier("health", -amount);
         });
         return true;
     };

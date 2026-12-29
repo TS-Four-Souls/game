@@ -190,7 +190,8 @@ export class CardHandler {
     if(type === "inplay" || type === "any") {
       if(item instanceof ItemCard)
         for (const player of this.game.players) {
-          if (player.inPlay.includes(item) || player.character === item) {
+          // A starting item enters play before every player has their character (a room changing it as it does).
+          if (player.inPlay.includes(item) || (player.hasCharacter && player.character === item)) {
             return player;
           }
         }
@@ -498,6 +499,8 @@ export class CardHandler {
    * Swaps two in-play items between their owners.
    */
   swapItems(item1: ItemCard, item2: ItemCard): boolean {
+    // A player's character stays their character (a custom character's "swap this with …").
+    if ([item1, item2].some(item => item instanceof CharacterCard && this.game.players.some(p => p.hasCharacter && p.character === item))) return false;
     const owner1 = this.game.getOwner(item1);
     const owner2 = this.game.getOwner(item2);
     if (owner1 === owner2) return false; // nothing to swap (e.g. Placebo copying Decoy while another player controls it targets itself)
@@ -531,6 +534,9 @@ export class CardHandler {
    * play" abilities don't apply again. Same for a shop item (in play already: rules, Game Zones), bought or stolen.
    */
   addInPlay(player: Player, card: ItemCard, changeOfControl: boolean = false): void {
+    // A player's character is never an item in an area too ("give this to another player" said by a custom character): it
+    // stays where it is.
+    if (card instanceof CharacterCard && this.game.players.some(p => p.hasCharacter && p.character === card)) return;
     const entersPlay = !changeOfControl && !card.inShop;
     this.ensureEffectsAttached(card);
     this.game.emit("on:enter:play", { eventIssuer: player, card: card });

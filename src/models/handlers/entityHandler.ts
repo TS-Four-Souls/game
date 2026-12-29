@@ -741,6 +741,12 @@ export class EntityHandler {
   {
     if(this.declaringAttack)
       return;
+    // Out of play, it is out of the combat (the monster attacked put into discard mid-attack: "put each monster into discard").
+    const inPlay = new Set<Entity>(this.entities);
+    for (const entity of this._entitiesInCombat.filter(e => !inPlay.has(e))) {
+      if (entity.isEngagedInCombat) entity.combatEnded();
+      this.removeEntityInCombat(entity);
+    }
     if(player.isEngagedInCombat && player.clearOutdatedAttackRequirements(this.game.attackableEntities) && this.entitiesInCombat.length === 1)
       {
         this.endCombat();
@@ -752,10 +758,7 @@ export class EntityHandler {
   /** Adds a temporary/permanent attack modifier to an entity. */
   addAttack(e: Entity, value: number, source: Card | "flip" | "other" = "other"): void {
     // console.log(`Adding ${value} attack points to entity ${e.id}. Current attack points: ${e.attackPoints}. source is ${source instanceof Card ? source.jsonAPI.name : source}, id ${source instanceof Card ? source.jsonAPI.globalId : "N/A"}.`);
-    if(e.attackPoints + value < 0)
-      throw new GameError(`Cannot reduce attack points of entity ${e.id} below 0.`,
-        toSerializedTranslation("error.cannotReduceAttackPointsBelow0", {card: e.card.nameKey}));
-    e.addAttackPoints(value);
+    e.addAttackPoints(value); // never below 0 as seen (Entity.attackPoints), whatever the order of the modifiers
   }
 
   /** Increases the number of attacks available this.game turn for a player. 
@@ -780,17 +783,17 @@ export class EntityHandler {
 
   /** Applies a global attack modifier to encounter monsters. */
   addAttackToEachMonster(e: Entity, value: number, source: Card | "flip" | "other" = "other"): void {
-    this.game.encounters.addAttackModifier(value);
+    this.game.addMonsterModifier("attack", value);
   }
 
   /** Applies a global evasion/DC modifier to encounter monsters. */
   addDCToEachMonster(e: Entity, value: number, source: Card | "flip" | "other" = "other"): void {
-    this.game.encounters.addDCModifier(value);
+    this.game.addMonsterModifier("dc", value);
   }
 
   /** Applies a global evasion/DC modifier to encounter monsters. */
   reduceDCOfEachMonster(e: Entity, value: number, source: Card | "flip" | "other" = "other"): void {
-    this.game.encounters.addDCModifier(-value);
+    this.game.addMonsterModifier("dc", -value);
   }
 
   /** Adds an evasion/DC modifier to a monster entity. */
