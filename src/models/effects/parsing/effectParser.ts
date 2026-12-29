@@ -1542,7 +1542,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(passive.onYourEventEffect("on:loot:step", [(effect: EffectData, event: OnLootStepData) => {event.lootStep.nbLoots += nb; return true;}    ], game, s, true));
             // return logic.noTargetSyncEffect(passive.lootStepEffect([active.lootCardsEffect(game, nr.nextNumber())], game));
         case "prevent the next x damage you would take this turn":
-            return logic.noTargetSyncEffect(passive.preventNextDamageUpToEffect(nr.nextNumber(), game));
+            return logic.noTargetSyncEffect(passive.preventNextDamageUpToEffect(nr.nextNumber(), game, "any", false, true));
         case "choose a player. prevent the next x damage they would take this turn":
             return targetsOnActivation({
                 effectFunction: passive.preventNextDamageUpToEffect(nr.nextNumber(), game),

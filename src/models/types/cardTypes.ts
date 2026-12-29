@@ -107,6 +107,12 @@ export class EffectData {
         this._targets.push(target);
     }
 
+    /** Puts a target where `next` reads from, ahead of what is left unread (e.g. a player just chosen, read before the
+     *  number of cards an earlier effect discarded). */
+    putNext(target: any): void {
+        this._targets.splice(this._nextIndex, 0, target);
+    }
+
     /** Makes `next` read from the target at this index on (e.g. the targets just chosen as an effect resolves). */
     readFrom(index: number): void {
         this._nextIndex = Math.min(Math.max(index, 0), this._targets.length);

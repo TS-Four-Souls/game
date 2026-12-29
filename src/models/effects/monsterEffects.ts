@@ -767,7 +767,7 @@ export function OnDealsCombatDamageEffect(game: Game, s: string): SyncEffectFunc
 
 export function OnDealsDamageEffect(game: Game, s: string): SyncEffectFunction {
     const rest = s.substring(s.indexOf(",")+1).trim();
-    const effect = effectParser(rest, game, false);
+    const effect = effectParser(rest, game, true); // a triggered ability: targets chosen as it resolves
     const combatOnly = s.startsWith("each time this deals combat damage");
     return (data: EffectData) => {
         let offDamage: (() => void) | null = null;
@@ -1331,7 +1331,7 @@ export function playerWithMostSoulsWinsEffect(game: Game, issuerType: "issuer" |
 
 export function onYouTakeCombatDamageEffect(game: Game, s: string, rolls: number[] = []): SyncEffectFunction {
     const rest = s.substring(s.indexOf(",")+1).trim();
-    const effect = effectParser(rest, game, false);
+    const effect = effectParser(rest, game, true); // a triggered ability: targets chosen as it resolves
     return (data: EffectData) => {
         let offDamage: (() => void) | null = null;
         
@@ -1355,7 +1355,7 @@ export function onYouTakeCombatDamageEffect(game: Game, s: string, rolls: number
 
 export function onThisTakesCombatDamageEffect(game: Game, s: string, rolls: number[] = []): SyncEffectFunction {
     const rest = s.substring(s.indexOf(",")+1).trim();
-    const effect = effectParser(rest, game, false);
+    const effect = effectParser(rest, game, true); // a triggered ability: targets chosen as it resolves
     return (data: EffectData) => {
         let offDamage: (() => void) | null = null;
         

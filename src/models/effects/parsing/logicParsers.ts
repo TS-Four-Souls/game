@@ -235,8 +235,8 @@ export function parseIfAPlayerDiedThisTUrnEffect(s: string, game: Game, includin
 
 export function parseWhenThisEntersMonsterSlotEffect(s: string, game: Game): SyncParsedEffect {
     const restOfEffect = s.substring("When this is put into a monster slot, ".length).trim();
-    const restParsed = effectParser(restOfEffect, game);
-    if(restParsed === null) 
+    const restParsed = effectParser(restOfEffect, game, true); // a triggered ability: targets chosen as it resolves
+    if(restParsed === null)
         throw new GameError(`Could not parse 'When this is put into a monster slot, ' effect: ${s}`, toSerializedTranslation("error.parsingError", {error: `Could not parse 'When this is put into a monster slot, ' effect: ${s}`}));
     return {
         effectFunction: (data: EffectData): boolean => {

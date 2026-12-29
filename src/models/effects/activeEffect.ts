@@ -4039,7 +4039,9 @@ export function chooseOneOfListEffect(game: Game, selectors: TargetsSelector, se
         const selection = selectionOnResolve ? (await data.selectAndRecord(game, issuer, 1, 1, selectors.selector(issuer, data.it), qq("pending.option"), data.serializedCardAndBox, true, true)).selected[0] : data.next;
         if(selection === undefined)
             return false;
-        data.addTarget(selection);
+        // The chosen one is what the rest reads next ("they", "them"), not a value an earlier effect left unread (e.g. "put a
+        // shop item into discard. If you do, choose a player. They take 3 damage.": the number of items discarded).
+        data.putNext(selection);
         return true;
     };
 }

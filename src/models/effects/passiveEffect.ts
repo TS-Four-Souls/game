@@ -61,6 +61,16 @@ function getTemporaryEffect(data: EffectData): TemporaryEffect {
             visualEffectBox: data.visualEffectBox
         };
 }
+/**
+ * Who an effect applies to: the player or monster chosen for it if one is left, otherwise its issuer. A target already
+ * used (the option chosen in "choose one-", the target of an earlier effect of the ability) or of another kind (the
+ * amount of damage a trigger passes on) is not it.
+ */
+function chosenEntityOrIssuer(data: EffectData): any {
+    const next = data.peek();
+    return next instanceof Entity ? next : data.issuer;
+}
+
 export function addPassiveEffectToStack(
     game: Game,
     effectFunction: EffectFunction,
@@ -176,14 +186,13 @@ export function preventFirstDamageEachTurnEffect(amount: number, game: Game): Sy
 // REPLACEMENT EFFECT: Uses "prevent" - does not use the stack.
 // Card text: "Prevent the next instance of up to X damage they would take this turn."
 // cleanupWithCard: the prevention also ends when the card leaves play (static abilities such as Mom's Heels).
-export function preventNextDamageUpToEffect(amount: number, game: Game, type: "combat" | "any" = "any", cleanupWithCard: boolean = false): SyncEffectFunction {
+// onIssuer: "you would take", always its issuer, never a target (one chosen for another effect of the ability).
+export function preventNextDamageUpToEffect(amount: number, game: Game, type: "combat" | "any" = "any", cleanupWithCard: boolean = false, onIssuer: boolean = false): SyncEffectFunction {
     return (data:EffectData) => {
         let offDamage: (() => void) | null = null;
         let offTurn: (() => void) | null = null;
         const temp: TemporaryEffect = getTemporaryEffect(data);
-        let target = data.peek();
-        if(data.targets.length == 0)
-            target = data.issuer;
+        const target = onIssuer ? data.issuer : chosenEntityOrIssuer(data);
 
         for(let i = game.stack.size - 1; i >= 0; i--)
             if(game.stack.elements[i] instanceof DamageOnStack)
@@ -829,7 +838,7 @@ export function permanentStatModifierEffect(
         if (amount < 0)
             throw new GameError("permanentStatModifierEffect amount must be non-negative.", toSerializedTranslation("error.behaviorError", {error: "permanentStatModifierEffect amount must be non-negative."}));
         // Apply the stat modification
-        const target = data.targets.length > 0 ? data.peek() : data.issuer;
+        const target = chosenEntityOrIssuer(data);
         for (const adder of adders)
             adder(target, amount, data.it);
 
@@ -1228,7 +1237,7 @@ export function setNextDamageToXEffect(setTo: number, game: Game): SyncEffectFun
         let offDamage: (() => void) | null = null;
         let offTurn: (() => void) | null = null;
         const temp: TemporaryEffect = getTemporaryEffect(data);
-        const target = data.targets.length > 0 ? data.peek() : data.issuer;
+        const target = chosenEntityOrIssuer(data);
         target.addTemporaryEffect(temp);
 
         const cleanup = (): void => {
@@ -1266,7 +1275,7 @@ export function onYourTurnModifier(
         // would wipe the bonus; on:turn:start applies it then.
         if(game.currentPlayer === data.issuer && game.turnStep !== "settingUp") {
             // Apply the stat modification
-            const target = data.targets.length > 0 ? data.peek() : data.issuer;
+            const target = chosenEntityOrIssuer(data);
             active = true;
             for (const adder of adders)
                 adder(target, amount, data.it);
@@ -1276,7 +1285,7 @@ export function onYourTurnModifier(
             const { eventIssuer } = eventData;
             // Already applied if this entered play on its owner's turn before on:turn:start (e.g. starting treasure).
             if (eventIssuer !== data.issuer || active) return;
-            const target = data.targets.length > 0 ? data.peek() : data.issuer;
+            const target = chosenEntityOrIssuer(data);
             active = true;
             for (const adder of adders)
                 adder(target, amount, data.it);
@@ -1284,7 +1293,7 @@ export function onYourTurnModifier(
         let offTurnEnd = game.emitter.on("till:turn:end", (eventData: OnTurnEndData) => {
             const { eventIssuer } = eventData;
             if (eventIssuer !== data.issuer) return;
-            const target = data.targets.length > 0 ? data.peek() : data.issuer;
+            const target = chosenEntityOrIssuer(data);
             
             if(active)
             {
@@ -1298,7 +1307,7 @@ export function onYourTurnModifier(
 
         data.it.cleaners.push(() => { 
             if (game.currentPlayer === data.issuer && active) {
-                const target = data.targets.length > 0 ? data.peek() : data.issuer;
+                const target = chosenEntityOrIssuer(data);
                 active = false;
                 for (const adder of adders)
                     adder(target, -amount, data.it);
