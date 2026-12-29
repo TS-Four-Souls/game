@@ -108,7 +108,9 @@ function soulOfGuppyEffect(game: Game, card: Card): OffEffectFunction {
     // Listen for the next damage event on this player
     offEffect = game.emitter.on("on:enter:play:after", (eventData: OnEnterPlayAfterData) => {
         const { eventIssuer, card: item } = eventData;
-        if (eventIssuer.inPlay.filter((c: Card) => c instanceof ItemCard && c.isGuppy()).length < 2)
+        // A guppy character counts too (a custom card can be one): it is in play, and isn't in inPlay.
+        const cards: Card[] = eventIssuer.hasCharacter ? [eventIssuer.character, ...eventIssuer.inPlay] : eventIssuer.inPlay;
+        if (cards.filter((c: Card) => c instanceof ItemCard && c.isGuppy()).length < 2)
             return;
         game.cardHandler.addSoul(eventIssuer, card);
         if ((card as BsoulCard).granted) cleanup(); // a prevented soul stays available

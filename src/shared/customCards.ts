@@ -308,7 +308,10 @@ const monsterCardSchema = baseCardSchema
     rewards: rewardsSchema.optional(),
     /** Never covers a monster: it goes into a new monster slot. */
     indomitable: z.boolean().optional(),
-    /** An event that becomes an item: the item is eternal (Golden Idol). */
+    /**
+     * An event that becomes an item (Golden Idol), or a monster that does when it dies (as Balrog): the item is eternal.
+     * Eternal means nothing else for a monster in a slot.
+     */
     ...eternal,
   })
   .strict()
@@ -317,13 +320,15 @@ const monsterCardSchema = baseCardSchema
     const event = card.subtype === "gevent" || card.subtype === "bevent";
     if (card.indomitable && !attackable)
       ctx.addIssue({ code: "custom", path: ["indomitable"], message: "Only a monster that can be attacked can be indomitable: an event or a curse doesn't stay in a monster slot." });
-    if (card.eternal && !(event && becomesItem(card.effectOutcome)))
+    if (card.eternal && !((event || attackable) && becomesItem(card.effectOutcome)))
       ctx.addIssue({
         code: "custom",
         path: ["eternal"],
         message: event
           ? "An event can be eternal only if it becomes an item (\"When this enters play, it becomes an item. …\" or \"This becomes an item with …\")."
-          : `Only an event that becomes an item can be eternal, not ${card.subtype === "curse" ? "a curse" : "a monster that can be attacked"}.`,
+          : attackable
+            ? "A monster can be eternal only if it becomes an item (\"When this dies, it becomes an item with …\"): eternal is about that item."
+            : "A curse can't be eternal: only a monster or an event that becomes an item can.",
       });
     const s = card.stats;
     if (attackable && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
@@ -396,7 +401,7 @@ const MISSING_FIELD: Partial<Record<string, (type: CustomCardType, types: string
       ? "An eternal card is eternal by its type: remove \"eternal\"."
       : type === "character"
         ? "A character is never eternal: remove \"eternal\". Its starting item, an eternal card, is eternal by its type."
-        : "Only a treasure, a loot card or an event that becomes an item can be eternal.",
+        : "Only a treasure, a loot card, or a monster or event that becomes an item can be eternal.",
   trinket: () => "Only a loot card can be a trinket.",
   indomitable: () => "Only a monster can be indomitable: it never covers another monster.",
   subtype: (type, types) => `${A_CARD[type]} has no subtype: only ${types} have one.`,

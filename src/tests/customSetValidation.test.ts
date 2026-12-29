@@ -181,4 +181,48 @@ describe("Custom card tags in a game", () => {
     expect(game.encounters._slots.length).toBe(slots + 1);
     expect(game.monsters.some((m) => m.card === gorm)).toBe(true);
   });
+
+  it("plays an eternal monster that becomes an item when it dies, and counts a guppy character for the Soul of Guppy", async () => {
+    const result = validateCustomSet(manifest([
+      card("peep", {
+        type: "monster", subtype: "boss", eternal: true, stats: { healthPoints: 1, attackPoints: 1, evasionPoints: 5 }, rewards: { loot: 1 },
+        effectOutcome: ["When this dies, it becomes an item with \"+1 [HP] \" and loses all other abilities. The active player gains this."],
+      }),
+      card("fishy", { type: "character", guppy: true, effectOutcome: ["[Tap Effect] Loot 1."], stats: { healthPoints: 2, attackPoints: 1 } }),
+      card("fin", { type: "treasure", subtype: "ptreasure", guppy: true, effectOutcome: ["+1 [ATK]"] }),
+    ]));
+    if (!result.success) throw new Error(JSON.stringify(result.issues));
+    const { game, player1: p1, player2 } = await setupTestGame({
+      characters: ["b2-isaac", "b2-lilith"], monsters: ["b2-fly", "b2-fatty"], monsterDeck: ["b2-red_host", "b2-pooter", "b2-gurdy"], playerCount: 2,
+    });
+    game.resetStack();
+    game.resetCallbacks();
+    const drain = async () => { for (let i = 0; i < 30 && !game.stack.isEmpty(); i++) await game.actions.resolveStack(); };
+    const make = <T extends Card>(id: string): T => {
+      const json = result.cards.find((c) => c.slug === `custom-abc123-${id}`)!;
+      const c = game.cardHandler.copyCard(createCardFromJson(-1, -1, json)) as T;
+      game.cardHandler.ensureEffectsAttached(c);
+      return c;
+    };
+
+    // Killed, it becomes an item of the active player, and the item is eternal.
+    const peep = make<MonsterCard>("peep");
+    game.encounters.forceSetMonsterAtSlot(0, peep);
+    await drain();
+    const mob = game.monsters.find((m) => m.card === peep)!;
+    game.entityHandler.kill(p1, mob, { card: peep, visualEffectBox: null } as never);
+    await drain();
+    const item = p1.inPlay.find((c) => c.name === "Custom peep");
+    expect(item).toBeDefined();
+    expect(item!.eternal).toBe(true);
+
+    // A guppy character and one guppy item make two: the Soul of Guppy.
+    const p2 = player2!;
+    const soulOfGuppy = () => p2.souls.some((c) => c.slug === "b2-soul_of_guppy");
+    p2.character = make<ItemCard>("fishy") as never;
+    expect(soulOfGuppy()).toBe(false);
+    game.cardHandler.addInPlay(p2, make<ItemCard>("fin"));
+    await drain();
+    expect(soulOfGuppy()).toBe(true);
+  });
 });

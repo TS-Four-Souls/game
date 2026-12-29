@@ -72,8 +72,9 @@ images/<cardId>/<lang>.png        # at least en
       },
       "eternalCard": "custom-a1b2c3-...", // characters only
       "count": 1,                         // default count in its deck
-      // tags: "guppy" (character, eternal, treasure, loot), "trinket" (loot), "eternal" (treasure, a
-      // trinket or a loot card that becomes an item, an event that becomes an item), "indomitable"
+      // tags: "guppy" (character, eternal, treasure, loot; a guppy character counts for the Soul of
+      // Guppy), "trinket" (loot), "eternal" (treasure, a trinket or a loot card that becomes an item,
+      // an event that becomes an item, a monster that becomes an item when it dies), "indomitable"
       // (a monster that can be attacked). "Ambush" is an ability line; such a loot card has the stats
       // and rewards of the monster it becomes.
     }
@@ -629,10 +630,12 @@ maker (M7) will use for abilities.
   The page is in English (no translation keys yet).
 - Tags, per kind of card, each with what it does: Trinket (loot: the abilities are then a trinket's),
   Ambush (loot: adds or takes away the "Ambush" ability), Guppy (item, loot), Eternal (item, loot,
-  event) and Indomitable (monster). Trinket and Ambush exclude each other, and the page says when
+  monster, event) and Indomitable (monster). Trinket and Ambush exclude each other, and the page says when
   Eternal doesn't fit the card (`customCards.ts` refuses it the same way). The tags are checked in a
   game in `src/tests/customSetValidation.test.ts`: an ambush loot card becomes a monster with its stats,
-  an eternal treasure or event item is eternal, an indomitable monster takes a new slot.
+  an eternal treasure or event item is eternal, an indomitable monster takes a new slot, an eternal
+  monster that becomes an item when it dies gives an eternal item, a guppy character counts for the
+  Soul of Guppy.
 - `src/tests/effectEditor.test.ts`: every leaf, lasting ability, trigger and cost, the logic, the
   rebuilt cards' trees, and the 1073 official abilities the coverage builds read back as written.
   Suggestions are tested for each form. Random walks that insert only what fits always give a valid

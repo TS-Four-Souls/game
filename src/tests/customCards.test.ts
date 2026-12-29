@@ -130,7 +130,7 @@ describe("Custom set manifest", () => {
       }]);
   });
 
-  it("tags eternal a treasure, a trinket, or a loot card or an event that becomes an item", () => {
+  it("tags eternal a treasure, a trinket, or a loot card, monster or event that becomes an item", () => {
     const ok = (card: Record<string, unknown>) => expect(validateCustomSetManifest(set([card])).success).toBe(true);
     ok(loot("sack", { type: "treasure", subtype: "paidtreasure", eternal: true, effectOutcome: ["[Tap Effect] Loot 1."] })); // Keeper's Sack
     ok(loot("tick", { trinket: true, eternal: true, effectOutcome: ["+1 [ATK]"] })); // Tick
@@ -142,12 +142,14 @@ describe("Custom set manifest", () => {
       .toMatchObject({ cardId: "ev", path: "eternal", message: expect.stringContaining("An event can be eternal only if it becomes an item") });
     const stats = { healthPoints: 3, attackPoints: 1, evasionPoints: 3 };
     expect(issues(set([loot("fly", { type: "monster", subtype: "bmonster", eternal: true, stats })]))[0])
-      .toMatchObject({ cardId: "fly", path: "eternal", message: "Only an event that becomes an item can be eternal, not a monster that can be attacked." });
+      .toMatchObject({ cardId: "fly", path: "eternal", message: "A monster can be eternal only if it becomes an item (\"When this dies, it becomes an item with …\"): eternal is about that item." });
+    // A monster that becomes an item when it dies (as Peeper): the item is eternal.
+    ok(loot("peep", { type: "monster", subtype: "boss", eternal: true, stats, rewards: { coin: 3 }, effectOutcome: ["When this dies, it becomes an item with \"+1 [HP] \" and loses all other abilities. The active player gains this."] }));
     expect(issues(set([loot("c", { type: "monster", subtype: "curse", eternal: true })]))[0])
-      .toMatchObject({ cardId: "c", path: "eternal", message: "Only an event that becomes an item can be eternal, not a curse." });
+      .toMatchObject({ cardId: "c", path: "eternal", message: "A curse can't be eternal: only a monster or an event that becomes an item can." });
     // On a card type without the tag: at the tag, with why.
     expect(issues(set([loot("r", { type: "room", eternal: true })]))).toEqual([
-      { cardId: "r", path: "eternal", message: "Only a treasure, a loot card or an event that becomes an item can be eternal." },
+      { cardId: "r", path: "eternal", message: "Only a treasure, a loot card, or a monster or event that becomes an item can be eternal." },
     ]);
     expect(issues(set([loot("relic", { type: "eternal", eternal: true })]))).toEqual([
       { cardId: "relic", path: "eternal", message: "An eternal card is eternal by its type: remove \"eternal\"." },
