@@ -8,7 +8,8 @@ import type { RunResult } from "./effectAuditWorld";
 import { Game } from "@/models/game";
 import { GameParameters } from "@/models/gameParameters";
 import { syncEffectParser } from "@/models/effects/parsing/effectParser";
-import { extractCaseLabels, instantiate } from "./effectAudit";
+import { catalogueLabels, instantiate } from "./effectAudit";
+import { AUDITED_IN } from "./effectCatalogue";
 
 interface AuditRow { fn: string; label: string; line: number; text: string; runs: Record<string, RunResult> }
 
@@ -37,6 +38,15 @@ const KIND_OVERRIDES: Record<string, "static" | "action"> = {
     "x [hp]": "static",
 };
 
+/**
+ * Where a lasting ability works, when the audit can't see it: the audit's item and room have no stats, so they can't be
+ * attacked. Checked by the catalogue test with cards that have them.
+ */
+const WORKS_OVERRIDES: Record<string, string> = {
+    "this item can be attacked": "ps",
+    "this room can be attacked": "os",
+};
+
 const ok = (m: RunResult | undefined): boolean =>
     m !== undefined && m.parsed && !m.noTargets && !m.timeout && m.error === undefined && m.ran === true && (m.changed === true || m.returned === true);
 
@@ -51,12 +61,21 @@ function isStatic(label: string, runs: Record<string, RunResult>, uses: Use[]): 
     const persistent = Object.entries(runs).some(([key, r]) => key !== "monster/rolled" && !key.startsWith("room/") && r.persistent);
     const wholePassive = uses.some(u => u.whole && u.kind === "passive");
     const activated = uses.some(u => ["tap", "paid", "loot"].includes(u.kind));
+    // A whole passive ability that says when it acts ("each time a player gains a soul, they skip their next turn"):
+    // what it does may last a turn, the ability lasts while its card is in play.
+    if (wholePassive && !activated && /^(when |each time |every other time |at the start |at the end |the first time )/.test(label)) return true;
     return (persistent || wholePassive) && !activated && !/\btill\b|\bthis turn\b|\bnext\b/.test(label);
 }
 
-/** The variants of effectAuditWorld and the letter of where they run: "o" is a room ("p" for referents and statics). */
-const FAMILIES = { item: "p", loot: "l", event: "e", monster: "m", room: "o" } as const;
-const REFERENT_VARIANTS = { "item+player": ["p", "p"], "item+monster": ["p", "m"], "item+dice": ["p", "d"], "monster+player": ["m", "p"] } as const;
+/**
+ * The variants of effectAuditWorld and the letter of where they run: "o" is a room, "t" a trinket (run only where the
+ * item didn't work: "p" works for both), "p" for referents and statics.
+ */
+const FAMILIES = { item: "p", loot: "l", event: "e", monster: "m", room: "o", trinket: "t" } as const;
+/** Referents: a player, a monster, a dice roll, the ¢ being gained ("c"), the damage being dealt ("i", an instance). */
+const REFERENT_VARIANTS = { "item+player": ["p", "p"], "item+monster": ["p", "m"], "item+dice": ["p", "d"], "monster+player": ["m", "p"], "item+coins": ["p", "c"], "item+damage": ["p", "i"] } as const;
+/** The ¢ or the damage given as a number: only a text about it uses it ("gain double…", "add 1 to that instance of damage"). */
+const ABOUT_REFERENT: Partial<Record<string, RegExp>> = { c: /¢/, i: /\bdamage\b/ };
 
 /* Numbers */
 
@@ -124,7 +143,7 @@ export function generate(usage: Record<string, Use[]>, audit: AuditRow[], file =
     const game = new Game("catalogue-generate", new GameParameters(() => {}));
     const parsesAsPassive = (label: string): boolean => {
         try {
-            return syncEffectParser(instantiate(label), game) !== null;
+            return syncEffectParser(AUDITED_IN[label] ?? instantiate(label), game) !== null;
         } catch {
             return false;
         }
@@ -135,7 +154,7 @@ export function generate(usage: Record<string, Use[]>, audit: AuditRow[], file =
     const excluded: [string, string][] = [];
     let dropped = 0;
     const seenLabels = new Set<string>();
-    for (const c of extractCaseLabels()) {
+    for (const c of catalogueLabels()) {
         if (seenLabels.has(c.label)) continue; // a text matched by two branches: the first wins
         seenLabels.add(c.label);
         const reason = EXCLUDED[c.label] ?? (NAMES_A_CARD.test(c.label) ? "names an official card" : undefined);
@@ -157,11 +176,12 @@ export function generate(usage: Record<string, Use[]>, audit: AuditRow[], file =
         for (const [variant, [f, r]] of Object.entries(REFERENT_VARIANTS)) {
             const withRef = runs[`${variant}/resolve`];
             const alone = runs[`${f === "p" ? "item" : "monster"}/resolve`];
-            if (!ok(withRef)) continue;
+            if (!ok(withRef) || !(ABOUT_REFERENT[r]?.test(c.label) ?? true)) continue;
             if (!ok(alone)) needs.push(f + r);
             // The referent was taken as one of its targets instead of being chosen (fewer choices than alone).
             else if ((withRef!.prompts ?? 0) < (alone!.prompts ?? 0)) presetBy.add(r);
         }
+        if (WORKS_OVERRIDES[c.label]) works.splice(0, works.length, ...WORKS_OVERRIDES[c.label]!.split(" "));
         let kind = isStatic(c.label, runs, uses) ? "static" : "action";
         // A passive ability is parsed by syncEffectParser alone: a lasting ability it doesn't read can't be one.
         if (kind === "static" && !parsesAsPassive(c.label)) { excluded.push([c.label, "a lasting ability read only inside another ability"]); continue; }

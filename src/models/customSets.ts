@@ -50,6 +50,8 @@ export function customCardToEngineJson(setId: string, card: CustomCard): Generic
         subtype: card.subtype,
         ...(card.guppy ? { guppy: true as const } : {}),
         ...(card.rewards !== undefined ? { rewards: { ...card.rewards } } : {}),
+        // "This item can be attacked." (customCards.ts): attacked with these stats (roomEffects.canBeAttackedEffect).
+        ...(card.stats !== undefined ? { stats: { ...card.stats } } : {}),
       } as GenericCardType;
     case "loot":
       return {
@@ -68,7 +70,14 @@ export function customCardToEngineJson(setId: string, card: CustomCard): Generic
         ...(card.indomitable ? { indomitable: true as const } : {}),
       } as GenericCardType;
     case "room":
-      return { ...common, type: CardType.Room, guppy: false };
+      return {
+        ...common,
+        type: CardType.Room,
+        guppy: false,
+        // "This room can be attacked." (customCards.ts): attacked with these stats, giving these rewards.
+        ...(card.stats !== undefined ? { stats: { ...card.stats } } : {}),
+        ...(card.rewards !== undefined ? { rewards: { ...card.rewards } } : {}),
+      } as GenericCardType;
   }
 }
 

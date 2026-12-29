@@ -31,6 +31,47 @@ export function extractCaseLabels(path = "src/models/effects/parsing/effectParse
     return labels;
 }
 
+/** The decks a player looks at, shuffles or searches (`isDeckType`; character, eternal and bonus soul decks aren't played from). */
+const DECKS = ["loot", "treasure", "monster"] as const;
+
+/**
+ * Texts the parser reads by how they start or with a regular expression, not as a `case` label: written as the labels
+ * are (lowercase, numbers as x, no final period unless the regular expression needs one), one per value a word can take
+ * (a deck, a slot, a stat). The effect catalogue audits them as it does the labels (CUSTOM_CARDS_PLAN.md §4.1).
+ */
+export const PATTERN_LABELS: readonly string[] = [
+    // parseVariableDeckNameEffect: the monster or shop slots (expandSlotsEffect expands the monster slots for any other word).
+    "expand monster slots by x",
+    "expand shop slots by x",
+    ...DECKS.flatMap(deck => [
+        `look at the top card of the ${deck} deck. you may put it on the bottom.`,
+        `look at the top x cards of the ${deck} deck. put x on top and the rest on the bottom.`,
+        `look at the top x cards of the ${deck} deck. put them back in any order`,
+        `look at the top x cards of the ${deck} deck. you may put them back in any order`,
+        `shuffle the ${deck} deck.`,
+    ]),
+    // parseStartWithKeyExpressionEffect, "kill ...": a monster, a player, or either (decideEntitySelector).
+    "kill a monster",
+    "kill a player",
+    "kill a player or monster",
+    // parseTriggeredEffect: lasting abilities read with their numbers (monsterEffects.ts).
+    "this takes no combat damage on attack rolls of x",
+    "this takes no combat damage on attack rolls of x or x",
+    "you take no combat damage on attack rolls of x",
+    "you take no combat damage on attack rolls of x or x",
+    ...["while this is at x [hp] , it has ", "while this is at x [hp] or less, it has "].flatMap(start =>
+        ["+", "-"].flatMap(sign => ["[atk]", "[dc]"].map(stat => `${start}${sign}x ${stat}`))),
+    "combat damage this deals is doubled on attack rolls of x",
+    "combat damage this deals is increased by x on attack rolls of x",
+    // parseTheActivePlayerSyncEffect then parseRollEffect: the only result read with two faces ("1 or 6:").
+    "the active player rolls-\nx or x: put this on top of the monster deck.",
+];
+
+/** The parser texts the effect catalogue is made of: the `case` labels, then PATTERN_LABELS (line 0). */
+export function catalogueLabels(): CaseLabel[] {
+    return [...extractCaseLabels(), ...PATTERN_LABELS.map(label => ({ fn: "pattern", label, line: 0 }))];
+}
+
 /** Replaces each masked number ("x" standing alone, or before an ordinal suffix) by a sample value. */
 export function instantiate(label: string, values: number[] = [1, 2, 3, 4, 5, 6]): string {
     let i = 0;

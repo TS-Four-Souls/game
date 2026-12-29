@@ -11,7 +11,7 @@
 import { EffectData, ItemCard, LootCard, MonsterCard, RoomCard, type TargetsSelector } from "@/models/cards";
 import { effectParser, type ParsedEffect } from "@/models/effects/parsing/effectParser";
 import { addPassiveEffectToStack } from "@/models/effects/passiveEffect";
-import { EffectOnStack, LootCardEffect, type StackElement } from "@/models/stackElement";
+import { AttackRollData, EffectOnStack, LootCardEffect, type StackElement } from "@/models/stackElement";
 import { isChooseOneOptions } from "@/models/targetSelector";
 import type { Game } from "@/models/game";
 import { Entity } from "@/models/entities/entity";
@@ -109,10 +109,15 @@ export function selectorKeys(selectors: readonly TargetsSelector[]): string[] {
     return selectors.map(s => `${(s.description as { key?: string })?.key ?? "?"}[${s.min}..${s.max}]`);
 }
 
-/** Rolls a dice for `player` and resolves the "dice will roll" step, if any: the roll itself is on top of the stack. */
-async function putRollOnStack(world: World, player: Player): Promise<unknown> {
+/**
+ * Rolls a dice for `player` and resolves the "dice will roll" step, if any: the roll itself is on top of the stack.
+ * @param attack an attack roll against the first monster (for "add up to 2 to an attack roll").
+ * @param willRoll keep the "dice will roll" step on top ("before a dice is rolled, choose a number").
+ */
+async function putRollOnStack(world: World, player: Player, attack = false, willRoll = false): Promise<unknown> {
     const { game } = world;
-    game.rollDice(player, world.source);
+    game.rollDice(player, attack ? new AttackRollData(0, 1, 0, 1, 3, game.monsters[0]!) : world.source);
+    if (willRoll) return game.stack.elements.at(-1);
     const top = game.stack.elements.at(-1);
     if (top && top.constructor.name === "DiceWillRoll") await game.actions.resolveStack();
     return game.stack.elements.at(-1);
@@ -145,7 +150,8 @@ export async function prepare(world: World, keys: string[], text = ""): Promise<
     if (has("selector.lootCardOnStack") || has("selector.itemOrLootAbility") || has("selector.cardInPlayOrLoot")) {
         const loot = (obtain(game, "b2-a_penny") ?? game.decks.loot.draw()) as LootCard;
         game.cardHandler.ensureEffectsAttached(loot);
-        game.addToStack(new LootCardEffect(p2, loot, []));
+        // "... being played that targets an item or dice roll you control": it targets one of p1's items.
+        game.addToStack(new LootCardEffect(p2, loot, /targets an item or dice roll you control/.test(text) ? [p1.inPlay[0]] : []));
     }
     if (has("selector.itemAbility") || has("selector.triggeredAbility")) {
         const item = p2.inPlay.find(i => !i.eternal) ?? p2.inPlay[0]!;
@@ -155,8 +161,24 @@ export async function prepare(world: World, keys: string[], text = ""): Promise<
     // Something to heal: the monsters are hurt, as p1 is ("this heals 2 [hp]" changes nothing at full health).
     if (/\bheals?\b/.test(text))
         for (const monster of game.monsters) if (monster && monster.healthPoints > 1) monster.setCurrentHealthPoints(monster.healthPoints - 1);
+    // Something the text checks happened this turn: a loot card played, combat damage dealt by the monster.
+    if (/played a loot card this turn/.test(text)) {
+        const loot = game.decks.loot.draw() as LootCard;
+        game.currentPlayer.cardsPlayedThisTurn.push(loot);
+    }
+    if (/dealt combat damage to a player this turn/.test(text) && game.monsters[0]) {
+        game.entityHandler.dealDamage(game.monsters[0], p2, { card: game.monsters[0].card, visualEffectBox: undefined }, 1);
+        await game.resolveEntireStack();
+    }
+    // "Put a counter on it of a type already on it": each card in play has one (characters, items, souls, monsters).
+    if (/of a type already on it/.test(text)) {
+        for (const player of game.players) for (const card of [player.character, ...player.inPlay, ...player.souls]) game.cardHandler.addToCounter(p1, card, "normal", 1);
+        for (const monster of game.monsters) if (monster) game.cardHandler.addToCounter(p1, monster.card, "normal", 1);
+    }
     if (has("selector.diceRoll"))
-        await putRollOnStack(world, p2);
+        await putRollOnStack(world, p2, /(?<!non-)\battack roll\b/.test(text));
+    if (has("selector.diceWillRoll"))
+        await putRollOnStack(world, p1, false, true);
 }
 
 /** Chooses the first (or last) valid targets for the selectors, or null if one has too few options. */
@@ -215,13 +237,15 @@ async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout">
  * Where the ability comes from, and what a trigger gives it.
  * - source "item": an item p1 controls (issuer p1); "monster": a monster in a slot (issuer: the monster); "event": an
  *   event card resolving (issuer: the active player p1); "loot": a loot card p1 plays; "room": a room in play (issuer:
- *   the active player p1).
- * - referent: the target a trigger gives the ability ("they", "it", "that player", "that roll").
+ *   the active player p1); "trinket": a loot card p1 has in play (issuer p1).
+ * - referent: the target a trigger gives the ability ("they", "it", "that player", "that roll"); "coins": the ¢ being
+ *   gained ("the first time you would gain ¢", given as [n]); "damage": the damage being dealt ("each time you would
+ *   deal damage", [n]).
  */
 export interface Variant {
     name: string;
-    source: "item" | "monster" | "event" | "loot" | "room";
-    referent?: "player" | "monster" | "dice";
+    source: "item" | "monster" | "event" | "loot" | "room" | "trinket";
+    referent?: "player" | "monster" | "dice" | "coins" | "damage";
 }
 
 export const VARIANTS: Variant[] = [
@@ -234,6 +258,10 @@ export const VARIANTS: Variant[] = [
     { name: "event", source: "event" },
     { name: "loot", source: "loot" },
     { name: "room", source: "room" },
+    // Added later: only run where the item didn't work (scripts/effectCatalogue.ts, `runVariant`).
+    { name: "trinket", source: "trinket" },
+    { name: "item+coins", source: "item", referent: "coins" },
+    { name: "item+damage", source: "item", referent: "damage" },
 ];
 
 function sourceOf(world: World, variant: Variant): { card: ItemCard | MonsterCard | LootCard | RoomCard; issuer: () => any } {
@@ -261,7 +289,37 @@ function sourceOf(world: World, variant: Variant): { card: ItemCard | MonsterCar
             if (room.counters.getIfDefined("normal") === undefined) game.cardHandler.addToCounter(p1, room, "normal", 3);
             return { card: room, issuer: () => game.currentPlayer };
         }
+        case "trinket": {
+            // A loot card that stays in play, with counters on it as the item source has.
+            const trinket = (obtain(game, "b2-cains_eye") ?? game.decks.loot.getCard((c: LootCard) => c.trinket)) as LootCard;
+            game.cardHandler.ensureEffectsAttached(trinket);
+            game.cardHandler.addInPlay(p1, trinket as never);
+            game.cardHandler.addToCounter(p1, trinket, "normal", 3);
+            return { card: trinket, issuer: () => p1 };
+        }
     }
+}
+
+/** What the text says is on or about its card: counters of a type ("spider counters on this"), a monster under it, a played loot card. */
+function prepareSource(world: World, card: ItemCard | MonsterCard | LootCard | RoomCard, text: string): void {
+    const { game, p1 } = world;
+    const type = /number of (\w+) counters on this/.exec(text)?.[1];
+    if (type) game.cardHandler.addToCounter(p1, card, type as never, 3);
+    if (/from under this/.test(text)) {
+        const monster = game.decks.monster.getCard((c: MonsterCard) => !c.isEvent && !c.indomitable) as MonsterCard;
+        card.tags.underThis = [...(card.tags.underThis ?? []), monster];
+    }
+    // "Return this to the hand of the player who played it": a loot card that was played is in the discard.
+    if (/return this to the hand of the player who played it/.test(text) && card instanceof LootCard)
+        game.decks.loot.addDiscardTop(card);
+    // "Then, if there are 6+ counters on it, it dies": counters were put on it just before (Exposito).
+    if (/\+ counters on it\b/.test(text)) game.cardHandler.addToCounter(p1, card, "normal", 3);
+    // "This becomes a soul" on an item: after it was destroyed ("Destroy this: roll-", "Destroy this. If you do, roll-").
+    if (/^this becomes a soul\b/.test(text) && (card instanceof ItemCard || (card instanceof LootCard && card.trinket)))
+        game.cardHandler.destroyCardsOrSouls([card]);
+    // An event resolves in the slot it was revealed in (Encounters.createEventEffect): "put this in the monster deck".
+    if (/\bput this in the monster deck\b/.test(text) && card instanceof MonsterCard && card.isEvent)
+        game.encounters.slots[0]!.push(card);
 }
 
 async function referentOf(world: World, variant: Variant): Promise<unknown[]> {
@@ -271,6 +329,8 @@ async function referentOf(world: World, variant: Variant): Promise<unknown[]> {
         case "player": return [p2];
         case "monster": return [game.monsters[1] ?? game.monsters[0]];
         case "dice": return [await putRollOnStack(world, p2)];
+        case "coins": return [[3]];
+        case "damage": return [[1]];
     }
 }
 
@@ -291,6 +351,7 @@ export async function runEffect(text: string, mode: Mode, prepareKeys?: string[]
     const result: RunResult = { parsed: true, selectors };
     await prepare(world, prepareKeys ?? selectors, text);
     const { card: source, issuer } = sourceOf(world, variant);
+    prepareSource(world, source, text);
     let targets: unknown[] = await referentOf(world, variant);
     if (mode === "select") {
         const chosen = chooseTargets(parsed.targetSelectors, p1, source as ItemCard, pick);
@@ -331,8 +392,17 @@ export async function runEffect(text: string, mode: Mode, prepareKeys?: string[]
             await game.actions.resolveStack();
         }
     })();
+    // "Before a dice is rolled, choose a number": the dice then rolls, showing the number chosen (the first, or the last).
+    const rollsAfter = (prepareKeys ?? selectors).some(k => k.startsWith("selector.diceWillRoll"));
+    const after = (async () => {
+        await run;
+        if (!rollsAfter) return;
+        const face = pick === "last" && mode === "select" ? 6 : 1;
+        game.random = () => (face - 0.5) / 6;
+        await game.resolveEntireStack();
+    })();
     try {
-        const r = await withTimeout(run, 3000);
+        const r = await withTimeout(after, 3000);
         if (r === "timeout") return { ...result, ran, timeout: true, prompts };
     } catch (e) {
         return { ...result, ran, returned, prompts, error: (e as Error).message.slice(0, 200) };

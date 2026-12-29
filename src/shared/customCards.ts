@@ -173,6 +173,21 @@ const baseCardSchema = z.object({
 
 const guppy = { guppy: z.boolean().optional() };
 
+/**
+ * "This item can be attacked." / "This room can be attacked." (effectCatalogue.ts, CAN_BE_ATTACKED): the card is
+ * attacked as a monster is, with its HP, attack and evasion, and gives its rewards. It has stats only then.
+ */
+function attackableByAbility(what: "item" | "room") {
+  return (card: { effectOutcome: string[]; stats?: z.infer<typeof statsSchema> }, ctx: z.RefinementCtx): void => {
+    const attackable = card.effectOutcome.some((line) => line.trim().toLowerCase().replace(/\s*\.$/, "") === `this ${what} can be attacked`);
+    const s = card.stats;
+    if (attackable && (s?.healthPoints === undefined || s.attackPoints === undefined || s.evasionPoints === undefined))
+      ctx.addIssue({ code: "custom", path: ["stats"], message: `"This ${what} can be attacked." needs HP, attack and evasion.` });
+    if (!attackable && s !== undefined)
+      ctx.addIssue({ code: "custom", path: ["stats"], message: `Only a ${what} that can be attacked has stats.` });
+  };
+}
+
 const characterCardSchema = baseCardSchema
   .extend({
     type: z.literal("character"),
@@ -190,9 +205,11 @@ const treasureCardSchema = baseCardSchema
     type: z.literal("treasure"),
     subtype: z.enum(["ptreasure", "atreasure", "paidtreasure", "otreasure", "streasure"]),
     ...guppy,
+    stats: statsSchema.optional(),
     rewards: rewardsSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(attackableByAbility("item"));
 
 const lootCardSchema = baseCardSchema
   .extend({ type: z.literal("loot"), ...guppy, trinket: z.boolean().optional() })
@@ -218,7 +235,10 @@ const monsterCardSchema = baseCardSchema
       ctx.addIssue({ code: "custom", path: ["stats"], message: "Only attackable monsters have stats." });
   });
 
-const roomCardSchema = baseCardSchema.extend({ type: z.literal("room") }).strict();
+const roomCardSchema = baseCardSchema
+  .extend({ type: z.literal("room"), stats: statsSchema.optional(), rewards: rewardsSchema.optional() })
+  .strict()
+  .superRefine(attackableByAbility("room"));
 
 /** Every type except bonus souls, whose rules are too specific for custom cards. */
 export const customCardSchema = z.discriminatedUnion("type", [

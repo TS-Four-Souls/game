@@ -19,7 +19,8 @@ import { Game } from "@/models/game";
 import { GameParameters } from "@/models/gameParameters";
 import { NumberRobustString } from "@/models/effects/parsing/numberRobustString";
 import type { GenericCardType } from "@/types/cardTypes";
-import { extractCaseLabels, instantiate } from "./effectAudit";
+import type { RunResult } from "./effectAuditWorld";
+import { catalogueLabels, instantiate, PATTERN_LABELS } from "./effectAudit";
 
 /* Official usage */
 
@@ -69,7 +70,9 @@ function isStandaloneX(s: string, i: number): boolean {
 }
 
 export function officialUsage(): Record<string, Use[]> {
-    const labels = new Set(extractCaseLabels().map(c => c.label));
+    const labels = new Set(catalogueLabels().map(c => c.label));
+    // A text read with a regular expression isn't seen through `normalizedMasked`: found in the ability's text instead.
+    const patterns = PATTERN_LABELS.map(label => [label, normalizeMasked(label)] as const);
     const game = new Game("catalogue-usage", new GameParameters(() => {}));
     const seen: { nm: string; raw: string; masked: string; numbers: number[] }[] = [];
     const proto = NumberRobustString.prototype as unknown as Record<string, unknown>;
@@ -101,6 +104,13 @@ export function officialUsage(): Record<string, Use[]> {
             const kind = abilityKind(json, text);
             const body = new NumberRobustString(prepare(text, kind)).normalizedMasked;
             const done = new Set<string>();
+            for (const [label, masked] of patterns) {
+                const i = body.indexOf(masked);
+                const after = body.slice(i + masked.length);
+                if (i < 0 || !(i === 0 || /[\s,.:-]$/.test(body.slice(0, i))) || !(after === "" || /^[.,\n]/.test(after))) continue;
+                done.add(label);
+                (usage[label] ??= []).push({ slug: json.slug, type: json.type, subtype: (json as { subtype?: string }).subtype, kind, whole: masked === body, numbers: [], literal: [] });
+            }
             for (const s of seen) {
                 if (!labels.has(s.nm) || done.has(s.nm)) continue;
                 done.add(s.nm);
@@ -115,6 +125,11 @@ export function officialUsage(): Record<string, Use[]> {
     return usage;
 }
 
+/** As NumberRobustString's `normalizedMasked` (numberRobustString.ts): no "+" before a number, no final period. */
+function normalizeMasked(label: string): string {
+    return label.trim().replace(/(^|[^\w])\+*x/gu, "$1x").replace(/\s*[.?!,]+$/gu, "").trim();
+}
+
 /** The ability's text as the parser sees its effect: lowercased, without marker nor cost. */
 function prepare(text: string, kind: string): string {
     let s = text.replace(/^\[(tap|paid) effect\]\s*/i, "");
@@ -126,8 +141,34 @@ function prepare(text: string, kind: string): string {
 
 /* Audit */
 
+/**
+ * Texts audited inside the text they need, as official cards have them: "roll again" is a roll's result, "it" and "that
+ * loot card" are what the effect before them gave (effectCatalogue.ts, ONLY_AFTER and ONLY_RESULT).
+ */
+export const AUDITED_IN: Record<string, string> = {
+    "roll again": "roll-\n1-3: roll again.\n4-6: gain 1¢.",
+    "recharge it": "flip an eternal item you control if able, then recharge it.",
+    "you must play that loot card if able. this doesn't use a loot play": "they give you a loot card. reveal it, then you must play that loot card if able. this doesn't use a loot play.",
+};
+
+/** Numbers to audit a text with, where the first ones (1, 2, 3…) make it do nothing (the active player holds 2 loot cards). */
+const AUDIT_NUMBERS: Record<string, number[]> = {
+    "if the active player has x or fewer loot cards in their hand, they take x damage": [3, 1],
+};
+
+/**
+ * Variants added after the first audits, run only where the item didn't work: a trinket for a text about "this" (a loot
+ * card in play: "return this to your hand"), the ¢ being gained or the damage being dealt for any text.
+ */
+function skipVariant(name: string, label: string, runs: Record<string, RunResult>, isOk: (r: RunResult) => boolean): boolean {
+    const itemWorks = (mode: string) => runs[`item/${mode}`] !== undefined && isOk(runs[`item/${mode}`]!);
+    if (name === "trinket") return !/\bthis\b/.test(label) || itemWorks("select") || itemWorks("resolve");
+    if (name === "item+coins" || name === "item+damage") return itemWorks("resolve");
+    return false;
+}
+
 /** Runs the text as the result of a roll the active player makes from a monster. */
-async function runRolled(text: string): Promise<unknown> {
+async function runRolled(text: string): Promise<RunResult> {
     const { runEffect, VARIANTS } = await import("./effectAuditWorld");
     const line = /[.)\-:]$/.test(text) ? text : `${text}.`;
     return runEffect(`the active player rolls-\n1-6: ${line}`, "resolve", undefined, VARIANTS.find(v => v.name === "monster")!);
@@ -185,22 +226,22 @@ async function addVariant(file: string, out: string, name: string): Promise<void
 }
 
 async function audit(file: string, filter?: string): Promise<void> {
-    const { runEffect, VARIANTS } = await import("./effectAuditWorld");
-    const labels = extractCaseLabels().filter(c => filter === undefined || c.label.includes(filter) || String(c.line) === filter);
+    const { runEffect, VARIANTS, isOk } = await import("./effectAuditWorld");
+    const labels = catalogueLabels().filter(c => filter === undefined || c.label.includes(filter) || String(c.line) === filter);
     const log = console.log;
     const out: unknown[] = [];
     let n = 0;
     for (const c of labels) {
-        const text = instantiate(c.label);
-        const runs: Record<string, unknown> = {};
+        const text = AUDITED_IN[c.label] ?? instantiate(c.label, AUDIT_NUMBERS[c.label]);
+        const runs: Record<string, RunResult> = {};
         console.log = () => {};
         try {
             const select = await runEffect(text, "select", undefined, VARIANTS[0]);
             const keys = select.selectors;
             for (const variant of VARIANTS)
-                await runVariant(text, keys, variant, runs, variant === VARIANTS[0] ? select : undefined);
+                if (!skipVariant(variant.name, c.label, runs, isOk)) await runVariant(text, keys, variant, runs, variant === VARIANTS[0] ? select : undefined);
             // A result of a roll the active player makes from a monster ("When this dies, the active player rolls-").
-            if (!text.includes("\n")) runs["monster/rolled"] = await runRolled(text);
+            if (!text.includes("\n") && !AUDITED_IN[c.label]) runs["monster/rolled"] = await runRolled(text);
         } finally {
             console.log = log;
         }

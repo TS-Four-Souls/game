@@ -13,7 +13,7 @@ Guiding principles
   discovered mid-game.
 - The base card pool stays shared and immutable. Custom cards are an overlay that belongs to one room.
 - Custom sets are **not stored** by the server beyond the lifetime of a room. To reload a game,
-  the players upload the same set again.
+  the players upload the same set again, or play without its images from the card JSON in the log.
 
 ---
 
@@ -22,7 +22,7 @@ Guiding principles
 | Topic | Decision |
 |---|---|
 | Upload flow | Upload the custom set first, then configure the game. The parameters screen lists the custom set as an extra source. |
-| Reloading a game | The players must upload the same custom set again. The server checks that it matches the log. |
+| Reloading a game | The players upload the same custom set again; the server checks that it matches the log. When a set is missing or doesn't match, the host may still load the game from the card JSON in the log, without the images (for debugging), or go back to the settings page. |
 | Languages | One language is enough, and it is treated as English (the fallback). Packs may also include more languages. Each extra language comes with **its own image and boxes**. |
 | Effects | New effects are built by combining the logic the engine already implements, in a structured editor. Free text is not accepted. |
 | Ability boxes | The card maker requires a box for every ability, and the player places them by hand. The tool never draws the card itself. |
@@ -160,11 +160,24 @@ from `data/cards`, and every lookup goes through it.
 
 ### 2.4 Logs and reload
 - The game log records `{ setId, name, hash }` for each custom set in use.
-- `LoadGame`: if the log references custom sets, the server asks for them. The game resumes only
-  once every uploaded hash matches.
+- `LoadGame`: if the log references custom sets, the server asks for them. The game resumes once
+  every set is uploaded and its hash matches, or once the host chooses to play without the
+  missing ones (below).
 - The log also stores the **full card JSON** (manifest without images). It is small, and it
   keeps bug reports and replays usable for debugging when no one has the set anymore. To resume
-  a game, the players must still re-upload the set, because the images are needed.
+  a game with its images, the players must still re-upload the set.
+- **Missing set on load.** A game must stay loadable without its custom sets, to debug a
+  reported game. When the log references a set that wasn't uploaded, or whose hash doesn't match,
+  `LoadGame` sends the host a choice: "This game uses custom cards, and some of them weren't found
+  (*set names*). Play without their images?"
+  - **Yes**: the game loads with the card JSON from the log. Those cards are shown without an
+    image: a placeholder with their name and text.
+  - **No**: the host goes back to the settings page, where they can upload the set and load again.
+
+  A set that was uploaded and matches still brings its images; the choice is only about the
+  missing ones. Only the host is asked: the other players see the result. The log of the
+  reloaded game keeps the same set references, so a later reload with the set brings the images
+  back.
 
 ---
 
@@ -293,33 +306,43 @@ interface EffectTemplate {
 `src/shared/effectCatalogueLeaves.ts` (generated, see §4.3). An ability is a tree:
 
 - **Ability**: ↷ (cost optional), $ (with a cost), loot play, event, static (a lasting ability on its
-  own), or trigger + effect. `CARD_ABILITIES` says what each kind of card may have: item ↷ $ static
-  trigger; trinket static trigger; loot play $; room $ static trigger; monster and curse static
-  trigger; event event.
-- **Effect**: a leaf; "you may" + effect; "choose one-" and its lines; a roll ("roll-", or "the active
-  player rolls-" on a monster) with 1 to 6 results; 2 to 4 effects joined by ", then" or ". "; "A. If
-  you do, B" or "You may A. Otherwise, B"; "choose a player / another player / a player or monster",
-  then the effect about them (", then …" or ". …"), or "Choose another player. They …" (the chosen
-  player does it).
-- **Leaves (636)**: 634 parser `case` labels, their numbers turned into slots, plus 2 hand-written
-  lasting abilities. 457 are effects, 179 lasting abilities. Each leaf has:
+  own), trigger + effect, or "[LVn Effect]" + a static or a trigger (from that level on).
+  `CARD_ABILITIES` says what each kind of card may have: item ↷ $ static trigger level; trinket static
+  trigger; loot play $; room $ static trigger; monster and curse static trigger; event event.
+- **Effect**: a leaf; "you may" + effect; "choose one-" and its lines; a roll ("roll-", "roll 2/3
+  times-", or "the active player rolls-" on a monster) with 1 to 6 results; 2 to 4 effects joined by
+  ", then", ". " or " and "; "A. If you do, B" or "You may A. Otherwise, B"; "choose a player /
+  another player / a player or monster", then the effect about them (", then …" or ". …"), or "Choose
+  another player. They …" (the chosen player does it). An option or a roll's result may be two
+  effects, the second itself two joined another way ("Take 2 damage. Search …, then shuffle …").
+- **Leaves (686)**: 651 parser `case` labels and 35 texts it reads by a pattern (`PATTERN_LABELS` in
+  `scripts/effectAudit.ts`: "expand monster slots by {0}", "shuffle the loot deck" and the other deck
+  texts, "kill a monster", "this takes no combat damage on attack rolls of {0}", "while this is at
+  {0} [hp] , it has +{1} [atk]"…), their numbers turned into slots. 487 are effects, 199 lasting
+  abilities. Each leaf has:
   - `works`: where it works on its own, as family + mode. Families: `p` a card a player controls,
-    `l` a loot card, `e` an event, `m` a monster in a slot, `o` a room (run from a room in play).
-    Modes: `s` targets chosen on activation, `r` chosen as it resolves, `a` a result of a roll the
-    active player makes from a monster.
-  - `needs`: what it needs from a trigger ("steal 1¢ from them": a player).
+    `l` a loot card, `e` an event, `m` a monster in a slot, `o` a room (run from a room in play),
+    `t` a trinket. Modes: `s` targets chosen on activation, `r` chosen as it resolves, `a` a result of
+    a roll the active player makes from a monster.
+  - `needs`: what it needs from a trigger ("steal 1¢ from them": a player; "gain double the number
+    of ¢ you would've gained": the ¢ being gained; "add 1 to that instance of damage": the damage).
   - the bounds of its numbers (from official cards, widened to sane defaults), a category for the
     maker's lists, and an official card that uses it.
-- **Triggers (54)** and **costs (11)**, hand-written from the parser's trigger and cost branches.
-  Each trigger has the cards it fits, what it gives its effect (a player, a monster, a dice roll),
-  and who "you" is ("at the start of each turn, ": the active player).
-- **29 parser texts are left out**, each with its reason (`LEFT_OUT`):
-  - 18 did nothing in the test games. They need a state the test game can't build: a damage
-    instance, a coin gain, "roll again"…
+- **Triggers (70)** and **costs (12)**, hand-written from the parser's trigger and cost branches.
+  Each trigger has the cards it fits, what it gives its effect (a player, a monster, a dice roll,
+  the ¢ being gained, the damage being dealt), and who "you" is ("at the start of each turn, ": the
+  active player; "when the attacking player misses an attack roll, ": the attacking player).
+- **11 parser texts are left out**, each with its reason (`LEFT_OUT`):
   - 6 name an official card, which a custom set can't rely on.
   - 3 are markers or an empty result.
   - 1 is a room's bookkeeping ("note each goal as players complete them").
-  - 1 is about a player no trigger gives.
+  - 1 is about a player no trigger gives ("the player who killed it kills another player").
+
+  The 18 texts that did nothing in the first test games now run there: the audit world builds what
+  they need (the damage being dealt, the ¢ being gained, an attack roll or a "dice will roll" step,
+  counters of a type, a monster under the card, a played loot card in the discard, a trinket, a
+  destroyed item, an event in its slot), or runs them inside the text official cards have them in
+  (`AUDITED_IN`: "Flip an eternal item you control if able, then recharge it.").
 
 `validateAbility(tree, kind)` lists what is wrong, with its place in the tree. The card maker shows
 these messages and only saves a valid tree. The rules are of two kinds.
@@ -331,7 +354,21 @@ these messages and only saves a valid tree. The rules are of two kinds.
   - The order in which `parseSplittedEffect` cuts a text (conditional, first ", then", first ". ",
     " and ", ","). So these are refused: a ", then" after a period, a roll or a choice that isn't
     last, and a sequence inside a sequence joined the same way.
-  - The "They …" form can't say "you" or "they" itself (the parser reads "they" as "you").
+  - "A and B" is read as "A if you do, B" once nothing else is left to cut at: each side is one
+    effect in one sentence.
+  - After a choice's "They …", "you" is written "they" ("They recharge an item they control."): the
+    parser reads each "they" as "you", so the text can't say "your" or "they" itself. After a
+    trigger's "they", the effect can't say "you", except "they may …" and "they must …" where the
+    parser reads them.
+  - Some leaves are about what came before them, as on the official cards they come from:
+    "recharge it" only right after "flip an eternal item you control if able, then"
+    (`ONLY_AFTER`); "roll again" only as a roll's result, never on every face (`ONLY_RESULT`); "if 3+
+    counters were removed" only after the cost "remove X or more counters from this"; "this becomes
+    a soul" on an item only once it is destroyed (`AFTER_DESTROY_THIS`).
+  - `validateCard(abilities, kind)` checks what abilities need from each other: a level ability needs
+    one that gives the card levels ("this levels up"); on a room or an item, an ability about being
+    attacked needs "This room can be attacked." ("This item …"). `customCards.ts` then requires the
+    card's HP, attack and evasion (and allows rewards), and refuses stats otherwise.
 - **It is realistic**:
   - "it", "them" and "that player" only once the text says who or what they are (a trigger, a
     choice; `REFERS_BACK`).
@@ -339,7 +376,8 @@ these messages and only saves a valid tree. The rules are of two kinds.
     "put this into discard" on a monster, event, curse or room.
   - A monster doesn't roll, answer "you may" or pick an option: the active player rolls.
   - No trigger inside a trigger; "Then, …" only after another effect.
-  - 2 leaves that the rules leave nowhere to go are not offered (`NOT_OFFERED`).
+  - Leaves that the rules leave nowhere to go would not be offered (`NOT_OFFERED`): none at the
+    moment.
 
 Engine bugs the catalogue found, now fixed:
 
@@ -352,6 +390,11 @@ Engine bugs the catalogue found, now fixed:
 - 4 triggered abilities parsed their effect for targets chosen on activation, which a trigger
   doesn't have: "each time this deals damage", "each time you take combat damage", "each time this
   takes combat damage", "when this is put into a monster slot".
+- "Each time a monster or player dies, …" made "you" the one who died. It is now the card's
+  controller (Strange Marble: "you may recharge an item").
+- "Roll X times-" put back `[undefined]` as the targets of an ability that had none, and only
+  QWOP's "times!-" counted as a roll for the ability boxes.
+- "Kill the player to your left/right" was read as "kill" + a chosen player; its own `case` reads it now.
 
 ### 4.2 Selection-mode audit (required)
 `effectParser` has a `selectionOnResolve` flag. Targets are picked either when the effect goes
@@ -434,7 +477,7 @@ No effect still breaks in a mode where it should work. The composite run gives t
   player's roll (about ten minutes). Then it writes `effectCatalogueLeaves.ts`
   (`scripts/effectCatalogueGenerate.ts`). Run it again when the parser changes: the catalogue test
   fails when a parser text is neither a leaf nor left out.
-- `src/tests/effectCatalogue.test.ts` (116 tests):
+- `src/tests/effectCatalogue.test.ts` (142 tests):
   - every leaf renders and parses where it says it works;
   - every trigger fires, on a player's card and on a monster where it fits, and gives its referent;
   - every "them" leaf runs after each kind of choice;
@@ -443,24 +486,31 @@ No effect still breaks in a mode where it should work. The composite run gives t
   - unit tests for each rule.
 - `bun scripts/effectCatalogueCoverage.ts [--list]` reads every official ability (bonus souls
   aside) back into a tree, validates it for its kind of card and compares the texts.
-  **927 of the 1103 official abilities (84%) can be built**, with the same text but for layout:
+  **1056 of the 1103 official abilities (95.7%) can be built**, with the same text but for layout
+  (96.6% of the 1093 without a typo):
 
   | Kind | Built |
   |---|---|
-  | item | 452 / 516 |
-  | loot | 192 / 202 |
-  | monster | 163 / 214 |
-  | room | 49 / 74 |
-  | event | 38 / 54 |
-  | trinket | 20 / 28 |
-  | curse | 13 / 15 |
+  | item | 501 / 516 |
+  | loot | 197 / 202 |
+  | monster | 205 / 214 |
+  | room | 68 / 74 |
+  | event | 44 / 54 |
+  | trinket | 26 / 28 |
+  | curse | 15 / 15 |
 
-  The other 176:
-  - 164 use wording no block reads: a card's own sentence, level abilities ("[LV1 Effect]"),
-    "expand monster slots" (not in the parser), roll faces such as "1 or 6".
-  - 10 are refused. The engine handles them for that one card: a room that can be attacked, an
-    event that stays in play, an item that becomes a soul from a roll…
-  - 2 differ only by a typo on the card.
+  The other 47 (each one is to be decided on its own, see the list given with M6):
+  - 10 differ by a typo or punctuation on the card ("expand monsters slots", "3. Loot 3", a missing
+    comma after the trigger, "A, B, then C"). They are counted apart (`WORDING_VARIANTS`).
+  - 9 name an official card (Cube of Meat, The Bloat, Pills!, Mom!…).
+  - 15 are a card's own construction: souls with abilities (Delirium), "this becomes an item with
+    "…"" (Pills, Balrog, Peeper…), events that become items (Golden Idol, Grubfather), a word in a
+    discarded card's name (Bomb Bum, Key Master, Spewer, Bobby Bomb), a loot card in a monster slot
+    (Greed Butt), Social Goals, Shopkeeper.
+  - 9 nest what the blocks don't: a delayed effect inside an effect (Murder, Plan C, Lemon Mishap),
+    "they" in a roll the active player makes from a room (Challenge Room), "the player who killed it"
+    (Conjoined Twin), "do all of the above" (I Am Error), "give this to another player and roll-"
+    (Football)…
 - To do with the card maker (M7): copy `effectCatalogue.ts` and `effectCatalogueLeaves.ts` to
   `front-astro/src/shared/`, as `customCards.ts` was. Effect text in other languages is M8.
 
@@ -568,7 +618,7 @@ Option A in detail:
 - Catalogue: render → parse round trip, selection-mode matrix (§4.2), coverage of official cards.
 - Engine: a game with custom loot, treasure, monster, character + eternal, room and bonus soul cards.
   Every custom card is tested through `testHelpers`, as official cards are.
-- Reload: save a log → reload with the same set (ok) / a different set (rejected) / no set (asked for).
+- Reload: save a log → reload with the same set (ok) / a different set or no set (the host is asked: yes loads from the log's JSON without images, no goes back to the settings page).
 - Network: upload, remove, a late joiner receives the catalogue and images, room cleanup frees memory.
 - Bots: fuzz games with random custom sets.
 
@@ -582,8 +632,8 @@ Option A in detail:
 | M2 ✅ | Card list per room | `GameParameters.cards` / `setCards`, remove global `CARDS`, tests still pass | M1 |
 | M3 ✅ | Validation | Conversion to engine JSON, dry-run parse in a throwaway game, box count, official names (§3.2) | M2 |
 | M4 ✅ | Upload flow | HTTP upload, socket messages, room service, image relay, lobby panel, catalogue viewer, `custom-set` tool (§2.3) | M2, M3 |
-| M5 | Reload | Hash in logs, ask for the set on reload | M4 |
-| M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 84% of official abilities can be built (§4) | M3 |
+| M5 | Reload | Hash and card JSON in logs, ask for the set on reload, or play without images (§2.4) | M4 |
+| M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 95.7% of official abilities can be built (§4) | M3 |
 | M7 | Card maker | Form, effect builder, boxes editor, import/export, validation | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
 | M9 | Bots + fuzzing | | M4, M6 |

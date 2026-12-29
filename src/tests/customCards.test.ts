@@ -100,6 +100,20 @@ describe("Custom set manifest", () => {
     expect(issues(eventWithStats)[0]).toMatchObject({ cardId: "e", path: "stats" });
   });
 
+  it("requires stats on a room or item that can be attacked, and only there", () => {
+    const stats = { healthPoints: 9, attackPoints: 1, evasionPoints: 3 };
+    const gus = (extra: Record<string, unknown>) => set([loot("gus", { type: "room", effectOutcome: ["This room can be attacked."], ...extra })]);
+    expect(validateCustomSetManifest(gus({ stats, rewards: { soul: 1 } })).success).toBe(true);
+    expect(issues(gus({}))[0]).toMatchObject({ cardId: "gus", path: "stats" });
+    expect(issues(gus({ stats: { healthPoints: 9, attackPoints: 1 } }))[0]).toMatchObject({ cardId: "gus", path: "stats" });
+    const revenant = (extra: Record<string, unknown>) => set([loot("rev", { type: "treasure", subtype: "ptreasure", ...extra })]);
+    expect(validateCustomSetManifest(revenant({ effectOutcome: ["This item can be attacked."], stats, rewards: { loot: 2 } })).success).toBe(true);
+    expect(issues(revenant({ effectOutcome: ["This item can be attacked."] }))[0]).toMatchObject({ cardId: "rev", path: "stats" });
+    // Stats without the ability: nothing would use them.
+    expect(issues(revenant({ stats }))[0]).toMatchObject({ cardId: "rev", path: "stats" });
+    expect(issues(set([loot("r", { type: "room", stats })]))[0]).toMatchObject({ cardId: "r", path: "stats" });
+  });
+
   it("requires English", () => {
     const result = issues(set([loot("a", { i18n: { fr: { name: "A" } }, boxes: { fr: [box] } })], { languages: ["fr"] }));
     expect(result.some((i) => i.path === "languages")).toBe(true);
