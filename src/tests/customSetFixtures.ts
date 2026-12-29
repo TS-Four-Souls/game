@@ -1,8 +1,31 @@
 /** Builds `.fscards` archives for tests: a manifest plus generated card images. */
 import { zipSync } from "fflate";
 import sharp from "sharp";
+import { customLanguageSchema } from "@/shared/customCards";
+import { findEffectTextNumbers } from "@/shared/effectTextNumbers";
 
 const box = { top: 0.62, bottom: 0.07, left: 0.09, right: 0.08 };
+const numberBox = { top: 0.7, bottom: 0.25, left: 0.5, right: 0.4 };
+
+/** Number boxes for abilities, as an author places them: one per number, with its value (customCards.ts requires them). */
+export function numberBoxesOf(effectOutcome: readonly string[]) {
+  return findEffectTextNumbers(effectOutcome).map((n) => ({ ...numberBox, type: "effect" as const, value: n.value }));
+}
+
+/**
+ * Each card with the number boxes its abilities need in each language, unless it has its own ("numberBoxes" in it, even
+ * undefined: a test of their checks). A card without numbers gets none.
+ */
+export function withNumberBoxes(cards: readonly unknown[], languages: readonly string[]): unknown[] {
+  return cards.map((card) => {
+    if (typeof card !== "object" || card === null || "numberBoxes" in card) return card;
+    const lines = (card as { effectOutcome?: unknown }).effectOutcome;
+    const boxes = Array.isArray(lines) && lines.every((l) => typeof l === "string") ? numberBoxesOf(lines) : [];
+    // Only in languages a set can have: a test of an unknown language checks that alone.
+    const known = languages.filter((lang) => (customLanguageSchema.options as readonly string[]).includes(lang));
+    return boxes.length === 0 ? card : { ...card, numberBoxes: Object.fromEntries(known.map((lang) => [lang, boxes])) };
+  });
+}
 
 export async function cardImage(orientation: "portrait" | "landscape" = "portrait", width = 962): Promise<Uint8Array> {
   const height = Math.round(orientation === "portrait" ? (width * 1312) / 962 : (width * 962) / 1312);
@@ -29,7 +52,8 @@ export function characterCards() {
 }
 
 export function manifest(id: string, cards: unknown[], extra: Record<string, unknown> = {}) {
-  return { formatVersion: 1, id, name: `Set ${id}`, languages: ["en"], cards, ...extra };
+  const languages = (extra.languages as string[] | undefined) ?? ["en"];
+  return { formatVersion: 1, id, name: `Set ${id}`, languages, ...extra, cards: withNumberBoxes(cards, languages) };
 }
 
 /**

@@ -10,7 +10,8 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { zipSync } from "fflate";
 import sharp from "sharp";
-import { readCustomSetArchive } from "@/models/customSetArchive";
+import { readCustomSetArchive } from "@/shared/customSetArchive";
+import { findEffectTextNumbers } from "@/shared/effectTextNumbers";
 import { convertCardImage } from "@/models/customSetImages";
 import { validateCustomSet } from "@/models/customSets";
 import { CUSTOM_SET_FILE_EXTENSION, customCardOrientation, type CustomSetIssue } from "@/shared/customCards";
@@ -26,6 +27,18 @@ function boxes(n: number) {
     left: 0.089,
     right: 0.081,
   }));
+}
+
+/** Placeholder number boxes: one per number of each text region, side by side in that region. */
+function numberBoxes(lines: string[]) {
+  const regions = boxes(lines.length);
+  return lines.flatMap((line, r) => {
+    const numbers = findEffectTextNumbers([line]);
+    return numbers.map((n, j) => {
+      const left = +(0.1 + (0.8 * j) / numbers.length).toFixed(3);
+      return { ...regions[r]!, left, right: +(1 - left - 0.05).toFixed(3), type: "effect" as const, value: n.value };
+    });
+  });
 }
 
 const ROLL = "Roll-\n1-2: Gain 1¢.\n3-4: Loot 1.\n5-6: Gain 3¢.";
@@ -79,11 +92,17 @@ async function example(folder: string): Promise<void> {
   const cards = [];
   for (const [i, { names, regions, ...card }] of EXAMPLE.cards.entries()) {
     const n = regions ?? card.effectOutcome.length;
-    cards.push({ ...card, boxes: { en: boxes(n), fr: boxes(n) }, i18n: { en: { name: names[0] }, fr: { name: names[1] } } });
+    // One line per text region: a "roll-" ability shows its result lines.
+    const lines = card.effectOutcome.flatMap((e) => (e.includes("\n") ? e.split("\n").slice(1) : [e]));
+    const numbers = numberBoxes(lines);
+    cards.push({
+      ...card,
+      boxes: { en: boxes(n), fr: boxes(n) },
+      ...(numbers.length > 0 ? { numberBoxes: { en: numbers, fr: numbers } } : {}),
+      i18n: { en: { name: names[0] }, fr: { name: names[1] } },
+    });
     for (const [l, lang] of EXAMPLE.languages.entries()) {
       await mkdir(path.join(folder, "images", card.id), { recursive: true });
-      // One line per text region: a "roll-" ability shows its result lines.
-      const lines = card.effectOutcome.flatMap((e) => (e.includes("\n") ? e.split("\n").slice(1) : [e]));
       await writeFile(path.join(folder, "images", card.id, `${lang}.png`), await placeholder(names[l]!, lines, false, colors[i % colors.length]!));
     }
   }

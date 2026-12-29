@@ -3,7 +3,7 @@ import fs from "fs";
 import type { Card, ItemCard, LootCard } from "@/models/cards";
 import type { Player } from "@/models/entities/player";
 import type { Game } from "@/models/game";
-import { findEffectTextNumbers, findValidEffectTextNumberReplacements, replaceEffectTextNumber } from "@/utils/effectTextNumbers";
+import { findEffectTextNumbers, findValidEffectTextNumberReplacements, replaceEffectTextNumber } from "@/shared/effectTextNumbers";
 import { setupTestGame } from "../testHelpers";
 
 /**

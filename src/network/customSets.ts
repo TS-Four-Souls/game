@@ -5,7 +5,7 @@
  * the room's card list. Everything lives in memory for the lifetime of the room, within a memory budget.
  */
 import { createHash } from "node:crypto";
-import { readCustomSetArchive } from "@/models/customSetArchive";
+import { readCustomSetArchive } from "@/shared/customSetArchive";
 import { convertCardImage } from "@/models/customSetImages";
 import { customManifestHash, validateCustomSet } from "@/models/customSets";
 import type { HistoricEntry } from "@/models/handlers/historyHandler";

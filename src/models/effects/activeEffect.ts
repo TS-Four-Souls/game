@@ -8,7 +8,7 @@ import {
     findValidEffectTextNumberReplacements,
     formatEffectTextNumber,
     replaceEffectTextNumber,
-} from "@/utils/effectTextNumbers";
+} from "@/shared/effectTextNumbers";
 import { assertCardMatchesDeck, type Card, CharacterCard, Deck, isDeckType, ItemCard, LootCard, MonsterCard, RoomCard, TreasureCard } from "../cards";
 import { LootCardEffect } from '../stackElement';
 import { Animated } from "../entities/animated";

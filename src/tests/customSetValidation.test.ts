@@ -5,6 +5,7 @@ import { Game } from "@/models/game";
 import { GameParameters } from "@/models/gameParameters";
 import { BASE_CARDS } from "@/models/handlers/cardHandler";
 import { customSetManifestSchema, type CustomSetManifest } from "@/shared/customCards";
+import { withNumberBoxes } from "./customSetFixtures";
 import { setupTestGame } from "./testHelpers";
 
 const box = { top: 0.62, bottom: 0.07, left: 0.09, right: 0.08 };
@@ -25,7 +26,8 @@ function card(id: string, extra: Record<string, unknown> = {}) {
 }
 
 function manifest(cards: unknown[], extra: Record<string, unknown> = {}): CustomSetManifest {
-  return customSetManifestSchema.parse({ formatVersion: 1, id: "abc123", name: "Test", languages: ["en"], cards, ...extra });
+  const languages = Array.isArray(extra.languages) ? (extra.languages as string[]) : ["en"];
+  return customSetManifestSchema.parse({ formatVersion: 1, id: "abc123", name: "Test", languages, ...extra, cards: withNumberBoxes(cards, languages) });
 }
 
 function issuesOf(m: CustomSetManifest) {

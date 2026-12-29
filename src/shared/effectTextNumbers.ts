@@ -1,3 +1,9 @@
+/**
+ * The numbers printed in a card's abilities (digits, and the circled digits of rolls), in reading order: the engine
+ * changes them (Bag-o-Trash, …), and a card has one number box per number (customCards.ts).
+ *
+ * Shared between the game server and the client, like api.ts: keep the copy in front-astro/src/shared/ identical.
+ */
 const EFFECT_TEXT_NUMBER_PATTERN = /\d+|[❶❷❸❹❺❻➀➁➂➃➄➅]/g;
 
 const FILLED_CIRCLED_DIGITS = ["", "❶", "❷", "❸", "❹", "❺", "❻"];

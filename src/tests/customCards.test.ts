@@ -7,6 +7,7 @@ import {
   parseCustomCardSlug,
   validateCustomSetManifest,
 } from "@/shared/customCards";
+import { withNumberBoxes } from "./customSetFixtures";
 
 const box = { top: 0.62, bottom: 0.07, left: 0.09, right: 0.08 };
 
@@ -22,7 +23,8 @@ function loot(id: string, extra: Record<string, unknown> = {}) {
 }
 
 function set(cards: unknown[], extra: Record<string, unknown> = {}) {
-  return { formatVersion: 1, id: "abc123", name: "Test Set", languages: ["en"], cards, ...extra };
+  const languages = Array.isArray(extra.languages) ? (extra.languages as string[]) : ["en"];
+  return { formatVersion: 1, id: "abc123", name: "Test Set", languages, ...extra, cards: withNumberBoxes(cards, languages) };
 }
 
 function issues(input: unknown) {
@@ -310,3 +312,39 @@ describe("Custom set manifest", () => {
     ]);
   });
 });
+
+describe("Number boxes", () => {
+  const at = (value: number, type = "effect") => ({ top: 0.7, bottom: 0.25, left: 0.5, right: 0.4, type, value });
+  const numberIssues = (card: Record<string, unknown>, languages = ["en"]) =>
+    (validateCustomSetManifest(set([card], { languages })) as { issues?: { cardId?: string; path: string; message: string }[] }).issues?.filter((i) => i.path.startsWith("numberBoxes")) ?? [];
+
+  it("needs one per number in the abilities, in reading order, with its value", () => {
+    expect(numberIssues(loot("coin", { numberBoxes: { en: [at(3)] } }))).toEqual([]);
+    expect(numberIssues(loot("coin", { numberBoxes: undefined }))).toEqual([
+      { cardId: "coin", path: "numberBoxes.en", message: "Missing number boxes: one per number in the abilities (3), in reading order." },
+    ]);
+    expect(numberIssues(loot("coin", { effectOutcome: ["Gain 3¢. Loot 2."], numberBoxes: { en: [at(3)] } }))[0]!.message)
+      .toBe("1 number box for 2 numbers in the abilities (3, 2): one box per number, in reading order.");
+    expect(numberIssues(loot("coin", { effectOutcome: ["Gain 3¢. Loot 2."], numberBoxes: { en: [at(2), at(3)] } })).map((i) => i.message)).toEqual([
+      "Number box 1 says 2, and the abilities' number 1 is 3 (\"Gain 3\").",
+      "Number box 2 says 3, and the abilities' number 2 is 2 (\"Gain 3¢. Loot 2\").",
+    ]);
+    expect(numberIssues(loot("coin", { numberBoxes: { en: [at(3, "healthPoints")] } }))[0]!.message).toContain("its type is \"effect\"");
+  });
+
+  it("counts a roll's faces, as official cards do, and wants none without numbers", () => {
+    const roll = "Roll-\n1-3: Loot 1.\n4-6: Gain 4¢.";
+    expect(numberIssues(loot("roll", { effectOutcome: [roll], numberBoxes: { en: [1, 3, 1, 4, 6, 4].map((v) => at(v)) } }))).toEqual([]);
+    expect(numberIssues(loot("none", { effectOutcome: ["Ambush"], stats: { healthPoints: 2, attackPoints: 1, evasionPoints: 3 }, rewards: { loot: 1 } }))).toEqual([]);
+    expect(numberIssues(loot("none", { effectOutcome: ["Ambush"], stats: { healthPoints: 2, attackPoints: 1, evasionPoints: 3 }, rewards: { loot: 1 }, numberBoxes: { en: [at(2)] } }))[0]!.message)
+      .toBe("The abilities have no number: remove the number boxes.");
+  });
+
+  it("are checked in each declared language", () => {
+    const card = loot("coin", { i18n: { en: { name: "Coin" }, fr: { name: "Pièce" } }, boxes: { en: [box], fr: [box] }, numberBoxes: { en: [at(3)] } });
+    expect(numberIssues(card, ["en", "fr"])).toEqual([
+      { cardId: "coin", path: "numberBoxes.fr", message: "Missing number boxes: one per number in the abilities (3), in reading order." },
+    ]);
+  });
+});
+

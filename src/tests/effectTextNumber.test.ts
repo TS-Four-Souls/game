@@ -6,7 +6,7 @@ import {
   findEffectTextNumbers,
   findValidEffectTextNumberReplacements,
   replaceEffectTextNumber,
-} from "@/utils/effectTextNumbers";
+} from "@/shared/effectTextNumbers";
 
 describe("effect text number selections", () => {
   it("finds all digit runs and records their numeral format", () => {

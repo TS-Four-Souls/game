@@ -11,6 +11,7 @@ import { EffectOnStack } from './stackElement';
 import { type CardSetsCollection, type DecksCollection, type DeckType, type DeckTypeToCardType, type TargetsSelector } from './types/cardTypes';
 import type { Game } from './game';
 import { isCustomSlug } from '@/shared/customCards';
+import { cardTextRegions, textRegionCount } from '@/shared/cardTextRegions';
 
 export type EffectRange = DescriptiveVisualEffectBox[];
 export type CardEffectsRanges = EffectRange[];
@@ -268,8 +269,7 @@ class Card {
     }
     /** Number of text regions the client highlights (one box each): a "roll-" or "choose one-" ability has one per line. */
     get textRegionCount(): number {
-        const ends = this._separatorIds.flat().map((range) => range.endIndex);
-        return ends.length === 0 ? 0 : Math.max(...ends) + 1;
+        return textRegionCount(this._separatorIds);
     }
     set effectOutcomes(outcomes: string[]) {
         this._effectOutcomes = outcomes;
@@ -359,56 +359,10 @@ class Card {
     }
     private getSeparatorIds(): CardEffectsRanges
     {
-        let id = 0;
-        const effectRange:CardEffectsRanges = [];
-        for(const effect of this._effectOutcomes)
-        {
-            if(effect.includes("\n"))
-            {
-                const lines = effect.split("\n");
-                const nbLines = lines.length;
-                if(effect.toLowerCase().includes("roll-") || effect.toLowerCase().includes("rolls-") || effect.toLowerCase().includes("instead-") || /times!?-\n/.test(effect.toLowerCase())) // "Roll 3 times!-" (QWOP), "roll 3 times-" (the catalogue)
-                    {
-                        if(nbLines < 2)
-                        {
-                            const err = `Effect outcome "${effect}" has a newline but is not a roll or choose one effect.`;
-                            throw new GameError(err, toSerializedTranslation("error.parsingError", {error: err}));
-                        }
-                        // new line separate roll- with first effect, but there is no separator. 
-                        if(nbLines == 2)
-                            effectRange.push([{startIndex: id, endIndex: id, description: lines[0]!}]);
-                        else
-                            effectRange.push([{startIndex: id, endIndex: id+lines.length-2, description: effect}]);
-                        id += lines.length;
-                    }
-                else if(effect.toLowerCase().includes("choose one-"))
-                {
-                    const arr: EffectRange = []
-                    // The options follow the "choose one-" line (the cost may be on its own line before it).
-                    for(let i = lines.findIndex(l => l.toLowerCase().includes("choose one-")) + 1; i < lines.length; i++)
-                    {
-                        arr.push({startIndex: id, endIndex: id, description: lines[i]!});
-                        id++;
-                    }
-                    effectRange.push(arr);
-                }else if( effect.includes("-\n") &&  effect.includes("whiff-\n") === false && /rolls \d+ times-\n/.test(effect) === false) // any number: Magic Marker can change it
-                    {
-                        const err = `Effect outcome "${effect}" has a newline but is not a roll or choose one effect.`;
-                        throw new GameError(err, toSerializedTranslation("error.parsingError", {error: err}));
-                    }
-                else
-                    {
-                        effectRange.push([{startIndex: id, endIndex: id, description: effect}]);
-                        id++;
-                    }
-            }else
-            {
-                effectRange.push([{startIndex: id, endIndex: id, description: effect}]);
-                id++;
-            }
-        }
-        // console.log(`Computed separator IDs for card ${this.name}: ${JSON.stringify(effectRange)}`);
-        return effectRange;
+        const regions = cardTextRegions(this._effectOutcomes);
+        if ("error" in regions)
+            throw new GameError(regions.error, toSerializedTranslation("error.parsingError", {error: regions.error}));
+        return regions.ranges;
     }
     set canBeDiscarded(value: boolean){
         this._canBeDiscarded = value;

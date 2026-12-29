@@ -2,7 +2,7 @@ import type { Card } from "./cards";
 import type {
   EffectTextNumberFormat,
   EffectTextNumberOccurrence,
-} from "@/utils/effectTextNumbers";
+} from "@/shared/effectTextNumbers";
 import type { CardAndEffectTextNumber, EffectTextNumber as EffectTextNumberJson } from "@/shared/api";
 
 export class EffectTextNumber {

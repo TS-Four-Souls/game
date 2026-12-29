@@ -65,7 +65,7 @@ images/<cardId>/<lang>.png        # at least en
       "effectOutcome": ["..."],             // canonical English effect lines, as in official JSON
       // M6: "effects": [ /* structured effect AST, see §4 */ ], rendered to effectOutcome
       "boxes":  { "en": [ ... ] },          // one per text region, required (see §3, point 5)
-      "numberBoxes": { "en": [ ... ] },
+      "numberBoxes": { "en": [ ... ] },     // one per number in the abilities, required (§3, point 5)
       "i18n": {
         "en": { "name": "Lucky Coin", "quote": "...", "effectText": ["..."] },
         "fr": { "name": "Pièce porte-bonheur" }
@@ -145,9 +145,13 @@ from `data/cards`, and every lookup goes through it.
   per set and hash, and images from `…/<hash>/<cardId>_<width>_<lang>.webp`. These URLs never
   change content (cached as immutable). An undeclared language serves the English image.
 - Paths are shared in `customSetPaths` (`src/shared/customCards.ts`).
-- **Room service** (`src/network/customSets.ts`): reads the archive (`models/customSetArchive.ts`,
-  fflate, sizes checked before inflating), validates it (M3), converts images
-  (`models/customSetImages.ts`, sharp, the client's WebP sizes), checks room limits and the
+- **Room service** (`src/network/customSets.ts`): reads the archive (`src/shared/customSetArchive.ts`,
+  shared with the card maker; fflate; sizes checked before inflating, and fflate never inflates a
+  file past its declared size, so a zip bomb is refused; only `manifest.json` and
+  `images/<cardId>/<lang>.<png|jpg|webp>` are read, nothing is written to disk or run), validates it (M3), converts images
+  (`models/customSetImages.ts`, sharp, the client's WebP sizes; re-encoded, so other players never
+  receive the uploaded bytes; decoding bounded by `limitInputPixels`, animated images refused),
+  checks room limits and the
   memory budgets, then `setCards` and rebuilds the character choices. Uploads are queued (2 at a
   time) and limited per connection. Images are freed when a set is removed or the room deleted.
 - **Toggles**: `GameParameters.setCustomSetEnabled(setId, enabled)` works like an expansion
@@ -211,10 +215,16 @@ All checks run on the server, and the card maker runs the same checks for instan
    canonical English text and then **dry-run parsed**: it must parse without falling through to
    `Could not parse effect`.
 5. Consistency: the number of boxes matches the number of **text regions** the engine derives
-   (`Card.getSeparatorIds`). This is not the number of abilities: a "roll-" ability or a
+   (`cardTextRegions` in `src/shared/cardTextRegions.ts`, which `Card` uses too: the card maker
+   counts them the same way; the region number right after a "roll-" ability is skipped, and the
+   card maker fills its box itself). This is not the number of abilities: a "roll-" ability or a
    "choose one-" ability has one region per line. For example `b2-the_d6` has 2 abilities and
    3 boxes, and 490 official cards differ in the same way. Also check that stats are present where
    the type needs them, `eternalCard` points to an eternal card of the same set, and so on.
+   **Number boxes are required** (`numberBoxIssues`), as official cards have them: in each
+   language, one per number in the abilities (`findEffectTextNumbers`: digits and the circled
+   digits of rolls, a roll's faces included), in reading order, of type `effect`, with that
+   number's value. Official cards have no stat boxes (914 cards checked, 0 differences).
 6. Exactly one error report per card, so the player can fix everything at once.
 
 ### 3.1 Proposed limits
@@ -657,7 +667,8 @@ A new page in `front-astro` (for example `/card-maker`), also reachable from the
 4. **Image**: the player uploads a finished card image for each language they declare (only `en`
    is required). The tool never composes or draws the card.
 5. **Boxes (required, placed by the player)**: on **each language's image**, place one box per
-   ability, and the number boxes for each printed stat and effect number. Reuse the logic of [data/web](../data/web/src/App.tsx).
+   ability, and one number box per number in the abilities (§3, required). The data repo's box
+   tool only shows boxes: the editor is new (`box-editor.tsx`).
    Normalized coordinates use the same schema as `data/boxes/*.json`. Export is blocked until
    every ability has a box.
 6. **Validate**: runs the same checks as §3 (shared code) and shows errors next to each card.

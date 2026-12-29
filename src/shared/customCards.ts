@@ -2,7 +2,7 @@
  * Custom cards: shared definitions for the custom set file format (see CUSTOM_CARDS_PLAN.md §1, §3.1).
  *
  * This file is shared between the game server and the client, like api.ts: keep the copy in
- * front-astro/src/shared/ identical. It must only depend on zod.
+ * front-astro/src/shared/ identical. It must only depend on zod and effectTextNumbers.ts.
  *
  * A custom set is uploaded as a `.fscards` archive:
  *   manifest.json                     validated by `customSetManifestSchema`
@@ -10,6 +10,7 @@
  * Images are checked by the archive reader, not by this schema.
  */
 import { z } from "zod";
+import { findEffectTextNumbers } from "./effectTextNumbers";
 
 /* Identity */
 
@@ -503,6 +504,7 @@ export const customSetManifestSchema = z
           ctx.addIssue({ code: "custom", path: at("boxes", lang), message: `Missing boxes for language "${lang}".` });
         if (declared && card.effectOutcome.length > 0 && parts.boxes?.length === 0)
           ctx.addIssue({ code: "custom", path: at("boxes", lang), message: "Every ability needs a box." });
+        if (declared) numberBoxIssues(card, lang).forEach((message) => ctx.addIssue({ code: "custom", path: at("numberBoxes", lang), message }));
       }
     });
 
@@ -514,6 +516,29 @@ export const customSetManifestSchema = z
     });
   });
 export type CustomSetManifest = z.infer<typeof customSetManifestSchema>;
+
+/**
+ * Number boxes, as official cards have them: one per number in the abilities (findEffectTextNumbers: digits and circled
+ * digits), in reading order, with its value. The game shows a changed number there (Bag-o-Trash, …), by its place.
+ */
+export function numberBoxIssues(card: Pick<CustomCard, "effectOutcome" | "numberBoxes">, lang: CustomLanguage): string[] {
+  const numbers = findEffectTextNumbers(card.effectOutcome);
+  const boxes = card.numberBoxes?.[lang];
+  if (numbers.length === 0)
+    return boxes !== undefined && boxes.length > 0 ? ["The abilities have no number: remove the number boxes."] : [];
+  const list = numbers.map((n) => n.sourceText).join(", ");
+  if (boxes === undefined || boxes.length === 0)
+    return [`Missing number boxes: one per number in the abilities (${list}), in reading order.`];
+  if (boxes.length !== numbers.length)
+    return [`${boxes.length} number box${boxes.length === 1 ? "" : "es"} for ${numbers.length} number${numbers.length === 1 ? "" : "s"} in the abilities (${list}): one box per number, in reading order.`];
+  return boxes.flatMap((box, i) =>
+    box.type !== "effect"
+      ? [`Number box ${i + 1} is for the number "${numbers[i]!.sourceText}" in the abilities: its type is "effect".`]
+      : box.value !== numbers[i]!.value
+        ? [`Number box ${i + 1} says ${box.value}, and the abilities' number ${i + 1} is ${numbers[i]!.value} ("${numbers[i]!.textThroughNumber.slice(-40)}").`]
+        : [],
+  );
+}
 
 /** One error per card (or for the whole set), so an author can fix everything at once. */
 export interface CustomSetIssue {
