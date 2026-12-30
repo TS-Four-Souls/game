@@ -1227,7 +1227,9 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "steal a non-eternal item they control":
             return logic.noTargetEffect(active.stealNonEternalItemFromTargetEffect(game));
         case "swap a non-eternal item you control with a non-eternal item they control":
-            return { effectFunction: active.swapNonEternalItemsEffect(game, youMayEffectHanging), targetSelectors: [selectNonEternalItemYouControl(game)[0]!, selectAnotherPlayerNonEternalItem(game)[0]!] };
+            // "they" is a player given by the trigger, and the effect chooses both items itself: no target to choose before
+            // (after a period they were chosen as it resolved, and the items were read as the player).
+            return logic.noTargetEffect(active.swapNonEternalItemsEffect(game, youMayEffectHanging));
         case "destroy an item. if that item was controlled by a player, they steal an item from the shop":
             return targetsOnActivation({ effectFunction: active.destroyItemStealFromShopEffect(game, false), targetSelectors: selectNonEternalItemFromAnywhere(game) });
         case "destroy an item. if it was controlled by a player, they may steal an item from the shop":

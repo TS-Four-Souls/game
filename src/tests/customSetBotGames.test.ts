@@ -998,4 +998,22 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player1.inPlay).toContain(theirs!);
         expect(player2!.inPlay).toContain(mine!);
     });
+
+    it("\"Each time a player would roll a 1, put each monster not being attacked on the bottom of the monster deck. Swap a non-eternal item you control with a non-eternal item they control.\": after the period, \"they\" is the player who rolled", async () => {
+        const { game, player1, player2, card } = await gameWith("treasure", ["Each time a player would roll a 1, put each monster not being attacked on the bottom of the monster deck. Swap a non-eternal item you control with a non-eternal item they control."]);
+        await game.resolveEntireStack();
+        const [mine, theirs] = game.decks.treasure.cards.filter(c => !c.eternal && c.effectOutcomes.every(t => !t.toLowerCase().includes("enters play"))).slice(0, 2) as ItemCard[];
+        game.cardHandler.addInPlay(player1, card as ItemCard);
+        game.cardHandler.addInPlay(player1, mine!);
+        game.cardHandler.addInPlay(player2!, theirs!);
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.filter(o => o !== card).slice(0, Math.max(min, Math.min(max, 1))), remaining: [] })) as never;
+        game.random = () => 0.01;
+        const errors = await errorsDuring(async () => {
+            game.rollDice(player2!, player2!.character);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.inPlay).toContain(theirs!);
+        expect(player2!.inPlay).toContain(mine!);
+    });
 });
