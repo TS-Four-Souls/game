@@ -925,4 +925,21 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(game.decks.monster.discard).not.toContain(mob);
         expect(item.tags.underThis).toEqual([mob]);
     });
+
+    it("a character's \"Take 2 damage and put a counter on this. Then, if this has 1+ counters, it becomes a soul and loses all abilities.\" leaves it its player's character, not a soul", async () => {
+        const card = (id: string, extra: Record<string, unknown>) => ({ id, boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1, ...extra }) as unknown as CustomCard;
+        const hero = card("hero", { type: "character", effectOutcome: ["[Tap Effect] Take 2 damage and put a counter on this. Then, if this has 1+ counters, it becomes a soul and loses all abilities."], stats: { healthPoints: 4, attackPoints: 1 }, eternalCard: "relic" });
+        const relic = card("relic", { type: "eternal", effectOutcome: ["[Tap Effect] Gain 1¢."] });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["custom-soul1-hero", "b2-isaac"], customCards: [customCardToEngineJson("soul1", hero), customCardToEngineJson("soul1", relic)] });
+        await game.resolveEntireStack();
+        const character = player1.character;
+        const errors = await errorsDuring(async () => {
+            await game.actions.useCard("character", player1, 0, [], "tap");
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.character).toBe(character);
+        expect(player1.souls).not.toContain(character);
+        expect(player1.healthPoints).toBe(4);
+    });
 });

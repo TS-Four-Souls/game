@@ -1406,6 +1406,9 @@ export function becomeSoulIfAboveXCountersEffect(countersThreshold: number, game
             const owner = game.getOwner(item);
             if(owner instanceof Player === false)
                 return false;
+            // Only an item in play becomes a soul (BecomesSoulEffect): a character would leave its player without one.
+            if(!(owner.inPlay as Card[]).includes(item))
+                return false;
             enterPlayBecomeSoulEffect(game)(new EffectData(item, () => owner, [], data.visualEffectBox));
         }
         return true;
