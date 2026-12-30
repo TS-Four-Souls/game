@@ -9,6 +9,7 @@ import { TargetBuilder } from "@/models/targetBuilder";
 import { randomSelect, randomSelectMultiple, setupTestGame } from "../testHelpers";
 import { alwaysChecks, cheatAction, extraAction, listenerCallbacks, quiescentChecks, roundTripChecks, tagListenerCards, turnChangeChecks, zonesFingerprint, type RoundTripCounts } from "./fuzzChecks";
 import { allZones } from "./zones";
+import { shuffle } from "@/utils/auxiliary";
 
 /**
  * Opt-in random play with invariant checks (FUZZ_INV=<number of games>).
@@ -99,7 +100,8 @@ describe("Random-play invariant fuzz (opt-in: FUZZ_INV=n)", () => {
                         const r = game.random();
                         if (r < 0.75 && options.length >= min) {
                             const n = r < 0.5 ? min : Math.min(max, options.length);
-                            const shuffled = [...options].sort(() => game.random() - 0.5);
+                            const shuffled = [...options];
+                            shuffle(game.random, shuffled); // not a sort with a random comparator: its order is up to the JS engine (and its JIT)
                             return { selected: shuffled.slice(0, n), remaining: shuffled.slice(n) };
                         }
                         return (randomSelect as (...a: unknown[]) => unknown)(player, min, max, options, ...rest);
@@ -275,7 +277,7 @@ describe("Random-play invariant fuzz (opt-in: FUZZ_INV=n)", () => {
                 if (game.won) wins++;
                 if (process.env.FUZZ_ROUNDTRIP) {
                     lastAction = "ROUNDTRIP at the end of the game";
-                    const problems = roundTripChecks(game, roundTripCounts);
+                    const problems = await roundTripChecks(game, roundTripCounts);
                     problems.push(...loggedErrors.splice(0).map(e => `LOGGED ERROR ${e}`));
                     for (const p of problems) report(p);
                 }

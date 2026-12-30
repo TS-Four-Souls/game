@@ -13,6 +13,7 @@
  *   FUZZ_NET_REPLAY=k   every k client events, replays the logs of the room's game (as a save) and compares the state
  */
 import { describe, expect, it, mock } from "bun:test";
+import { shuffle } from "@/utils/auxiliary";
 
 mock.module("@/utils/db", () => ({
   insertReport: () => {},
@@ -303,7 +304,8 @@ async function runSession(seed: number, problems: string[]) {
     if (pending.length > 0 && rng() < 0.9 && s.eventNames().includes("submitSelection")) {
       const p = pick(pending);
       const count = Math.max(0, Math.min(p.options.length, (p.min ?? 0) + Math.floor(rng() * ((p.max ?? 1) - (p.min ?? 0) + 1))));
-      const shuffled = [...p.options].sort(() => rng() - 0.5);
+      const shuffled = [...p.options];
+      shuffle(rng, shuffled); // not a sort with a random comparator: its order is up to the JS engine (and its JIT)
       { const sel = { requestId: rng() < 0.95 ? p.requestId : p.requestId + 1, selections: shuffled.slice(0, count) }; const res = await s.call("submitSelection", sel); if (process.env.FUZZ_NET_DEBUG && res?.status !== 200) originalLogForDebug(JSON.stringify(res).slice(0, 300), JSON.stringify(sel).slice(0, 300), JSON.stringify(p).slice(0, 400)); }
       continue;
     }

@@ -7,6 +7,7 @@ import * as helper from "@/utils/gameRequestHelpers";
 import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
 import { afterEach, describe, expect, it } from "bun:test";
 import { idle, sendRandomRequest } from "./simulationHelpers";
+import { shuffle } from "@/utils/auxiliary";
 
 /**
  * Plays random games the way the server does: every action goes through the logged request helpers,
@@ -93,7 +94,9 @@ async function simulate(seed: string, sharedUser: boolean): Promise<{ rollbacks:
       }
       const selection = pick(pending);
       const count = selection.min + Math.floor(rng() * (Math.min(selection.max, selection.options.length) - selection.min + 1));
-      const chosen = [...selection.options].sort(() => rng() - 0.5).slice(0, Math.max(0, count));
+      const shuffledOptions = [...selection.options];
+      shuffle(rng, shuffledOptions); // not a sort with a random comparator: its order is up to the JS engine (and its JIT)
+      const chosen = shuffledOptions.slice(0, Math.max(0, count));
       try {
         helper.executeSubmitSelectionRequest(
           game,

@@ -9,6 +9,7 @@ import { describe, it } from "bun:test";
 import fs from "fs";
 import { jsonLosses, throughJson } from "./jsonLoss";
 import { idle, sendRandomRequest } from "./simulationHelpers";
+import { shuffle } from "@/utils/auxiliary";
 
 /**
  * Opt-in (FUZZ_REPLAY=<number of games>): random games played through the request helpers, as the server does.
@@ -213,7 +214,9 @@ async function play(seed: string, nbPlayers: number): Promise<string[]> {
         if (pending.length > 0) {
             const selection = pick(pending);
             const count = selection.min + Math.floor(rng() * (Math.min(selection.max, selection.options.length) - selection.min + 1));
-            const chosen = [...selection.options].sort(() => rng() - 0.5).slice(0, Math.max(0, count));
+            const shuffledOptions = [...selection.options];
+            shuffle(rng, shuffledOptions); // not a sort with a random comparator: its order is up to the JS engine (and its JIT)
+            const chosen = shuffledOptions.slice(0, Math.max(0, count));
             lastAction = `select ${selection.playerId} ${chosen.length}/${selection.options.length}`;
             try {
                 helper.executeSubmitSelectionRequest(game, { requestId: selection.requestId, selections: TargetBuilder.convertToSelectionItems(chosen) }, game.entityHandler.getPlayerById(selection.playerId));

@@ -7,6 +7,7 @@ import { GameError } from "@/models/GameError";
 import { GameParameters } from "@/models/gameParameters";
 import { TargetBuilder } from "@/models/targetBuilder";
 import { CUSTOM_SLUG_PREFIX, type CustomSetManifest } from "@/shared/customCards";
+import { shuffle } from "@/utils/auxiliary";
 import { strictEnglish } from "@/utils/englishMessages";
 import * as helper from "@/utils/gameRequestHelpers";
 import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
@@ -94,7 +95,7 @@ async function isolated<T>(game: { random: () => number }, logged: string[], f: 
     const originalUuid = crypto.randomUUID;
     const originalError = console.error;
     let uuid = 0;
-    Math.random = game.random;
+    Math.random = () => game.random();
     crypto.randomUUID = (() => `fuzz-${(uuid++).toString(36)}`) as typeof crypto.randomUUID;
     console.error = (...args: unknown[]) => {
         logged.push(args.map(a => (a instanceof Error ? `${a.message} <- ${a.stack?.split("\n").filter(l => /^\s+at /.test(l)).slice(0, 5).join(" <- ")}` : String(a))).join(" ").slice(0, 800));
@@ -138,6 +139,21 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     const isCustom = (c: Card) => customCards.has(c);
     game.select = randomSelect;
     game.selectMultiple = randomSelectMultiple;
+    const draws = { count: 0 };
+    const trace: string[] = [];
+    // Traced: each selection too, with what it chose, and the game's random draws so far (a game that differs from one
+    // run to the next shows where).
+    if (options.trace) {
+        const ownRandom = game.random;
+        game.random = () => { draws.count++; return ownRandom(); };
+        const name = (o: unknown) => (o as { slug?: string; id?: string } | null)?.slug ?? (o as { id?: string } | null)?.id ?? String(o).slice(0, 30);
+        game.select = (async (...args: Parameters<typeof randomSelect>) => {
+            const before = draws.count;
+            const result = await randomSelect(...args);
+            trace.push(`  select ${args[0]?.id} ${args[1]}-${args[2]} of [${args[3].map(name).join(",")}] -> [${result.selected.map(name).join(",")}] draws ${before}->${draws.count}`);
+            return result;
+        }) as typeof game.select;
+    }
 
     // The custom cards come first: each player has 2 custom loot cards and a custom item, the rest is on top of the decks.
     type AnyDeck = { getCard(filter: (c: Card) => boolean): Card | undefined; addTopPosition(c: Card): void };
@@ -152,13 +168,15 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
         const custom: Card[] = [];
         let c: Card | undefined;
         while ((c = deck.getCard(isCustom))) custom.push(c);
-        for (const card of custom.sort(() => game.random() - 0.5)) deck.addTopPosition(card);
+        // A shuffle, not a sort with a random comparator: what such a sort gives is up to the JS engine, and Bun's changed once
+        // its code was optimized (a seed's game then depended on the games played before it in the process).
+        shuffle(game.random, custom);
+        for (const card of custom) deck.addTopPosition(card);
     }
     const missing = [...customCards].filter(c => !placed().includes(c));
     if (missing.length > 0) problems.push(`LOST before the game: ${missing.map(c => c.slug).join(", ")}`);
 
     const logged: string[] = [];
-    const trace: string[] = [];
     const listenerCard = tagListenerCards();
     const counts: RoundTripCounts = { done: 0, inconclusive: 0 };
     let step = 0;
@@ -193,7 +211,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
         /** Runs a request; false when the game must stop (a crash, or the game is over). */
         const send = async (label: string, run: () => unknown): Promise<boolean> => {
             lastAction = label;
-            if (options.trace) trace.push(`${label} | top: ${game.stack.peek()?.debugLogs ?? "-"}`);
+            if (options.trace) trace.push(`${label} | top: ${game.stack.peek()?.debugLogs ?? "-"} | draws ${draws.count}`);
             const before = zonesFingerprint(game);
             temporaryBefore = temporaryEffectsNow(game);
             try {
@@ -245,7 +263,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
         }
         if (options.roundTrips && problems.length === 0) {
             lastAction = "round trips at the end";
-            for (const p of [...roundTripChecks(game, counts), ...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`)]) report(p);
+            for (const p of [...await roundTripChecks(game, counts), ...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`)]) report(p);
         }
     });
     const used = allZones(game).filter(([zone, c]) => isCustom(c) && !zone.startsWith("deck:")).length;
@@ -327,7 +345,9 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40)
             if (pending.length > 0) {
                 const selection = pick(pending);
                 const count = selection.min + Math.floor(rng() * (Math.min(selection.max, selection.options.length) - selection.min + 1));
-                const chosen = [...selection.options].sort(() => rng() - 0.5).slice(0, Math.max(0, count));
+                const shuffled = [...selection.options];
+                shuffle(rng, shuffled);
+                const chosen = shuffled.slice(0, Math.max(0, count));
                 lastAction = `select ${selection.playerId} ${chosen.length}/${selection.options.length}`;
                 try {
                     helper.executeSubmitSelectionRequest(game, { requestId: selection.requestId, selections: TargetBuilder.convertToSelectionItems(chosen) }, game.entityHandler.getPlayerById(selection.playerId));

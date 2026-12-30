@@ -173,7 +173,11 @@ export function listenerDiff(before: Map<string, unknown[]>, game: Game): string
  * abilities and regains them, then leaves play and enters it again (keeping its counters). Every stat and the number of listeners must be as before: an ability that
  * removes its bonus twice, keeps it or leaks a listener shows here. The game is not played on afterwards.
  */
-export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
+/**
+ * Each check waits for the microtasks queued meanwhile: a card's cleaner may take its listener off a moment after it leaves
+ * play (giveThisToAnotherPlayerInsteadOfDiscardEffect), and compared at once it looked kept.
+ */
+export async function roundTripChecks(game: Game, counts: RoundTripCounts): Promise<string[]> {
     const out: string[] = [];
     if (!game.stack.isEmpty() || game.hasPendingSelections || game.hasCallbacks()) return out;
     for (const p of game.players)
@@ -220,6 +224,7 @@ export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
                 });
                 dropNew();
                 if (!ok) return out;
+                await Promise.resolve();
                 const after = statsFingerprint(game);
                 if (after !== before && (dropped > 0 || souls() !== soulsBefore)) { counts.inconclusive++; return out; }
                 if (after !== before) { out.push(`ROUNDTRIP control ${item.slug}#${item.globalId} of ${p.id}${hadLost ? " (had lost its abilities)" : ""}${dropped > 0 ? ` (${dropped} stack effects cancelled)` : ""}: ${before} -> ${after}${listenerDiff(callbacksBefore, game)}`); return out; }
@@ -234,6 +239,7 @@ export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
                 });
                 dropNew();
                 if (!ok) return out;
+                await Promise.resolve();
                 const after = statsFingerprint(game);
                 if (after !== before && (dropped > 0 || souls() !== soulsBefore)) { counts.inconclusive++; return out; }
                 if (after !== before) { out.push(`ROUNDTRIP swap ${item.slug}#${item.globalId} of ${p.id} with ${swapWith.slug}#${swapWith.globalId} of ${other.id}${dropped > 0 ? ` (${dropped} stack effects cancelled)` : ""}: ${before} -> ${after}${listenerDiff(callbacksBefore, game)}`); return out; }
@@ -249,6 +255,7 @@ export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
                 const ok = step("lose", () => { regain = item.loseAllAbilities(); regain(); });
                 dropNew();
                 if (!ok) return out;
+                await Promise.resolve();
                 const after = statsFingerprint(game);
                 if (after !== before && (dropped > 0 || souls() !== soulsBefore)) { counts.inconclusive++; return out; }
                 if (after !== before) { out.push(`ROUNDTRIP lose ${item.slug}#${item.globalId} of ${p.id}${hadLost ? " (had lost its abilities)" : ""}${dropped > 0 ? ` (${dropped} stack effects cancelled)` : ""}: ${before} -> ${after}${listenerDiff(callbacksBefore, game)}`); return out; }
@@ -263,6 +270,7 @@ export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
                 });
                 dropNew();
                 if (!ok) return out;
+                await Promise.resolve();
                 const after = statsFingerprint(game);
                 if (after !== before && (dropped > 0 || souls() !== soulsBefore)) { counts.inconclusive++; return out; }
                 if (after !== before) { out.push(`ROUNDTRIP copy ${item.slug}#${item.globalId} of ${p.id}${dropped > 0 ? ` (${dropped} stack effects cancelled)` : ""}: ${before} -> ${after}${listenerDiff(callbacksBefore, game)}`); return out; }
@@ -279,6 +287,7 @@ export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
             });
             dropNew();
             if (!ok) return out;
+            await Promise.resolve();
             const after = statsFingerprint(game);
             if (after !== before && (dropped > 0 || souls() !== soulsBefore)) { counts.inconclusive++; return out; }
                 if (after !== before) { out.push(`ROUNDTRIP leave ${item.slug}#${item.globalId} of ${p.id}${hadLost ? " (had lost its abilities)" : ""}${dropped > 0 ? ` (${dropped} stack effects cancelled)` : ""}: ${before} -> ${after}${listenerDiff(callbacksBefore, game)}`); return out; }
@@ -302,6 +311,7 @@ export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
         } catch (e) { out.push(`ROUNDTRIP hand ${card.slug} of ${p.id}: threw ${(e as Error).message}`); return out; }
         let dropped = 0;
         for (const el of game.stack.elements) if (!stackBefore.has(el)) { dropped++; game.stack.cancelElement(el); }
+        await Promise.resolve();
         const after = statsFingerprint(game);
         // A bonus soul gained on the way (10 loot cards, 25¢...) is a real gain: inconclusive.
         if (after !== before && (dropped > 0 || game.players.map(x => x.souls.length).join(",") !== soulsBefore)) { counts.inconclusive++; return out; }
@@ -319,6 +329,7 @@ export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
         try { ch.loseAllAbilities()(); } catch (e) { out.push(`ROUNDTRIP character ${ch.slug} of ${p.id}: threw ${(e as Error).message}`); return out; }
         let dropped = 0;
         for (const el of game.stack.elements) if (!stackBefore.has(el)) { dropped++; game.stack.cancelElement(el); }
+        await Promise.resolve();
         const after = statsFingerprint(game);
         if (after !== before && (dropped > 0 || game.players.map(x => x.souls.length).join(",") !== soulsBefore)) { counts.inconclusive++; return out; }
         if (after !== before) { out.push(`ROUNDTRIP character ${ch.slug} of ${p.id}${dropped > 0 ? ` (${dropped} stack effects cancelled)` : ""}: ${before} -> ${after}${listenerDiff(callbacksBefore, game)}`); return out; }
@@ -339,6 +350,7 @@ export function roundTripChecks(game: Game, counts: RoundTripCounts): string[] {
         } catch (e) { out.push(`ROUNDTRIP coins of ${p.id}: threw ${(e as Error).message}`); return out; }
         let dropped = 0;
         for (const el of game.stack.elements) if (!stackBefore.has(el)) { dropped++; game.stack.cancelElement(el); }
+        await Promise.resolve();
         const after = statsFingerprint(game);
         if (p.coins !== coins) continue; // some ¢ couldn't be lost, or were replaced: not a round trip
         // A bonus soul gained on the way (10 loot cards, 25¢...) is a real gain: inconclusive.
