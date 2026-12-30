@@ -2736,6 +2736,10 @@ export function gainAbilitiesUntilEffect(game: Game, triggerEvent: TriggerEvent,
             throw new GameError("gainAbilitiesUntilEffect issuer must be a Player.", toSerializedTranslation("error.behaviorError", {error: "gainAbilitiesUntilEffect issuer must be a Player."}));
         
         let offTrigger: (() => void) | null = null;
+        // Out of play (its cost destroyed it: "[Paid Effect] Destroy an item you control: … This gains the abilities of
+        // that item …"), it gains nothing: in the discard pile the gain would never end.
+        if(!game.cardHandler.isInPlay(data.it))
+            return false;
         if(targetsSelector.selector(issuer, data.it).length === 0)
             return false;
         const target = (await data.selectAndRecord(game, issuer, 1, 1, targetsSelector.selector(issuer, data.it), toSerializedTranslation("pending.cardToGainAbilities"), data.serializedCardAndBox, true)).selected[0]!;

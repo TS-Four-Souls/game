@@ -807,4 +807,18 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(eternal.flipped).toBe(!flipped);
         expect(player2!.currentHealthPoints).toBe(hp - 1);
     });
+
+    it("\"[Paid Effect] Destroy an item you control: Choose a shop item. This gains the abilities of that item …\" that destroyed itself gains nothing in the discard", async () => {
+        const { game, player1, card } = await gameWith("treasure", ["[Paid Effect] Destroy an item you control:\nChoose a shop item. This gains the abilities of that item till the start of your next turn. Recharge this."]);
+        await game.resolveEntireStack();
+        const item = card as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        const errors = await errorsDuring(async () => {
+            await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), [item] as never[], 0);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(game.decks.treasure.discard).toContain(item);
+        expect(liveCleaners(item)).toEqual([]);
+    });
 });
