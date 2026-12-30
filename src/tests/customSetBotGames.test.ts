@@ -1166,4 +1166,21 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         // Not in a slot as a monster standing for it either (killed, that monster put the item into the loot discard).
         expect(game.encounters.monsters.map(m => m.card.slug)).not.toContain(card.slug);
     });
+
+    it("\"The first time you would gain ¢ on each of your turns, choose a player.\nThey gain +1 [ATK] … Gain double the number of ¢ you would've gained.\": the ¢ is the gain's, read after the player chosen", async () => {
+        const { game, player1, player2, card } = await gameWith("treasure", ["The first time you would gain ¢ on each of your turns, choose a player.\nThey gain +1 [atk] and 2 to dice rolls till end of turn. If you do, swap this with a non-eternal item another player controls. Gain double the number of ¢ you would've gained."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addInPlay(player1, card as ItemCard);
+        const theirs = game.decks.treasure.cards.find(c => !c.eternal && c.effectOutcomes.every(t => !t.toLowerCase().includes("enters play"))) as ItemCard;
+        game.cardHandler.addInPlay(player2!, theirs);
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, Math.max(min, Math.min(max, 1))), remaining: [] })) as never;
+        const coins = player1.coins;
+        const errors = await errorsDuring(async () => {
+            game.gainCoins(player1, 2, "debug");
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.inPlay).toContain(theirs);
+        expect(player1.coins).toBe(coins + 4);
+    });
 });

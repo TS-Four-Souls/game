@@ -843,7 +843,10 @@ export function eachOtherPlayerDiscardsLootEffect(game: Game): AsyncEffectFuncti
 export function modifyCoinGainedEffect(game: Game, modifier: (original:number) => number): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        const originalAmount = data.peek();
+        // The ¢ the gain would have given, as the trigger passed it: read next, or after what was chosen meanwhile
+        // ("…, choose a player.\nThey gain +1 [ATK] … Gain double the number of ¢ you would've gained.").
+        const isAmount = (t: unknown): t is number[] => t instanceof Array && t.length === 1 && typeof t[0] === "number";
+        const originalAmount = isAmount(data.peek()) ? data.peek() : data.targets.find(isAmount);
         if (!originalAmount || !(originalAmount instanceof Array) || originalAmount.length !== 1 || typeof originalAmount[0] !== "number") {
             throw new GameError(`Invalid original amount for ModifyCoinGainedEffect: ${originalAmount}`, toSerializedTranslation("error.behaviorError", { error: `Invalid original amount for ModifyCoinGainedEffect: ${originalAmount}`}));
         }
