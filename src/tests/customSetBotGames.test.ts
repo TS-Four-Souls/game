@@ -585,4 +585,40 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player1.inPlay).not.toContain(trinket);
         expect(trinket.cleaners.filter(f => f.toString().replace(/\s/g, "") !== "()=>{}")).toEqual([]);
     });
+
+    it("a player with a counter of one type and a character with another (\"Put a gut counter on the active player.\") has their state built", async () => {
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
+        player1.counters.addToCounter(1, "gut");
+        player1.character.counters.addToCounter(2, "normal");
+        expect(() => JSON.stringify(game.detailedStateJSON(player1))).not.toThrow();
+        expect(player1.countersJson?.map(c => [c.type, c.value]).sort()).toEqual([["gut", 1], ["normal", 2]]);
+    });
+
+    it("a curse's own \"destroy this\" (\"Each time a player rolls a 6, you may destroy this.\") takes it out of its player's curses", async () => {
+        const jinx = { id: "jinx", type: "monster", subtype: "curse", effectOutcome: ["Each time a player rolls a 6, you may destroy this."], boxes: {}, i18n: { en: { name: "Jinx" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("jinx1", jinx)] });
+        await game.resolveEntireStack();
+        const curse = game.obtainCard("custom-jinx1-jinx") as MonsterCard;
+        await game.cardHandler.addCurse(player1, curse);
+        await game.resolveEntireStack();
+        expect(game.cardHandler.destroyCardsOrSouls([curse])).toBe(true);
+        expect(player1.curses).not.toContain(curse);
+        expect(game.decks.monster.discard).toContain(curse);
+        expect(duplicates(game)).toEqual([]);
+    });
+
+    it("\"Give this card to another player, then …\" that gives nothing (the card changed hands meanwhile) leaves the next effect its own target", async () => {
+        const { game, player1, player2, card } = await gameWith("treasure", ["[Paid Effect] Pay 1¢:\nGive this card to another player, then deal 1 damage to a player."]);
+        await game.resolveEntireStack();
+        const item = card as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        game.gainCoins(player1, 2, "debug");
+        const built = TargetBuilder.buildRandomValidTargets(game, player1, item, "inPlay") as { index: number | "tap"; targets: unknown[] };
+        // Given to player 2, the damage to player 1.
+        await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), [player2, player1] as never[], built.index);
+        game.cardHandler.give(player1, player2!, item); // given meanwhile: this gives nothing
+        const hp = [player1.currentHealthPoints, player2!.currentHealthPoints];
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect([player1.currentHealthPoints, player2!.currentHealthPoints]).toEqual([hp[0]! - 1, hp[1]!]);
+    });
 });

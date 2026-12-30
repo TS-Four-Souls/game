@@ -703,6 +703,9 @@ export class CardHandler {
     cards.forEach((card) => {
       this.game.players.forEach((player) => {
         this.removeSoul(player, card);
+        // A curse's own "destroy this" (a custom curse): it leaves its player's curses, as destroyCurse does.
+        if (card instanceof MonsterCard && player.curses.includes(card))
+          this.removeCurse(player, card);
       });
     });
     

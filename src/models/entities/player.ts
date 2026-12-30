@@ -222,9 +222,11 @@ export class Player extends Entity {
     for(const counter of characterCounters)
     {
       const existingCounter = countersPlayer.find(c => c.type === counter.type);
+      // A type only the character has is added as it is (it threw: the player's state couldn't be sent).
       if(existingCounter === undefined)
         countersPlayer.push({ ...counter });
-      existingCounter!.value += counter.value;
+      else
+        existingCounter.value += counter.value;
 
     }
     return countersPlayer;

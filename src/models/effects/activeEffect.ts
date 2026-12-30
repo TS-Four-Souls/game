@@ -1809,13 +1809,16 @@ export function gainCoinsBasedOnCountersEffect(game: Game): SyncEffectFunction {
 }
 export function giveThisToAnotherPlayerEffect(game: Game, selectionOnResolve: boolean): AsyncEffectFunction {
     return async (effectData: EffectData) => {
+        // Its target is read first: given back already, this does nothing, and the next effect reads its own ("Give
+        // this to another player, then this copies a ↷ ability of a non-eternal item").
+        const chosenOnActivation = selectionOnResolve ? undefined : effectData.next;
         if (!(effectData.issuer instanceof Player)) return false;
         if(game.getOwner(effectData.it, "inplay") !== effectData.issuer)
             return false;
         const otherPlayers = game.players.filter(p => p !== effectData.issuer);
         if (otherPlayers.length === 0) return true;
         const chosenPlayer = selectionOnResolve ? (await effectData.selectAndRecord(game, effectData.issuer, 1, 1, otherPlayers, qq("pending.playerToGiveItemTo"), effectData.serializedCardAndBox, true, true)).selected[0]!
-        : effectData.next;
+        : chosenOnActivation;
         if (!(chosenPlayer instanceof Player) || chosenPlayer === effectData.issuer) return false;
         game.cardHandler.give(effectData.issuer, chosenPlayer, effectData.it);
         return true;
