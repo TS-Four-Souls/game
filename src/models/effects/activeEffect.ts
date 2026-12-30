@@ -1298,7 +1298,9 @@ export function dealDamageDividedAsTheyChooseForEachCounterEffect(game: Game, co
 export function dealPaidXDamageDividedAsYouChooseEffect(game: Game): AsyncEffectFunction {
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        const damageToDistribute = data.next as number;
+        // X is the number a "discard your hand" cost left; paid otherwise, no loot card was discarded to play this: 0,
+        // and the next target is what follows ("… and deal 2 damage to a monster").
+        const damageToDistribute = typeof data.peek() === "number" ? data.next as number : 0;
         if(!damageToDistribute || damageToDistribute <= 0)
             return true;
         return dealDamageDividedAsTheyChoose(game, data, data.issuer, damageToDistribute, () => game.playersAndMonsters.filter(e => !(e instanceof Player) || e.isDead === false));

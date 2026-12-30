@@ -1016,4 +1016,21 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player1.inPlay).toContain(theirs!);
         expect(player2!.inPlay).toContain(mine!);
     });
+
+    it("\"[Paid Effect] Pay 1¢:\nYou may choose a monster. … Otherwise, deal X damage divided …, where X is the number of loot cards discarded to play this and deal 2 damage to a monster.\": no loot discarded, X is 0 and the monster chosen takes 2", async () => {
+        const { game, player1, card } = await gameWith("loot", ["[Paid Effect] Pay 1¢:\nYou may choose a monster. Prevent the next instance of damage it would take this turn. Otherwise, deal X damage divided as you choose to any number of monsters or players, where X is the number of loot cards discarded to play this and deal 2 damage to a monster."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        game.gainCoins(player1, 2, "debug");
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, min), remaining: [] })) as never;
+        const monster = game.encounters.monstersNotBeingAttacked[0]!;
+        const hp = monster.currentHealthPoints;
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.cards.indexOf(card as LootCard), [] as never[]);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(monster.currentHealthPoints).toBe(hp - 2);
+    });
 });
