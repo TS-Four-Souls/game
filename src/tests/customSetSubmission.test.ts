@@ -129,8 +129,17 @@ describe("Custom set submissions", () => {
     expect(statuses.at(-1)).toBe(429);
 
     resetSubmissionRateLimits();
-    const full = { ...store, storedBytes: () => CUSTOM_CARD_LIMITS.submission.storedBytesTotal };
-    expect((await submitCustomSet(await archive(manifest("fullset", [lootCard("zap")])), form(), address(), full)).status).toBe(503);
+    // A set that would take the stored files past the limit is refused, with a message that sends the sender to Discord
+    // (customIssues.submit.serverFull); one that just fits is kept.
+    const fullSet = await archive(manifest("fullset", [lootCard("zap")]));
+    const stored = store.list().length;
+    const almostFull = { ...store, storedBytes: () => CUSTOM_CARD_LIMITS.submission.storedBytesTotal - fullSet.byteLength + 1 };
+    const refused = await submitCustomSet(fullSet, form(), address(), almostFull);
+    expect(refused.status).toBe(503);
+    expect(JSON.stringify(refused)).toContain("customIssues.submit.serverFull");
+    expect(store.list()).toHaveLength(stored);
+    const justFits = { ...store, storedBytes: () => CUSTOM_CARD_LIMITS.submission.storedBytesTotal - fullSet.byteLength };
+    expect((await submitCustomSet(fullSet, form(), address(), justFits)).status).toBe(200);
   });
 });
 
