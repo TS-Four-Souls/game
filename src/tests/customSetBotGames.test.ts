@@ -1070,4 +1070,20 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(shown.length).toBeGreaterThan(10);
         expect(Math.max(...shown)).toBeLessThanOrEqual(1);
     });
+
+    it("an item's \"Each character is named isaac, and each item has \" ↷ : Choose a dice roll. Its controller rerolls it\" and eternal and loses all other abilities.\" never makes itself a D6, even once its abilities are subscribed again", async () => {
+        const { game, player1, card } = await gameWith("treasure", ["Each character is named isaac, and each item has \" ↷ : Choose a dice roll. Its controller rerolls it\" and eternal and loses all other abilities."]);
+        await game.resolveEntireStack();
+        const item = card as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        expect(item.isCopyOfAnotherCard).toBe(false);
+        // Becoming a copy of itself and back (a copy ending) subscribes its abilities again: the items in play are D6s.
+        const { restore } = item.becomesCopyOf(item, (c) => game.cardHandler.attachEffectsToCard(c, true), undefined, true);
+        item.resubscribe(() => player1);
+        if (!restore()) item.resubscribe(() => player1);
+        await Promise.resolve();
+        expect(item.isCopyOfAnotherCard).toBe(false);
+        expect(item.slug).toBe("custom-found1-found");
+        expect(player1.inPlay.filter(c => c !== item && c.type !== "eternal").every(c => c.isCopyOfAnotherCard)).toBe(true);
+    });
 });

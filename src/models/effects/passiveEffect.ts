@@ -1150,6 +1150,9 @@ export function isaacEffect(game: Game): SyncEffectFunction {
         // Turns the item into a D6 with only the reroll ability, and makes it eternal.
         // The item's own effects must already be unsubscribed; the caller subscribes the new ones.
         const transform = (item: ItemCard): void => {
+            // Not the card saying it (an item: as it entered play it wasn't in play; once its abilities are subscribed
+            // again, by a copy ending, it would be a D6 without them).
+            if (item === data.it) return;
             // Already a D6: it stays one when it changes control.
             if (restores.some(entry => entry.item === item && !entry.done)) return;
             const wasEternal = item.eternal;
@@ -1171,6 +1174,7 @@ export function isaacEffect(game: Game): SyncEffectFunction {
             player.changeName(toSerializedTranslation( "common.content", { content: "Isaac" }), data.it);
             for(const item of player.inPlay)
             {
+                if (item === data.it) continue;
                 // Unsubscribe the item's own abilities, like loseAllAbilities does. It may stay a copy (e.g. Modeling Clay) under the D6.
                 item.unsubscribeOwnAbilities(); // a loss of all abilities (Cow on a Trash Farm) goes on
                 transform(item);
@@ -1188,7 +1192,7 @@ export function isaacEffect(game: Game): SyncEffectFunction {
         let offTurnStart: (() => void) | null = game.emitter.on("on:turn:start", () => {
             for (const player of game.players)
                 for (const item of player.inPlay) {
-                    if (restores.some(entry => entry.item === item && !entry.done)) continue;
+                    if (item === data.it || restores.some(entry => entry.item === item && !entry.done)) continue;
                     item.unsubscribeOwnAbilities();
                     transform(item);
                     item.resubscribe(() => player);
