@@ -126,9 +126,14 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     // official characters). Every other card: its copies.
     const characterSlug = `${prefix}${CARD_IDS.character}`;
     const holder = game.players.find(p => p.character.slug === characterSlug);
-    if (holder === undefined) problems.push(`CHARACTER ${characterSlug} has no player`);
-    // A copy has the slug of what it copies: a room makes each item a D6 ("each item has … and eternal").
-    else if (!holder.inPlay.some(c => (c.slug.startsWith(prefix) && c.type === "eternal") || c.isCopyOfAnotherCard)) problems.push(`ETERNAL of ${characterSlug} not in play`);
+    // Its eternal card can replace it as it enters play ("Replace your character with it and your starting item …"): the
+    // character is gone, its eternal card outside the game.
+    const replaced = game.cardHandler.outsideGameCards.some(c => c.slug === `${prefix}${CARD_IDS.eternal}`);
+    if (holder === undefined && !replaced) problems.push(`CHARACTER ${characterSlug} has no player`);
+    // A copy has the slug of what it copies: a room makes each item a D6 ("each item has … and eternal"). The eternal card
+    // can be a soul ("When this enters play, this becomes a soul …").
+    else if (holder !== undefined && !holder.inPlay.some(c => (c.slug.startsWith(prefix) && c.type === "eternal") || c.isCopyOfAnotherCard)
+        && !holder.souls.some(c => c.slug.startsWith(prefix) && c.type === "eternal")) problems.push(`ETERNAL of ${characterSlug} not in play`);
     const deckCard = (c: { type: string }) => c.type !== "character" && c.type !== "eternal";
     const expected = manifest.cards.filter(deckCard).flatMap(c => Array.from({ length: c.count }, () => `${prefix}${c.id}`)).toSorted();
     const found = [...customCards].filter(deckCard).map(c => c.slug).toSorted();

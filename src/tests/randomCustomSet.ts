@@ -33,6 +33,7 @@ const CARD_PLAN: readonly Plan[] = [
 export const CARD_IDS = {
     monsters: CARD_PLAN.flatMap((p, i) => (p.kind === "monster" ? [`c${i}`] : [])),
     character: `c${CARD_PLAN.findIndex(p => p.kind === "character")}`,
+    eternal: `c${CARD_PLAN.findIndex(p => p.kind === "eternal")}`,
     room: `c${CARD_PLAN.findIndex(p => p.kind === "room")}`,
 };
 const ATTACKABLE = ["bmonster", "cmonster", "hmonster", "boss", "epic"] as const;
