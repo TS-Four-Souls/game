@@ -1493,7 +1493,7 @@ export function discardTopOfDeckEffect(game: Game, youMayEffectHanging: boolean[
         if (data.issuer instanceof Player === false) return false;
         // The deck chosen as it was played (its target) is read, or the next effect would read it ("…, then choose a player").
         const chosen = data.peek();
-        const selection = chosen instanceof Deck ? [data.next as Deck] :
+        const selection = chosen instanceof Deck ? [data.next as Deck<Card>] :
             (await data.selectAndRecord(game, data.issuer, youMay ? 0 : 1, 1, deckSelector(undefined, game)(data.issuer), qq("pending.deckToDiscardTopCardOf"), data.serializedCardAndBox, true, true)).selected;
         if(selection.length === 0) return true;
         const deck = selection[0];
