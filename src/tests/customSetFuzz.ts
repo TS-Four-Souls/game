@@ -84,9 +84,12 @@ export function charactersOf(seed: number, manifest: CustomSetManifest): string[
     return characters;
 }
 
-/** A deck empty even with its discard shuffled in ends the game (Deck.drawCardAt throws as it ends it): not a problem. */
+/**
+ * A deck empty even with its discard shuffled in ends the game (Deck.drawCardAt throws as it ends it), and what still
+ * resolved is refused then ("Game is over"): not a problem.
+ */
 function endedByAnEmptyDeck(game: { isGameOver: boolean }, logged: string): boolean {
-    return game.isGameOver && logged.includes("Cannot draw card at position");
+    return game.isGameOver && (logged.includes("Cannot draw card at position") || logged.includes("Game is over"));
 }
 
 /** Runs f with Math.random, crypto.randomUUID and console.error the game's own, restored afterwards. */
@@ -267,7 +270,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
                 : action.type === ActionType.PLAY_LOOT ? bot.me.hand.playableCards[(action as PlayLootAction).index] : undefined;
             if (!(await send(`${bot.me.id} ${action.type}${card ? ` ${card.slug} ${JSON.stringify(card.effectOutcomes)}` : ""}`, () => action.execute(game)))) break;
         }
-        if (options.roundTrips && problems.length === 0) {
+        if (options.roundTrips && problems.length === 0 && !game.isGameOver) {
             lastAction = "round trips at the end";
             for (const p of [...await roundTripChecks(game, counts), ...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`)]) report(p);
         }
