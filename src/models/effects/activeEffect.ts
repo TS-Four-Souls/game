@@ -1203,9 +1203,12 @@ export function flipAndAddAttackEffect(game: Game): AsyncEffectFunction {
 
 export function flipEternalItemYouControlEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        const item = data.peek() as ItemCard;
+        // Read like any target: what follows reads on ("…, then subtract 3 from a roll"); "recharge it" reads it again.
+        // Only an eternal item is its target: anything else belongs to what follows.
+        const item = data.peek();
         if(!(item instanceof ItemCard) || !item.eternal)
             return false;
+        data.next;
         if(data.issuer instanceof Player === false)
             return false;
         if(!item.owner || item.owner !== data.issuer)

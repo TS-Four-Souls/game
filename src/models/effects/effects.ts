@@ -469,6 +469,8 @@ export class EffectInterface {
     /**
      * Pays the cost of a loot card written as "[Paid Effect] cost: effect", when it is played.
      * Values recorded by the payment (e.g. the number of discarded cards) are appended to the targets.
+     * Returns the targets the payment left unread: the effect's own (the cost's come first, "[Paid Effect] Destroy an
+     * item you control:\nChoose one-…"), as an item's ability reads on from its paid cost.
      * Stays synchronous when the payment is synchronous.
      */
     payPlayCost(issuer: Player, targets: any[]): any[] | Promise<any[]> {
@@ -483,7 +485,7 @@ export class EffectInterface {
                 throw new GameError(`Payment denied for ${this.it.slug}, with targets: "${JSON.stringify(TargetBuilder.convertToSelectionItems(targets))}".`,
                     toSerializedTranslation("error.paymentDenied", { card: this.it.nameKey })
                 );
-            return data.targets;
+            return data.remaining;
         };
         const paid = effect.executePayment(data);
         return paid instanceof Promise ? paid.then(checkPayment) : checkPayment(paid);
@@ -540,7 +542,8 @@ export class EffectInterface {
                 // Validate targets before calling effect function
                 if(this.it instanceof LootCard === false || this.it.trinket === false)
                 {
-                    if (effect.targetStillValid(this._issuer!, targets)) {
+                    // A cost was paid as the card was played: these are the effect's own targets (payPlayCost).
+                    if (effect.targetStillValid(this._issuer!, targets, effect.effectTargetsSelector)) {
                         await effect.effectFunction(new EffectData(this.it, () => this._issuer!, targets, effect.getVisualEffectBoxFromTargets(targets)));
                     }
                     await this.subscribeAll(() => this._issuer!);

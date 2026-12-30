@@ -768,4 +768,43 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player1.canIUseLootThisTurn).toBe(false);
         expect(player2!.canIUseLootThisTurn).toBe(true);
     });
+
+    it("a loot card's cost reads its own targets: \"[Paid Effect] Destroy an item you control:\\nChoose one-…\" resolves the option chosen, not the item destroyed", async () => {
+        const { game, player1, card } = await gameWith("loot", ["[Paid Effect] Destroy an item you control:\nChoose one-\nGain 1¢.\nGain 2¢."]);
+        await game.resolveEntireStack();
+        const item = game.decks.treasure.cards.find(c => !c.eternal && c.effectOutcomes.every(t => !t.toLowerCase().includes("enters play")))! as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        const built = TargetBuilder.buildRandomValidTargets(game, player1, card as LootCard, "hand") as { targets: unknown[] };
+        expect(built.targets).toContain(item);
+        const coins = player1.coins;
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.cards.indexOf(card as LootCard), built.targets as never[]);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.inPlay).not.toContain(item);
+        expect(player1.coins).toBeGreaterThan(coins);
+    });
+
+    it("\"Flip an eternal item you control if able, then deal 1 damage to a player.\": the damage goes to the player chosen, not to the item flipped", async () => {
+        const custom = { id: "found", type: "loot", effectOutcome: ["Flip an eternal item you control if able, then deal 1 damage to a player."], boxes: {}, i18n: { en: { name: "Found" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["rwz-quote", "b2-lilith"], customCards: [customCardToEngineJson("found1", custom)] });
+        await game.resolveEntireStack();
+        const card = game.obtainCard("custom-found1-found") as LootCard;
+        const eternal = player1.inPlay[0]! as ItemCard;
+        expect(eternal.eternal).toBe(true);
+        const flipped = eternal.flipped;
+        game.cardHandler.addCardToHand(player1, card);
+        game.entityHandler.addLootPlay(player1, 1);
+        const hp = player2!.currentHealthPoints;
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.cards.indexOf(card), [eternal, player2] as never[]);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(eternal.flipped).toBe(!flipped);
+        expect(player2!.currentHealthPoints).toBe(hp - 1);
+    });
 });

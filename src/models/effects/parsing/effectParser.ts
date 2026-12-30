@@ -2454,10 +2454,16 @@ function parseSequence(first: string, second: string, afterPeriod: boolean, runS
     const firstParsed = effectParser(first.trim(), game, selectionOnResolve, youMayEffectHanging);
     const secondParsed = effectParser(second.trim(), game, selectionOnResolve && !afterPeriod, youMayEffectHanging);
     const secondFunction = afterPeriod ? active.selectTargetsOnResolveEffect(game, secondParsed) : secondParsed.effectFunction;
+    // "Flip an eternal item you control if able, then recharge it": "it" is the target A read, read again. Every other B
+    // reads on from A's targets ("…if able, then subtract 3 from a roll").
+    const rereadsFirst = /^recharge it\.?$/.test(second.trim());
     return {
         effectFunction: async (data: EffectData): Promise<boolean> => {
-            if (runSecond(Boolean(await firstParsed.effectFunction(data))))
+            const firstStart = data.targets.length - data.remaining.length;
+            if (runSecond(Boolean(await firstParsed.effectFunction(data)))) {
+                if (rereadsFirst) data.readFrom(firstStart);
                 await secondFunction(data);
+            }
             return true;
         },
         targetSelectors: afterPeriod ? firstParsed.targetSelectors : [...firstParsed.targetSelectors, ...secondParsed.targetSelectors]
