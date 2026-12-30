@@ -9,7 +9,7 @@ import { chooseOneEffect, putMonsterUnderThisEffect, revealTopLootDeckAndEachPla
 import { effectParser } from "@/models/effects/parsing/effectParser";
 import { rollXChoose1Effect } from "@/models/effects/passiveEffect";
 import { TargetBuilder } from "@/models/targetBuilder";
-import type { SelectionItem } from "@/shared/api";
+import { END_OF_CHOICE, type SelectionItem } from "@/shared/api";
 import { customSetManifestSchema, ONE_TAP_ABILITY, zodIssueMessage, type CustomCard } from "@/shared/customCards";
 import * as helper from "@/utils/gameRequestHelpers";
 import { renderAbility, validateAbility, validateCard, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
@@ -96,13 +96,13 @@ describe("Found by the custom set bot games", () => {
         expect(validateCard([tap("gain-xc"), tap("loot-x")], "item")).toEqual([{ path: [1], message: ONE_TAP_ABILITY }]);
     });
 
-    it("\"choose one\" may follow a cost that chooses items (the engine places the option), but nothing may follow \"recharge up to 1 items you control\" with \"then\"", () => {
+    it("\"choose one\" may follow a cost that chooses items (the engine places the option), and \"recharge up to 1 items you control\" may be followed with \"then\"", () => {
         const leaf = (id: string, n?: number[]): EffectNode => ({ kind: "leaf", id, n });
         const chooseOne: EffectNode = { kind: "chooseOne", options: [leaf("gain-xc", [1]), leaf("loot-x", [1])] };
         for (const cost of [{ id: "destroy-an-item" }, { id: "destroy-items", n: [2] }, { id: "give-an-item" }, { id: "pay-coins", n: [1] }])
             expect(validateAbility({ kind: "paid", cost, effect: chooseOne }, "item")).toEqual([]);
         const then: EffectNode = { kind: "sequence", link: "then", parts: [leaf("recharge-up-to-x-items-you-control", [1]), leaf("gain-xc", [1])] };
-        expect(validateAbility({ kind: "play", effect: then }, "loot").map(i => strictEnglish(i.message))).toContain("Its number of targets is up to you, so it would take those of what follows: put it last, or join with a period.");
+        expect(validateAbility({ kind: "play", effect: then }, "loot").map(i => strictEnglish(i.message))).toEqual([]);
     });
 
     it("a loot card that becomes a soul as it is played isn't also discarded, nor once a roll says it", async () => {
@@ -305,6 +305,21 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(validateCard([{ kind: "entersAsItem" }, { kind: "event", effect: gain }], "event").map(i => strictEnglish(i.message))).toEqual(["An item card can't have this kind of ability."]);
         expect(validateCard([{ kind: "entersAsItem" }, { kind: "tap", effect: gain }], "event")).toEqual([]);
         expect(validateCard([{ kind: "event", effect: gain }], "event")).toEqual([]);
+    });
+
+    it("a character stays in play: the card maker refuses what would move it (the engine leaves it in place)", () => {
+        const leaf = (id: string, n?: number[]): EffectNode => ({ kind: "leaf", id, n });
+        const destroyed: AbilityNode = { kind: "paid", cost: { id: "destroy-this" }, effect: leaf("loot-x", [2]) };
+        const given: AbilityNode = { kind: "tap", effect: leaf("give-this-to-another-player") };
+        const swapped: AbilityNode = { kind: "tap", effect: leaf("swap-this-with-a-non-eternal-item-another-player-controls") };
+        const loot: AbilityNode = { kind: "tap", effect: leaf("loot-x", [1]) };
+        const character = (a: AbilityNode) => validateCard([a], "item", { character: true }).map(i => strictEnglish(i.message));
+        expect(character(destroyed)).toEqual(["A character always stays in play: \"destroy this\" can't move it."]);
+        expect(character(given)).toEqual(["A character always stays in play: \"give this to\" can't move it."]);
+        expect(character(swapped)).toEqual(["A character always stays in play: \"swap this with\" can't move it."]);
+        expect(character(loot)).toEqual([]);
+        // An item may.
+        for (const a of [destroyed, given, swapped]) expect(validateCard([a], "item")).toEqual([]);
     });
 
     it("attack modifiers come off in any order: a +1 leaving play after a -2 doesn't throw (a room discarded mid-resolution)", async () => {
@@ -1312,5 +1327,62 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         });
         expect(errors).toEqual([]);
         expect(player2!.inPlay).not.toContain(theirs); // rerolled
+    });
+    it("\"Deal 1 damage to up to 2 monsters or players\": choosing 1 or none activates it (it asked again forever), and what follows reads its own targets", async () => {
+        const activate = (game: Game, player: Game["players"][number], item: ItemCard, targetChoices: SelectionItem[]) =>
+            helper.executeActivateRequest(game, { type: "inPlay", index: player.inPlay.indexOf(item), effectIndex: "tap", targetChoices } as never, player);
+        const item = (s: Awaited<ReturnType<typeof gameWith>>) => { s.game.cardHandler.addInPlay(s.player1, s.card as ItemCard); return s.card as ItemCard; };
+        const asItem = (target: unknown) => TargetBuilder.convertToSelectionItems([target])[0]!;
+
+        // Alone (Hemoptysis): one target, then done.
+        const alone = await gameWith("treasure", ["[Tap Effect] Deal 1 damage to up to 2 monsters or players."]);
+        const aloneItem = item(alone);
+        const p2 = alone.player2!;
+        const health = p2.currentHealthPoints;
+        expect((await activate(alone.game, alone.player1, aloneItem, [asItem(p2), END_OF_CHOICE])).complete).toBe(true);
+        await resolveAll(alone.game);
+        expect(p2.currentHealthPoints).toBe(health - 1);
+
+        // Followed by "then kill a monster": 1 target, or none, then the monster.
+        for (const chosen of [1, 0]) {
+            const s = await gameWith("treasure", ["[Tap Effect] Deal 1 damage to up to 2 monsters or players, then kill a monster."]);
+            const it = item(s);
+            const other = s.player2!;
+            const monster = s.game.monsters[0]!;
+            const before = other.currentHealthPoints;
+            const first: SelectionItem[] = chosen === 1 ? [asItem(other), END_OF_CHOICE] : [END_OF_CHOICE];
+            const next = await activate(s.game, s.player1, it, first);
+            expect(next.complete).toBe(false);
+            expect(next.max).toBe(1); // the kill's monster, not the damage's targets again
+            expect((await activate(s.game, s.player1, it, [...first, asItem(monster)])).complete).toBe(true);
+            await resolveAll(s.game);
+            expect(other.currentHealthPoints).toBe(before - chosen);
+            expect(monster.isDead || !s.game.monsters.includes(monster)).toBe(true);
+        }
+    });
+    it("\"Each time a player rolls a 3, choose one- … Deal 1 damage to up to 2 monsters or players, then kill a monster.\": chosen as it resolves, 1 of up to 2 leaves the monster to the kill (it took it, the kill had none)", async () => {
+        const { game, player1, player2, card } = await gameWith("treasure", ["Each time a player rolls a 3, choose one-\nGain 1¢.\nDeal 1 damage to up to 2 monsters or players, then kill a monster."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addInPlay(player1, card as ItemCard);
+        const monster = game.monsters[0]!;
+        const health = player2!.currentHealthPoints;
+        let fired = 0; // the trigger fires again (a 3 each roll): player 2 is chosen the first time only
+        game.select = (async (_p: unknown, _min: number, max: number, options: unknown[]) => {
+            const option = options.find(o => typeof (o as { description?: unknown }).description === "string" && (o as { description: string }).description.startsWith("deal"));
+            if (option) return { selected: [option], remaining: [] }; // the option
+            return { selected: max === 2 ? (fired++ === 0 ? [player2] : []) : [options.includes(monster) ? monster : options[0]], remaining: [] };
+        }) as never;
+        const damaged: unknown[] = [];
+        const dealDamage = game.entityHandler.dealDamage.bind(game.entityHandler);
+        game.entityHandler.dealDamage = ((...args: Parameters<typeof dealDamage>) => { damaged.push(args[1]); return dealDamage(...args); }) as never;
+        game.random = () => 0.4; // a 3
+        const errors = await errorsDuring(async () => {
+            game.rollDice(player2!, player2!.character);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(damaged).not.toContain(monster); // killed, not damaged
+        expect(player2!.currentHealthPoints).toBe(health - 1);
+        expect(monster.isDead || !game.monsters.includes(monster)).toBe(true);
     });
 });

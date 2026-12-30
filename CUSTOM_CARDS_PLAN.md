@@ -429,9 +429,10 @@ these messages and only saves a valid tree. The rules are of two kinds.
   - "Kill …" can be followed by ", then" or a period, but not by "and": "kill a monster and loot 1" is
     read as one kill.
   - What chooses up to a number of targets on activation ("deal 1 damage to up to 2 monsters or
-    players", `TAKES_TARGETS_LEFT`) is last in its sentence: the targets are one list, and it would
-    take those chosen for what follows ", then" or "and". After a period, what follows chooses as it
-    resolves.
+    players") may be followed: fewer than the maximum chosen (or none) is closed with `END_OF_CHOICE`
+    (the client, the bots), the selector ends there, and the targets built carry `END_OF_TARGETS`
+    where the effect stops reading (`EffectData.takeUpTo`), so what follows reads its own. Before, choosing
+    fewer than the maximum asked the same question again (Hemoptysis), forever when choosing none.
   - "While you control this soul, …" holds a lasting ability or a trigger, checked as an item's (it is
     the player's who has the soul), which can't say "this" (it is about that player, not the card). Not
     "when you start the game, …" (`SOUL_UNSUPPORTED`: before anyone has a soul). `customCards.ts`
@@ -695,8 +696,9 @@ custom sets panel. Everything stays in the player's browser until they export or
    uploads it as a file. The plain logic is in `utils/cardMaker.ts` (draft → manifest, slots,
    renames, import).
 
-Not done: a live preview of a card's text in each language (the image is the player's own), and
-two card maker tabs open at once (the last save wins).
+"As players see it" (`card-preview.tsx`) shows, for each language of the game, the image, name and quote
+a player gets: the set's own, or its main language's. A tab that sees another tab save the draft
+(`BroadcastChannel`) stops saving and asks to open the latest version, so the last save doesn't win silently.
 
 ---
 
@@ -873,11 +875,12 @@ Each later batch of 4800 new sets ran on the code of its start; every failure wa
 The last two batches, on nearly the final code: 2 engine failures in 9600 games (0.02%, the slow game included), both
 fixed. A rare bug of a card combination no batch drew is still possible: each batch found one or two new ones.
 
+Done since: "up to X" targets followed by ", then" or "and" (§4.1, `END_OF_CHOICE`); a character in the card maker
+refuses what moves "this" (`validateCard`'s `character`, `customIssues.abilities.characterStays`); the unused custom
+keys removed from en.json.
+
 **Left:**
-- `TAKES_TARGETS_LEFT` kept: "up to X" targets are read as one list, with no count per selector;
-- the card maker has no "character" kind, so abilities that move "this" aren't refused on a character (the engine
-  leaves it in place); it needs new en.json keys;
-- unused en.json keys: `customIssues.ability.chooseOneAfterItemCost`, `error.cannotReduceAttackPointsBelow0`,
+- unused en.json keys also in the other languages (not removed from en.json alone): `error.cannotReduceAttackPointsBelow0`,
   `error.attackPointsCannotBeNegative`.
 
 ---
@@ -945,7 +948,7 @@ Tests: `src/tests/customSetSubmission.test.ts` (in-memory store, a mini data rep
 | M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 97.3% of official abilities can be built, souls' abilities, 28 official cards rebuilt and tested, the effect editor page `/effects` (§4) | M3 |
 | M7 ✅ | Card maker | Form, effect builder, boxes editor, import/export, validation. Done: `/card-maker` (§5), shared `.fscards` reader and writer, shared text regions, required number boxes | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
-| M9 ✅ | Bots + fuzzing | Done: bot games with random custom sets, and the fixes they led to; heavy M9: every card kind, 2–4 players, the invariant checks, saved and loaded games, 0.54% of 2400 games failing (§9) | M4, M6 |
+| M9 ✅ | Bots + fuzzing | Done: bot games with random custom sets, and the fixes they led to; heavy M9: every card kind, 2–4 players, the invariant checks, saved and loaded games, about 0.02% of games failing in the last batches (§9) | M4, M6 |
 | M10 ✅ | Submission | Done: "Send to the game" in the card maker, the submissions store and admin section, `import:custom` (§10) | M7 |
 
 M4 can first be tested with hand-written `.fscards` files, before the card maker exists.

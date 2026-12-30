@@ -21,7 +21,7 @@ import type { StackElement } from "../stack";
 import { DamageOnStack, DiceRoll, } from "../stackElement";
 import { TargetBuilder } from "../targetBuilder";
 import { deckSelector, inplayUnchargedItemSelector as inplayChargeableItemSelector, isChooseOneOptions, visibleItemSelector } from "../targetSelector";
-import { type DeckType, EffectData, type EffectFunction, type SyncEffectFunction, type AsyncEffectFunction, type TargetsSelector, type DecksCollection } from "../types/cardTypes";
+import { type DeckType, EffectData, END_OF_TARGETS, type EffectFunction, type SyncEffectFunction, type AsyncEffectFunction, type TargetsSelector, type DecksCollection } from "../types/cardTypes";
 import type { OnTurnEndData, OnTurnStartData } from "../types/eventTypes";
 import { effectParser, INFINITY, type ParsedEffect, type SyncParsedEffect } from "./parsing/effectParser";
 import * as passive from "./passiveEffect";
@@ -925,9 +925,7 @@ export function makePlayersLootXEffect(game: Game, x: number, selectionOnResolve
         if(selectionOnResolve) {
             players = (await data.selectAndRecord(game, data.issuer as Player, 0, game.players.length, game.players, qq("pending.anyPlayers"), data.serializedCardAndBox, true, true)).selected as Player[];
         } else {
-            while(data.peek() instanceof Player) {
-                players.push(data.next as Player);
-            }
+            players = data.takeUpTo(game.players.length, (t): t is Player => t instanceof Player);
         }
         for(const player of players) {
             game.loot(player, x);
@@ -1663,11 +1661,8 @@ export function flipCharacterEffect(game: Game): SyncEffectFunction {
 
 export function dealDamageToUpToXMonstersOrPlayersEffect(game: Game, maxTargets: number, dmg: number): SyncEffectFunction {
     return (data: EffectData) => {
-        for (let i = 0; i < maxTargets; i++) {
-            const target = data.next as Entity;
-            if(!target || !(target instanceof Entity)) break;
+        for (const target of data.takeUpTo(maxTargets, (t): t is Entity => t instanceof Entity))
             game.entityHandler.dealDamage(data.issuer as Entity, target, data.cardAndBox, dmg);
-        }
         return true;
     }
 }
@@ -3342,15 +3337,8 @@ export function rechargeUpToXItems(game: Game, x: number, type: "youControl" | "
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
         const possible = type === "youControl" ? data.issuer.inPlay : game.players.flatMap(p => p.inPlay);
+        // Chosen as it resolves: the targets left are those of what follows ("…, then change the result of a dice roll").
         const itemsToRecharge = (await data.selectAndRecord(game, data.issuer, 0, x,possible, qq("selector.rechargeableItems"), data.serializedCardAndBox, false, true, true)).selected;
-        for(let i = 0; i < x; i++) {
-            // Looked at first: the next target can be that of what follows ("…, then change the result of a dice roll").
-            const next = data.peek();
-            if(!next || !(next instanceof ItemCard) || !game.visibleItems.includes(next) || next === data.it)
-                break;
-            data.next;
-            itemsToRecharge.push(next as ItemCard);
-        }
         for (const item of itemsToRecharge) {
             game.cardHandler.recharge(item, data.it);
         }
@@ -3362,13 +3350,8 @@ export function rechargeUpToXOtherItemsEffect(game: Game, x: number): SyncEffect
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
 
-        const itemsToRecharge = [];
-        for(let i = 0; i < x; i++) {
-            const next = data.next;
-            if(!next || !(next instanceof ItemCard) || !game.visibleItems.includes(next) || next === data.it)
-                continue;
-            itemsToRecharge.push(next as ItemCard);
-        }
+        const itemsToRecharge = data.takeUpTo(x, (t): t is ItemCard => t instanceof ItemCard)
+            .filter(item => game.visibleItems.includes(item) && item !== data.it);
         for (const item of itemsToRecharge) {
             game.cardHandler.recharge(item, data.it);
         }
@@ -4056,6 +4039,7 @@ export function selectTargetsOnResolveEffect(game: Game, parsed: ParsedEffect): 
                     given.splice(given.indexOf(target), 1);
                     data.addTarget(target);
                 }
+                if (preset.length < selector.max && selectors.length > 0) data.addTarget(END_OF_TARGETS);
                 continue;
             }
             if (options.length < selector.min)
@@ -4068,6 +4052,9 @@ export function selectTargetsOnResolveEffect(game: Game, parsed: ParsedEffect): 
                 } else
                     data.addTarget(target);
             }
+            // Fewer than the maximum ("up to 3"): what follows reads its own targets, not more of these (takeUpTo).
+            if (selected.length < selector.max && !selected.some(isChooseOneOptions) && selectors.length > 0)
+                data.addTarget(END_OF_TARGETS);
         }
         if (parsed.targetSelectors.length > 0) data.readFrom(chosenFrom);
         return parsed.effectFunction(data);

@@ -420,9 +420,6 @@ export const AFTER_DESTROY_THIS: ReadonlySet<string> = new Set(["this-becomes-a-
 const ABOUT_THIS_MONSTER: ReadonlySet<string> = new Set(["cancel-the-attack", "cancel-an-attack-against-this"]);
 /** Leaves that clear the targets of what follows them (lootEqualToCardsDiscardedEffect): only last. */
 const CLEARS_TARGETS: ReadonlySet<string> = new Set(["loot-equal-to-the-number-of-cards-discarded-in-this-way", "loot-equal-to-the-number-of-cards-discarded"]);
-/** Leaves whose targets chosen on activation are any number up to a limit: the targets are one list, and they would take
- *  those chosen for what follows them in the same sentence. */
-const TAKES_TARGETS_LEFT: ReadonlySet<string> = new Set(["deal-x-damage-to-up-to-x-monsters-or-players", "recharge-up-to-x-other-items-in-play", "choose-any-number-of-players-those-players-loot-x", "recharge-up-to-x-items-you-control"]);
 /** Leaves that are a roll's result, never all of them: "roll again" rolls the same dice again (Water Bottle). */
 export const ONLY_RESULT: ReadonlySet<string> = new Set(["roll-again"]);
 
@@ -812,8 +809,6 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
                 issues.push({ path, message: msg("customIssues.ability.onlyOnceDestroyed", { destroyThis: "destroy this", example: "Destroy this. If you do, …" }) });
             if (t.endsWith(".") && ctx.followed) issues.push({ path, message: msg("customIssues.ability.endsText") });
             if (CLEARS_TARGETS.has(leaf.id) && ctx.followed) issues.push({ path, message: msg("customIssues.ability.clearsTargets") });
-            if (TAKES_TARGETS_LEFT.has(leaf.id) && (ctx.followed === "then" || ctx.followed === "and"))
-                issues.push({ path, message: msg("customIssues.ability.takesTargetsLeft") });
             if (ctx.gives && ctx.gives.split("").some(r => leaf.presetBy?.split(" ").includes(r)))
                 issues.push({ path, message: ctx.chosen ? msg("customIssues.ability.presetByChoice") : msg("customIssues.ability.presetByTrigger") });
             if (ctx.chosen && ctx.gives?.includes("m") && /\bthat player\b(?! or monster)/.test(t)) issues.push({ path, message: msg("customIssues.ability.thatPlayerMayBeMonster", words("thatPlayer")) });
@@ -1145,8 +1140,9 @@ const ABOUT_BEING_ATTACKED = /\bagainst this\b|^when an attack is declared on th
  * - The card becomes an item once at most ("this becomes an item with" is found by its text). An event that becomes an
  *   item as it enters play has the item's abilities besides (abilityKind), at least one; an event that becomes an item
  *   with "…" has no other ability (the engine runs only that one on the event).
+ * - A character (read as an item, with `character`) stays in play: nothing moves "this" (the engine leaves it).
  */
-export function validateCard(abilities: readonly AbilityNode[], kind: CardKind): CatalogueIssue[] {
+export function validateCard(abilities: readonly AbilityNode[], kind: CardKind, options: { character?: boolean } = {}): CatalogueIssue[] {
     const issues: CatalogueIssue[] = [];
     const texts = abilities.map(renderAbility);
     const levels = abilities.some((a, i) => a.kind !== "level" && GIVES_LEVELS.test(texts[i]!.toLowerCase()));
@@ -1169,6 +1165,8 @@ export function validateCard(abilities: readonly AbilityNode[], kind: CardKind):
             issues.push({ path: [i], message: msg(NOT_ON_KIND.item) });
         if (a.kind === "tap" && abilities.findIndex(b => b.kind === "tap") < i)
             issues.push({ path: [i], message: ONE_TAP_ABILITY });
+        const moves = options.character ? MOVES_THIS.exec(texts[i]!) : null;
+        if (moves) issues.push({ path: [i], message: msg("customIssues.abilities.characterStays", { text: moves[0].toLowerCase() }) });
     });
     if (entersAsItem > 0 && abilities.length === entersAsItem)
         issues.push({ path: [abilities.findIndex(a => a.kind === "entersAsItem")], message: msg("customIssues.abilities.itemNeedsAbility") });
@@ -1176,6 +1174,8 @@ export function validateCard(abilities: readonly AbilityNode[], kind: CardKind):
 }
 
 const BECOMES_ITEM_WITH = /\b(this|it) becomes an item with "/i;
+/** What takes "this" out of play, or to another player: not a character (validateCard). */
+const MOVES_THIS = /\bdestroy this\b|\bgive this (card )?to\b|\bswap this with\b|\bthis becomes a soul\b|\bput this (into|on|in)\b/i;
 
 /**
  * The kind of card an ability is validated for (validateAbility): an event that becomes an item as it enters play

@@ -913,11 +913,12 @@ describe("Validation", () => {
         expect(issues({ kind: "tap", effect: { kind: "sequence", link: "and", parts: [leaf("kill-a-monster"), gain(1)] } })).toContain("Can't be followed by \"and\": join with \", then\" or a period.");
     });
 
-    it("puts what chooses up to a number of targets last in its sentence", async () => {
+    it("lets what chooses up to a number of targets be followed in its sentence", async () => {
         const upTo: EffectNode = { kind: "leaf", id: "deal-x-damage-to-up-to-x-monsters-or-players", n: [1, 2] };
-        const message = "Its number of targets is up to you, so it would take those of what follows: put it last, or join with a period.";
-        for (const link of ["then", "and"] as const)
-            expect(issues({ kind: "tap", effect: { kind: "sequence", link, parts: [upTo, leaf("kill-a-monster")] } })).toContain(message);
+        // Fewer than the maximum chosen closes its targets (END_OF_CHOICE): what follows reads its own.
+        const then: AbilityNode = { kind: "tap", effect: { kind: "sequence", link: "then", parts: [upTo, leaf("kill-a-monster")] } };
+        expect(issues(then)).toEqual([]);
+        await builds("item", then, "[Tap Effect] Deal 1 damage to up to 2 monsters or players, then kill a monster.");
         // After a period, what follows chooses its targets as it resolves; before it, the earlier target is read first.
         const period: AbilityNode = { kind: "tap", effect: { kind: "sequence", link: "period", parts: [upTo, leaf("kill-a-monster")] } };
         await builds("item", period, "[Tap Effect] Deal 1 damage to up to 2 monsters or players. Kill a monster.");

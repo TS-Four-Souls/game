@@ -6,7 +6,7 @@ import { TargetBuilder } from "../targetBuilder";
 import { isChooseOneOptions } from "../targetSelector";
 import { combineEffectFunctions } from "./activeEffect";
 import type { ActiveEffectEntry, SerializedChooseOne, VisualEffectBox } from "@/shared/api";
-import type { SyncEffectFunction } from "../types/cardTypes";
+import { END_OF_TARGETS, type SyncEffectFunction } from "../types/cardTypes";
 import { toSerializedTranslation } from "@/utils/translation";
 import { GameError } from "@/models/GameError";
 
@@ -134,6 +134,13 @@ export class Effect {
                     let admisibleTargetsIndex = 0;
                     let nbTargetsForSelector = 0;
                     for (const t of targetsList) {
+                        if (t === END_OF_TARGETS) { // the selector took fewer than its maximum
+                            if (admisibleTargetsIndex >= selectors.length || nbTargetsForSelector < selectors[admisibleTargetsIndex]!.min)
+                                return false;
+                            admisibleTargetsIndex++;
+                            nbTargetsForSelector = 0;
+                            continue;
+                        }
                         // Move to the next selector while the current one is full or doesn't accept this target
                         while (admisibleTargetsIndex < selectors.length) {
                             const sel = selectors[admisibleTargetsIndex]!;
@@ -149,6 +156,8 @@ export class Effect {
                         nbTargetsForSelector++;
                     }
                     // The current selector and every remaining one must have reached their minimum
+                    if (admisibleTargetsIndex >= selectors.length)
+                        return true;
                     if (nbTargetsForSelector < selectors[admisibleTargetsIndex]!.min)
                         return false;
                     return selectors.slice(admisibleTargetsIndex + 1).every(sel => sel.min <= 0);
@@ -196,6 +205,11 @@ export class Effect {
                 // Regular selector - check the next `selector.max` targets
                 for (let j = 0; j < selector.max && targetIndex < targets.length; j++) {
                     const target = targets[targetIndex];
+                    if (target === END_OF_TARGETS) { // the selector took fewer than its maximum
+                        if (j < selector.min) return false;
+                        targetIndex++;
+                        break;
+                    }
                     if (!admissibleTargets.includes(target)) {
                         if (j >= selector.min) {
                             // If we have already validated the minimum required targets, we can ignore extra invalid targets

@@ -24,6 +24,10 @@ export interface TargetsSelector {
     max: number;
 }
 
+/** In an ability's targets, after those of a selector that took fewer than its maximum ("up to 2 monsters": 1) when
+ *  another selector follows: where the effect reading them stops (takeUpTo). `next` steps over it. */
+export const END_OF_TARGETS: Readonly<{ endOfTargets: true }> = Object.freeze({ endOfTargets: true as const });
+
 /**
  * Data passed to effect functions during execution
  */
@@ -87,20 +91,33 @@ export class EffectData {
     }
 
     get next(): any {
+        while (this._targets[this._nextIndex] === END_OF_TARGETS) this._nextIndex++;
         if (this._nextIndex >= this._targets.length) {
             return undefined;
         }
         return this._targets[this._nextIndex++];
     }
+
+    /** The next targets an "up to `max`" effect chose (`accept`ed ones, at most `max`), stopping where its selector
+     *  ended (END_OF_TARGETS, read past). */
+    takeUpTo<T>(max: number, accept: (target: any) => target is T): T[] {
+        const taken: T[] = [];
+        while (taken.length < max && this._nextIndex < this._targets.length && accept(this._targets[this._nextIndex]))
+            taken.push(this._targets[this._nextIndex++]);
+        if (this._targets[this._nextIndex] === END_OF_TARGETS) this._nextIndex++;
+        return taken;
+    }
     
     peek(index: number = -1): any {
-        if (index === -1)
+        if (index === -1) {
             index = this._nextIndex;
+            while (this._targets[index] === END_OF_TARGETS) index++; // what `next` reads
+        }
         return this._targets[index];
     }
     
     get remaining(): any[] {
-        return this._targets.slice(this._nextIndex);
+        return this._targets.slice(this._nextIndex).filter(t => t !== END_OF_TARGETS);
     }
 
     addTarget(target: any): void {

@@ -1,5 +1,5 @@
 import { shuffle } from "@/utils/auxiliary";
-import { type DeckName, type SelectionItem, type TargetSelectorResponse, type SerializedTranslation, type Capability, serializedTranslationSchema, type SerializedChooseOne, type CardEffect, selectionItemSchema } from "../shared/api";
+import { type DeckName, type SelectionItem, type TargetSelectorResponse, type SerializedTranslation, type Capability, serializedTranslationSchema, type SerializedChooseOne, type CardEffect, selectionItemSchema, END_OF_CHOICE, closedChoices } from "../shared/api";
 import { Card, ItemCard, LootCard, type TargetsSelector } from "./cards";
 import { Entity } from "./entities/entity";
 import { type Game } from "./game";
@@ -9,6 +9,7 @@ import { isStackElement } from "./stack";
 import { isCardEffectOptions, isChooseOneOptions, type ChooseOneOptions } from "./targetSelector";
 import { toSerializedTranslation } from "@/utils/translation";
 import { EffectTextNumber } from "./effectTextNumber";
+import { END_OF_TARGETS } from "./types/cardTypes";
 
 /**
  * Target Builder - Standalone utility for progressive target selection
@@ -227,6 +228,16 @@ export class TargetBuilder {
                 if (!selector) {
                     return TargetBuilder.completeResponse();
                 }
+            } else if (TargetBuilder.endsChoice(choice, possibleTargets)) {
+                // Fewer than its maximum chosen: this selector is done.
+                if (choicesProcessed < selector.min)
+                    throw new GameError(`Too few targets for item ${item.name}, selector: ${selector.description}`, toSerializedTranslation("error.invalidTargetChoice", {card: item.nameKey}));
+                selectorIndex++;
+                selector = rootSelectors[selectorIndex];
+                choicesProcessed = 0;
+                if (!selector) {
+                    return TargetBuilder.completeResponse();
+                }
             } else {
                 // Regular selector - validate choice by matching against possibleTargets
                 const resolved = TargetBuilder.resolveIdentifier(choice, possibleTargets);
@@ -354,8 +365,15 @@ export class TargetBuilder {
         return card;
     }
 
+    /** END_OF_CHOICE sent for a selector that doesn't offer null itself. */
+    private static endsChoice(choice: SelectionItem, possibleTargets: any[]): boolean {
+        return choice.type === "null" && !possibleTargets.includes(null);
+    }
+
     static convertToSelectionItems(options: any[]): SelectionItem[] {
          return options.map(option => {
+            if (option === END_OF_TARGETS)
+                return END_OF_CHOICE;
             if (option instanceof EffectTextNumber) {
                 return {
                     type: "effectTextNumber",
@@ -569,6 +587,15 @@ export class TargetBuilder {
                 // Regular selector - collect count targets
                 for (let i = 0; i < selector.max && choiceIndex < partialChoices.length; i++) {
                     const targetId = partialChoices[choiceIndex]!;
+                    if (TargetBuilder.endsChoice(targetId, possibleTargets)) {
+                        // Fewer than its maximum: what follows reads its own targets, not more of these.
+                        choiceIndex++;
+                        if (i < selector.min)
+                            throw new GameError(`Too few targets for item ${item.name}, selector: ${selector.description}`, toSerializedTranslation("error.invalidTargetChoice", { card: item.nameKey }));
+                        if (selectorIndex + 1 < rootSelectors.length)
+                            result.push(END_OF_TARGETS);
+                        break;
+                    }
                     const resolved = TargetBuilder.resolveIdentifier(targetId, possibleTargets);
                     if (resolved !== undefined) {
                         result.push(resolved);
@@ -643,10 +670,10 @@ export class TargetBuilder {
                 {card: item.jsonAPI, },
             );
             const normalizedSelection = selection.selected.map((choice) =>choice);
-            // Choosing nothing on an optional selector can't advance the selector walk, it would prompt again forever.
-            if(normalizedSelection.length === 0)
-                break;
             targets.push(...normalizedSelection);
+            // Fewer than the maximum (or none) closes the selector, or it would be asked again.
+            if(!options.isChooseOne && normalizedSelection.length < options.max)
+                targets.push(END_OF_TARGETS);
             options = TargetBuilder.getNextSelectorRaw(game, player, item, TargetBuilder.convertToSelectionItems(targets), effectId, false);
             if(!options.complete && options.options.length === 0)
             {
@@ -795,9 +822,8 @@ export class TargetBuilder {
                 options = next;
                 continue;
             }
-            const selection = options.options.slice(0, options.max);
-            // Choosing nothing satisfies an optional selector, but it can't advance the selector walk:
-            // without this the same selector comes back forever and the loop never ends.
+            // Fewer than the maximum (or none) closes the selector: the walk goes on with the next one.
+            const selection = options.isChooseOne ? options.options.slice(0, options.max) : closedChoices(options.options.slice(0, options.max), options.max);
             if(selection.length === 0)
                 return true;
             if(options.isChooseOne)
@@ -893,7 +919,9 @@ export class TargetBuilder {
                         selection = shuffledOptions.slice(0, nbToSelect);
                     }
 
-                    // An empty selection can't advance the selector walk, so build with the targets chosen so far.
+                    // Fewer than the maximum (or none) closes the selector: the next choices are the next selector's.
+                    if (!options.isChooseOne)
+                        selection = closedChoices(selection, options.max);
                     if (selection.length > 0) {
                         targets.push(...selection);
                         options = TargetBuilder.nextSelectorOrNull(game, player, item, targets, effectId);

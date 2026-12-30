@@ -199,6 +199,15 @@ export type SelectionItem =
   | { type: "null"; payload: null }
   | { type: "unknown"; payload: null };
 
+/** Sent after the targets chosen for an activation's selector when fewer than its maximum were chosen ("up to 2
+ *  monsters": 1, or none): that selector is done, the next choices are the next selector's. */
+export const END_OF_CHOICE: SelectionItem = { type: "null", payload: null };
+
+/** The choices answering one activation selector, closed with END_OF_CHOICE when fewer than `max` were chosen. */
+export function closedChoices(selected: SelectionItem[], max: number): SelectionItem[] {
+  return selected.length < max ? [...selected, END_OF_CHOICE] : selected;
+}
+
 export type StackElement =
   | LootCardOnStackJson
   | DeathOnStackJson
