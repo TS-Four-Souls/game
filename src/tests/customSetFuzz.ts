@@ -219,7 +219,8 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
             } catch (e) {
                 if (!(e instanceof GameError)) { report(`CRASH ${(e as Error).stack?.split("\n").slice(0, 7).join(" <- ")}`); return false; }
                 // Refused, as a player's request can be: it changed nothing (it is not recorded, a replay would skip it).
-                if (zonesFingerprint(game) !== before) report(`REFUSED BUT CHANGED: ${e.message}`);
+                // Not a refusal: a deck and its discard pile ran out, which ends the game (Deck.drawCardAt).
+                if (zonesFingerprint(game) !== before && !endedByAnEmptyDeck(game, e.message)) report(`REFUSED BUT CHANGED: ${e.message}`);
                 logged.length = 0;
                 return !/Game is over/.test(e.message);
             }
