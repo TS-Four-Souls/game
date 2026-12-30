@@ -5,7 +5,7 @@ import { Bot } from "@/models/bots";
 import type { Game } from "@/models/game";
 import { DiceRoll, EffectOnStack, ReplacementOnStack } from "@/models/stackElement";
 import { EffectData } from "@/models/types/cardTypes";
-import { putMonsterUnderThisEffect, revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect } from "@/models/effects/activeEffect";
+import { chooseOneEffect, putMonsterUnderThisEffect, revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect } from "@/models/effects/activeEffect";
 import { effectParser } from "@/models/effects/parsing/effectParser";
 import { rollXChoose1Effect } from "@/models/effects/passiveEffect";
 import { TargetBuilder } from "@/models/targetBuilder";
@@ -1130,5 +1130,18 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player1.maxHandSize).toBe(2);
         game.cardHandler.discard(card as ItemCard);
         expect(player1.maxHandSize).toBe(game.gameParameters.maxHandSize.value);
+    });
+
+    it("\"When you die, choose one-\" of an item made a monster (Keke Is You) that dies: \"you\" on a monster is the active player, who chooses", async () => {
+        const { game, player1, card } = await gameWith("treasure", ["Gain 1¢."]);
+        await game.resolveEntireStack();
+        const monster = game.encounters.monstersNotBeingAttacked[0]!;
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, Math.max(min, Math.min(max, 1))), remaining: [] })) as never;
+        const coins = player1.coins;
+        const chooseOne = chooseOneEffect("choose one-\nGain 3¢.\nLoot 1.", game, true);
+        const errors = await errorsDuring(async () => { await chooseOne.effectFunction(new EffectData(card, () => monster, [])); });
+        expect(errors).toEqual([]);
+        expect(game.currentPlayer).toBe(player1);
+        expect(player1.coins).toBe(coins + 3);
     });
 });

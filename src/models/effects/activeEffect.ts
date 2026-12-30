@@ -419,9 +419,11 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
     
     return {
         
-        effectFunction: async (data: EffectData): Promise<boolean> => {
-            if(!(data.issuer instanceof Player))
-                throw new GameError("Effect issuer is not a player.", toSerializedTranslation("error.effectIssuerMustBePlayer"));
+        effectFunction: async (given: EffectData): Promise<boolean> => {
+            // On a monster (an item made one by Keke Is You keeps its abilities), "you" is the active player: who
+            // chooses, and who the option is about.
+            const data = given.issuer instanceof Player ? given : given.withIssuer(() => game.currentPlayer);
+            const issuer = data.issuer as Player;
             const choices = effects.map((effect, i) => ({
                     description: lines[i + 1]!,
                     visualEffectBox: data.it.chooseOneOptionBox(lines[i + 1]!, lines.slice(1)),
@@ -429,7 +431,7 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
                     admissibleTargets: effect.targetSelectors,
                 }))
             const description = selectionOnResolve ?
-                (await data.selectAndRecord(game, data.issuer, 1, 1, choices, qq("pending.effectToResolve"), data.serializedCardAndBox, true, true)).selected[0]!.description :
+                (await data.selectAndRecord(game, issuer, 1, 1, choices, qq("pending.effectToResolve"), data.serializedCardAndBox, true, true)).selected[0]!.description :
                 (data.next as string).toLowerCase();
             if(!description)
                 throw new GameError("No description found for choose one effect.", toSerializedTranslation("error.behaviorError", { error: "No description found for choose one effect."}));
