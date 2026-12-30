@@ -587,14 +587,20 @@ export function enterPlayRerollItemsDiscardHandsLootAndFlushMonstersEffect(game:
     };
 }
 
+/** The cards with "if a player would gain any amount of ¢, instead each player gains that much ¢". */
+const eachPlayerGainsCoinsSources = new WeakSet<object>();
+
 export function eachPlayerGainsCoinsEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         let offGainCoins: (() => void) | null = null;
+        eachPlayerGainsCoinsSources.add(data.it);
         offGainCoins = game.emitter.on("on:coin:gained:after", (eventData) => {
             const { eventIssuer, coinGained, source } = eventData;
             if(source === "gift") return;
-            if(source === data.it || (source.slug === "fsp2-magnet" && source.slug != data.it.slug))
-                return; // Prevent infinite loop if the coin gain is caused by this effect
+            // The gains it makes instead aren't replaced again, by it or by another card with it (two in play gave
+            // each other's gains back forever).
+            if(eachPlayerGainsCoinsSources.has(source) || (source.slug === "fsp2-magnet" && source.slug != data.it.slug))
+                return;
             for(const player of game.eachPlayerOrder()) {
                 if(player !== eventIssuer) {
                     game.gainCoins(player, coinGained[0]!, data.it);

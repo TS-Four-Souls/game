@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { Card, ItemCard, LootCard, MonsterCard } from "@/models/cards";
+import type { Card, ItemCard, LootCard, MonsterCard, RoomCard } from "@/models/cards";
 import { customCardToEngineJson } from "@/models/customSets";
 import { Bot } from "@/models/bots";
 import type { Game } from "@/models/game";
@@ -820,5 +820,18 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(errors).toEqual([]);
         expect(game.decks.treasure.discard).toContain(item);
         expect(liveCleaners(item)).toEqual([]);
+    });
+
+    it("two cards with \"If a player would gain any amount of ¢, instead each player gains that much ¢.\" don't give each other's gains back forever", async () => {
+        const echo = { id: "echo", type: "treasure", subtype: "ptreasure", effectOutcome: ["If a player would gain any amount of ¢, instead each player gains that much ¢."], boxes: {}, i18n: { en: { name: "Echo" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("echo1", echo)], rooms: true });
+        await game.resolveEntireStack();
+        game.rooms!.forceRoomAtSlot(0, game.obtainCard("r-equality") as RoomCard);
+        game.cardHandler.addInPlay(player2!, game.obtainCard("custom-echo1-echo") as ItemCard);
+        const coins = [player1.coins, player2!.coins];
+        const errors = await errorsDuring(async () => { game.gainCoins(player1, 1, "debug"); await resolveAll(game); });
+        expect(errors).toEqual([]);
+        // Player 1's gain, then each other player's, once for each card.
+        expect([player1.coins, player2!.coins]).toEqual([coins[0]! + 1, coins[1]! + 2]);
     });
 });
