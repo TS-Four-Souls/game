@@ -1,6 +1,6 @@
 import { type TriggerEvent } from '@/models/types/eventTypes';
 import type { SerializedTranslation, TemporaryEffect, VisualEffectBox, CounterType } from "@/shared/api";
-import { Card, ItemCard, LootCard, MonsterCard, TreasureCard } from "../cards";
+import { Card, ItemCard, LootCard, MonsterCard, RoomCard, TreasureCard } from "../cards";
 import { DamageOnStack, DiceWillRoll, EffectOnStack, LootCardEffect } from '../stackElement';
 import { Entity } from "../entities/entity";
 import { Monster } from "../entities/monster";
@@ -3410,6 +3410,13 @@ export function becomeSoulInsteadOfDestructionEffect(game: Game): SyncEffectFunc
             if (!cards.includes(self)) return;
             if(!(self instanceof ItemCard))
                 throw new GameError("becomeSoulInsteadOfDestructionEffect can only be applied to ItemCards.", toSerializedTranslation("error.behaviorError", {error: "becomeSoulInsteadOfDestructionEffect can only be applied to ItemCards."}));
+            if (self instanceof RoomCard) {
+                // A room leaves its slot (its abilities stop, the slot is refilled), then is the active player's soul.
+                if (!game.rooms?.removeFromSlot(self)) return;
+                self.soul = 1;
+                game.cardHandler.addSoul(data.issuer, self);
+                return;
+            }
             self.soul = 1;
             game.cardHandler.addSoul(data.issuer, self);
             game.cardHandler.removeInPlay(data.issuer, self);

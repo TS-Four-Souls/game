@@ -896,4 +896,17 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(game.decks.loot.cards.at(-1)).toBe(card as LootCard);
         expect(game.decks.loot.discard).not.toContain(card as LootCard);
     });
+
+    it("a room's \"If this would be destroyed, it becomes a soul instead.\" takes it out of its slot: it was a soul and a room", async () => {
+        const vault = { id: "vault", type: "room", effectOutcome: ["If this would be destroyed, it becomes a soul instead."], boxes: {}, i18n: { en: { name: "Vault" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("vault1", vault)], rooms: true });
+        await game.resolveEntireStack();
+        const room = game.obtainCard("custom-vault1-vault") as RoomCard;
+        game.rooms!.forceRoomAtSlot(0, room);
+        expect(game.rooms!.activeRooms).toContain(room);
+        const errors = await errorsDuring(async () => { game.cardHandler.destroyCardsOrSouls([room]); await resolveAll(game); });
+        expect(errors).toEqual([]);
+        expect(game.rooms!.activeRooms).not.toContain(room);
+        expect(player1.souls.filter(c => c === room)).toHaveLength(1);
+    });
 });
