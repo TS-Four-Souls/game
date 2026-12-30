@@ -3702,6 +3702,10 @@ export function revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect(game: Game):
  */
 export function nonActivePlayerHelpFight(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
+        // The chosen player is read now: what follows reads its own targets ("If you do, choose a player. …").
+        const helper = data.next;
+        if (!(helper instanceof Player))
+            return false;
         let offDeclareAttack: (() => void) | null = null;
         let offEndTurn: (() => void) | null = null;
         let offDeath: (() => void) | null = null;
@@ -3721,9 +3725,6 @@ export function nonActivePlayerHelpFight(game: Game): SyncEffectFunction {
             offCombatEnd = null;
         };
         offDeclareAttack = game.emitter.on("on:attack:declared", (eventData: OnAttackDeclaredData) => {
-            const helper = data.next as Player;
-            if(!helper || !(helper instanceof Player))
-                throw new GameError("Player invalid for nonActivePlayerHelpFight", toSerializedTranslation("error.behaviorError", { error: "Player invalid for nonActivePlayerHelpFight"}));
             const newData = new EffectData(data.it, () => helper, [], data.visualEffectBox);
             room.makeAnAttackRollAfterEachAttackRollEffect(game)(newData);
 

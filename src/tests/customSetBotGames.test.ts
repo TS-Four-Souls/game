@@ -1086,4 +1086,19 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(item.slug).toBe("custom-found1-found");
         expect(player1.inPlay.filter(c => c !== item && c.type !== "eternal").every(c => c.isCopyOfAnotherCard)).toBe(true);
     });
+
+    it("\"Choose a non-active player. The next time the active player declares an attack this turn, the chosen player must make an attack roll after each attack roll … If you do, choose a player. Recharge each item they control.\": the chosen player is read as it resolves, not left to what follows", async () => {
+        const { game, player1, player2, card } = await gameWith("loot", ["Choose a non-active player. The next time the active player declares an attack this turn, the chosen player must make an attack roll after each attack roll the active player makes for the attack. If that monster dies this attack, the chosen player also gains the rewards. If you do, choose a player. Recharge each item they control."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, Math.max(min, Math.min(max, 1))), remaining: [] })) as never;
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.cards.indexOf(card as LootCard), [player2] as never[]);
+            await resolveAll(game);
+            await game.actions.declareAttack(player1);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+    });
 });
