@@ -1144,4 +1144,26 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(game.currentPlayer).toBe(player1);
         expect(player1.coins).toBe(coins + 3);
     });
+
+    it("\"This becomes an item with \"Each time a monster dies, ambush.\"\nGain it.\": the item in play stays in play (ambush is the loot card being played becoming a monster)", async () => {
+        const { game, player1, card } = await gameWith("loot", ["This becomes an item with \"Each time a monster dies, ambush.\"\nGain it."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, Math.max(min, Math.min(max, 1))), remaining: [] })) as never;
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.cards.indexOf(card as LootCard), [] as never[]);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.inPlay).toContain(card);
+        const monster = game.encounters.monstersNotBeingAttacked[0]!;
+        await errorsDuring(async () => {
+            game.entityHandler.kill(player1, monster, { card: player1.character, visualEffectBox: undefined });
+            await resolveAll(game);
+        });
+        expect(player1.inPlay).toContain(card);
+        // Not in a slot as a monster standing for it either (killed, that monster put the item into the loot discard).
+        expect(game.encounters.monsters.map(m => m.card.slug)).not.toContain(card.slug);
+    });
 });

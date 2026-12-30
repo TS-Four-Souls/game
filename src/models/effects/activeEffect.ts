@@ -4307,6 +4307,9 @@ export function addOrSubtractXFromRollEffect(game: Game): SyncEffectFunction {
 export function ambushEffect(game: Game): AsyncEffectFunction {
     return async (data: EffectData) => {
         if (data.it instanceof LootCard === false) return true; // only functions while the loot is on the stack
+        // A loot card that became an item ("This becomes an item with \"Each time a monster dies, ambush.\"") is in play,
+        // not being played: it doesn't become a monster (killed, that monster put the item into the loot discard).
+        if (game.cardHandler.isInPlay(data.it)) return true;
         const chooser = data.issuer instanceof Player ? data.issuer : game.currentPlayer;
         const slot = (await data.selectAndRecord(game, chooser, 1, 1, game.encounters.coverableSlots, toSerializedTranslation("pending.slot"), data.serializedCardAndBox, true, true)).selected[0];
         if (!(slot instanceof MonsterCard)) return false;
