@@ -79,6 +79,9 @@ export function addPassiveEffectToStack(
     visualEffectBox?: VisualEffectBox,
     onCancel?: () => void
 ): number {
+    // What was chosen as an earlier time it triggered resolved is not this one's: a trigger's data is kept by its ability,
+    // and the record of every choice grew with each time (the state sent to every player, a loop's signature).
+    data.clearSelectionRecord();
     const effectOnStack = new EffectOnStack(effectFunction, data, description, "passive", data.visualEffectBox, onCancel);
     game.addAnimation({
         id: game.nextAnimationId,

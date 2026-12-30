@@ -1051,4 +1051,23 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(deck.cards.length).toBe(size - 1);
         expect(asked.filter(options => options.includes(deck))).toEqual([]);
     });
+
+    it("\"Each time you deal damage, the active player deals 1 damage divided as they choose …\" feeding itself: each time it triggers shows its own choices, not every earlier one (the state grew without end and the game slowed down)", async () => {
+        const custom = { id: "found", type: "treasure", subtype: "ptreasure", effectOutcome: ["Each time you deal damage, the active player deals 1 damage divided as they choose to any number of monsters or players."], boxes: {}, i18n: { en: { name: "Found" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("found1", custom)] });
+        await game.resolveEntireStack();
+        const card = game.obtainCard("custom-found1-found") as ItemCard;
+        game.cardHandler.addInPlay(player1, card);
+        game.select = (async (_p: unknown, min: number, _max: number, options: unknown[]) => ({ selected: options.slice(-Math.max(min, 1)), remaining: [] })) as never;
+        game.selectMultiple = (async (requests: unknown[]) => requests.map(() => ({ selected: [false], remaining: [] }))) as never; // the loop goes on
+        game.entityHandler.dealDamage(player1, game.encounters.monstersNotBeingAttacked[0]!, { card, box: 0 } as never, 1);
+        const shown: number[] = [];
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) {
+            const top = game.stack.elements.at(-1)!;
+            await game.actions.resolveStack();
+            if (top.json.type === "effect") shown.push((top.json as { targets: unknown[] }).targets.length);
+        }
+        expect(shown.length).toBeGreaterThan(10);
+        expect(Math.max(...shown)).toBeLessThanOrEqual(1);
+    });
 });
