@@ -4414,6 +4414,10 @@ export function putThisOnBottomOfLootDeckEffect(game: Game): SyncEffectFunction 
         const holder = game.players.find(p => (p.inPlay as Card[]).includes(it));
         if (holder !== undefined)
             game.cardHandler.removeInPlay(holder, it);
+        // Already moved, it is taken from there: discarded once resolved ("Roll-\n2-6: Put this on the bottom …" and
+        // "At the end of the turn this was played, …" resolve after it), or put there by a roll made 3 times.
+        game.decks.loot.getFromDiscard(it);
+        game.decks.loot.getCard(c => c === it);
         game.cardHandler.addBottomPosition("loot", data.it);
         
         return true;

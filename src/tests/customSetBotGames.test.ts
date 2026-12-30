@@ -881,4 +881,19 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(game.currentPlayer).not.toBe(player1);
         expect(game.isEndPhase).toBe(false);
     });
+
+    it("\"Put this on the bottom of the loot deck\" after the card moved (a roll resolves once it is in the discard, or twice) puts it there once", async () => {
+        const { game, player1, card } = await gameWith("loot", ["Roll 2 times-\n1-3: Put this on the bottom of the loot deck.\n4-6: Put this on the bottom of the loot deck."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.cards.indexOf(card as LootCard), []);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(game.decks.loot.cards.filter(c => c === card)).toHaveLength(1);
+        expect(game.decks.loot.cards.at(-1)).toBe(card as LootCard);
+        expect(game.decks.loot.discard).not.toContain(card as LootCard);
+    });
 });
