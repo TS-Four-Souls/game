@@ -942,4 +942,20 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player1.souls).not.toContain(character);
         expect(player1.healthPoints).toBe(4);
     });
+
+    it("\"Deal 1 damage to another player, then look at the top 3 cards of the monster or room deck …\" reads the player chosen with it: the deck was read from the player", async () => {
+        const { game, player1, player2, card } = await gameWith("treasure", ["[Paid Effect] Pay 1¢:\nDeal 1 damage to another player, then look at the top 3 cards of the monster or room deck and put them back in any order."]);
+        await game.resolveEntireStack();
+        const item = card as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        game.gainCoins(player1, 2, "debug");
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, Math.max(min, Math.min(max, 1))), remaining: [] })) as never;
+        const hp = player2!.currentHealthPoints;
+        const errors = await errorsDuring(async () => {
+            await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), [player2, game.decks.monster] as never[], 0);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player2!.currentHealthPoints).toBe(hp - 1);
+    });
 });

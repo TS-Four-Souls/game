@@ -1066,7 +1066,9 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "deal x damage to a monster":
             return { effectFunction: active.dealDamageToTargetEffect(game, nr.nextNumber(), selectionOnResolve, decideEntitySelector(s, game), "issuer"), targetSelectors: decideEntitySelector(s, game) };
         case "deal x damage to another player":
-            return { effectFunction: active.dealDamageToAPlayerEffect(game, nr.nextNumber(), false), targetSelectors: selectAnotherPlayer(game) };
+            // Reads the player chosen with the ability (it asked again as it resolved, and what followed read that one:
+            // "…, then look at the top 3 cards of the monster or room deck" got a player for its deck).
+            return { effectFunction: active.dealDamageToTargetEffect(game, nr.nextNumber(), selectionOnResolve, selectAnotherPlayer(game), "issuer"), targetSelectors: selectAnotherPlayer(game) };
         case "remove half the counters from this rounded down":
             return logic.noTargetEffect(active.removeHalfCountersEffect(game));
         case "if the active player played a loot card this turn, this deals x damage to them":
