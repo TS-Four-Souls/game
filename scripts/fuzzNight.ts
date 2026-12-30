@@ -4,7 +4,11 @@
  * known false positives (fuzzKnown.json), shrinks each new one to the fewest cards that still show it, and writes a short
  * report: one entry per new bug, with its cards and the command that replays it.
  *
- *   bun scripts/fuzzNight.ts [--games 4800] [--jobs 8] [--dir ~/.fos-fuzz] [--from <seed>] [--shrink 6] [--slow 30000]
+ *   bun scripts/fuzzNight.ts [--hours 15 | --games <n>] [--jobs <cores>] [--dir ~/.fos-fuzz] [--from <seed>] [--shrink 6] [--slow 30000]
+ *
+ * --hours: plays until then (the last 45 minutes kept for shrinking when the run is 2 hours or more), the games under
+ * way finished; --games: plays this many instead. --jobs defaults to 16 (on a 24 core Core Ultra 9 275HX, 480 games take 199 s on 8
+ * workers, 158 s on 12, 143 s on 16 and no less on 20 or 24), fewer with fewer cores or under 600 MB each.
  *
  * The directory keeps the next seed and the signatures already reported (state.json), each night's results and report
  * (night-<date>/), and the latest report (latest.md). Each night plays new sets, after the last night's.
@@ -23,8 +27,11 @@ function option(name: string, fallback: string): string {
     const i = process.argv.indexOf(`--${name}`);
     return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1]! : fallback;
 }
-const GAMES = Number(option("games", "4800"));
-const JOBS = Number(option("jobs", "8"));
+const GAMES = option("games", "") === "" ? undefined : Number(option("games", ""));
+const HOURS = Number(option("hours", "15"));
+const JOBS = Number(option("jobs", String(Math.max(1, Math.min(16, os.cpus().length, Math.floor(os.totalmem() / 600e6))))));
+/** Games a worker plays before it is started again: few enough to end soon after the time is up, and to keep its memory low. */
+const BATCH = 20;
 const DIR = option("dir", path.join(os.homedir(), ".fos-fuzz"));
 const SHRINKS = Number(option("shrink", "6"));
 const SLOW_MS = Number(option("slow", "30000"));
@@ -62,11 +69,12 @@ const readLines = (file: string): GameLine[] =>
     fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l) as GameLine) : [];
 
 /** Plays these seeds in one worker, again after the game it was stuck in (reported as such) until all are played. */
+let runs = 0;
 async function playChunk(seeds: number[], index: number): Promise<GameLine[]> {
     const lines: GameLine[] = [];
     let left = seeds;
-    for (let run = 0; left.length > 0; run++) {
-        const out = path.join(night, `play-${index}-${run}.jsonl`);
+    while (left.length > 0) {
+        const out = path.join(night, `play-${index}-${runs++}.jsonl`);
         let size = 0, changed = Date.now(), stuck = false;
         await runWorker({ FUZZ_WORKER: "play", FUZZ_SEEDS: left.join(","), FUZZ_OUT: out }, path.join(night, `play-${index}.log`), Number.MAX_SAFE_INTEGER, () => {
             const now = fs.existsSync(out) ? fs.statSync(out).size : 0;
@@ -88,19 +96,40 @@ async function playChunk(seeds: number[], index: number): Promise<GameLine[]> {
 }
 
 const started = Date.now();
-const seeds = Array.from({ length: GAMES }, (_, i) => from + i);
-const per = Math.ceil(GAMES / JOBS);
-const chunks = Array.from({ length: JOBS }, (_, i) => seeds.slice(i * per, (i + 1) * per)).filter(c => c.length > 0);
-console.log(`[fuzz night] sets ${from}–${from + GAMES - 1}, ${chunks.length} workers, results in ${night}`);
-const games = (await Promise.all(chunks.map((c, i) => playChunk(c, i)))).flat();
+const playUntil = started + HOURS * 3_600_000 - (HOURS >= 2 ? SHRINK_MS : 0);
+const deadline = started + HOURS * 3_600_000;
+let nextSeed = from;
+let played = 0;
+/** The next seeds for a worker, none once the games are played or the time is up. */
+function take(): number[] {
+    const left = GAMES === undefined ? (Date.now() < playUntil ? BATCH : 0) : Math.min(BATCH, from + GAMES - nextSeed);
+    const batch = Array.from({ length: Math.max(0, left) }, (_, i) => nextSeed + i);
+    nextSeed += batch.length;
+    return batch;
+}
+async function playWorker(index: number): Promise<GameLine[]> {
+    const lines: GameLine[] = [];
+    for (let batch = take(); batch.length > 0; batch = take()) {
+        lines.push(...await playChunk(batch, index));
+        played += batch.length;
+    }
+    return lines;
+}
+console.log(`[fuzz night] from set ${from}, ${GAMES === undefined ? `for ${HOURS} h` : `${GAMES} games`}, ${JOBS} workers, results in ${night}`);
+const progress = setInterval(() => console.log(`[fuzz night] ${new Date().toISOString().slice(11, 16)} ${played} games played`), 30 * 60_000);
+const games = (await Promise.all(Array.from({ length: JOBS }, (_, i) => playWorker(i)))).flat();
+clearInterval(progress);
 
 // The problems by signature, the known false positives apart.
 const groups = new Map<string, { seeds: number[]; example: string }>();
 const skipped = new Map<string, number>();
 let failedGames = 0;
+// Slow next to the other games of the night: a loaded machine makes every game slower.
+const times = games.filter(g => g.steps > 0).map(g => g.ms).sort((a, b) => a - b);
+const slow = Math.max(SLOW_MS, 8 * (times[Math.floor(times.length / 2)] ?? 0));
 for (const g of games) {
     const problems = [...g.problems];
-    if (g.ms > SLOW_MS && !problems.some(p => p.startsWith("NO RESULT"))) problems.push(`SLOW GAME: over ${SLOW_MS / 1000} s`);
+    if (g.ms > slow && !problems.some(p => p.startsWith("NO RESULT"))) problems.push(`SLOW GAME: over ${Math.round(slow / 1000)} s`);
     let real = false;
     for (const problem of new Set(problems)) {
         const signature = problemSignature(problem);
@@ -122,7 +151,7 @@ for (let i = 0; i < shrinkable.length; i += JOBS)
     await Promise.all(shrinkable.slice(i, i + JOBS).map(async (signature, j) => {
         const out = path.join(night, `shrink-${i + j}.json`);
         await runWorker({ FUZZ_WORKER: "shrink", FUZZ_SEEDS: String(Math.min(...groups.get(signature)!.seeds)), FUZZ_SIGNATURE: signature, FUZZ_OUT: out },
-            path.join(night, `shrink-${i + j}.log`), SHRINK_MS);
+            path.join(night, `shrink-${i + j}.log`), GAMES === undefined ? Math.max(60_000, Math.min(SHRINK_MS, deadline - Date.now())) : SHRINK_MS);
         if (fs.existsSync(out)) shrunk.set(signature, JSON.parse(fs.readFileSync(out, "utf8")) as Shrunk);
     }));
 
@@ -135,7 +164,7 @@ const minutes = Math.round((Date.now() - started) / 60_000);
 const lines: string[] = [
     `# Fuzz night ${today}`,
     "",
-    `Sets ${from}–${from + GAMES - 1}: ${games.length} games in ${minutes} min, ${failedGames} with a problem (${(100 * failedGames / Math.max(games.length, 1)).toFixed(3)}%).`,
+    `Sets ${from}–${nextSeed - 1}: ${games.length} games in ${minutes} min, ${failedGames} with a problem (${(100 * failedGames / Math.max(games.length, 1)).toFixed(3)}%).`,
     `${fresh.length} new, ${groups.size - fresh.length} seen before, ${[...skipped.values()].reduce((a, b) => a + b, 0)} known false positives skipped.`,
     "",
 ];
@@ -171,6 +200,6 @@ for (const [signature, group] of groups) {
     if (seen) Object.assign(seen, { lastSeen: today, games: seen.games + group.seeds.length, seeds: [...seen.seeds, ...group.seeds].slice(0, 20) });
     else state.signatures[signature] = { firstSeen: today, lastSeen: today, games: group.seeds.length, seeds: group.seeds.slice(0, 20), example: group.example.slice(0, 700), shrunk: shrunk.get(signature) };
 }
-if (option("from", "") === "") state.nextSeed = from + GAMES;
+if (option("from", "") === "") state.nextSeed = nextSeed;
 fs.writeFileSync(statePath, JSON.stringify(state, null, 2));
 console.log(`[fuzz night] ${games.length} games, ${failedGames} with a problem, ${fresh.length} new: ${path.join(DIR, "latest.md")}`);
