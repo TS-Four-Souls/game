@@ -6,6 +6,7 @@ import type { Game } from "@/models/game";
 import { DiceRoll, ReplacementOnStack } from "@/models/stackElement";
 import { EffectData } from "@/models/types/cardTypes";
 import { revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect } from "@/models/effects/activeEffect";
+import { rollXChoose1Effect } from "@/models/effects/passiveEffect";
 import { TargetBuilder } from "@/models/targetBuilder";
 import type { SelectionItem } from "@/shared/api";
 import { customSetManifestSchema, ONE_TAP_ABILITY, zodIssueMessage, type CustomCard } from "@/shared/customCards";
@@ -843,5 +844,19 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(validateAbility(own, "item")).toEqual([]);
         expect(renderAbility(own)).toContain("rolls:\n3-4: ");
         expect(validateAbility({ ...own, effect: leaf([4, 3]) }, "item").map(i => strictEnglish(i.message))).toEqual(["Faces from 1 to 6, in order, each at most once."]);
+    });
+
+    it("a monster's \"the next time a player would roll a dice, they instead roll 2 dice. You choose one of the rolls as the result.\": the active player chooses", async () => {
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
+        await game.resolveEntireStack();
+        const ent = game.monsters[0]!;
+        rollXChoose1Effect(game, 2, true, "issuer")(new EffectData(ent.card, () => ent, []));
+        const choosers: unknown[] = [];
+        game.select = (async (player: unknown, _min: number, max: number, options: unknown[]) => { choosers.push(player); return { selected: options.slice(0, max), remaining: options.slice(max) }; }) as never;
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, ent);
+        const errors = await errorsDuring(async () => { game.actions.attackRoll(player1); await resolveAll(game); });
+        expect(errors).toEqual([]);
+        expect(choosers).toContain(player1);
     });
 });

@@ -1031,7 +1031,8 @@ export function rollXChoose1Effect(game: Game, x: number, exactlyOnce: boolean, 
                 const values = [diceRoll.value];
                 for(let i = 0; i < x - 1; i++)
                     values.push(new DiceRoll(game.random, eventIssuer, diceRoll.data).value); // not an additional roll
-                const chooser = chooserType === "issuer" ? data.issuer : game.turnHandler.getPlayerTo(eventIssuer, "left");
+                // "You" on a monster's card is the active player.
+                const chooser = chooserType === "issuer" ? (data.issuer instanceof Player ? data.issuer : game.currentPlayer) : game.turnHandler.getPlayerTo(eventIssuer, "left");
                 if(!(chooser instanceof Player))
                     throw new GameError("rollXChoose1Effect issuer should be a player.", toSerializedTranslation("error.behaviorError", {error: "rollXChoose1Effect issuer should be a player."}));
                 const newValue = (await data.selectAndRecord(game, chooser, 1, 1, values, toSerializedTranslation("pending.resultOfDiceRoll"), data.serializedCardAndBox, true, true)).selected[0]!;
