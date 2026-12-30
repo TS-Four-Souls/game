@@ -859,4 +859,18 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(errors).toEqual([]);
         expect(choosers).toContain(player1);
     });
+
+    it("a copy's targets chosen as it resolves: \"Choose one-\" after a cost's item and player has its options (the targets chosen so far were read raw: none fit)", async () => {
+        const custom = { id: "found", type: "loot", effectOutcome: ["[Paid Effect] Give another non-eternal item you control to another player:\nChoose one-\nRecharge each item a player controls.\nDeal 1 damage to a monster. Flip a dice roll."], boxes: {}, i18n: { en: { name: "Found" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, playerCount: 3, characters: ["b2-isaac", "b2-lilith", "b2-eve"], customCards: [customCardToEngineJson("found1", custom)] });
+        await game.resolveEntireStack();
+        const card = game.obtainCard("custom-found1-found") as LootCard;
+        const items = game.decks.treasure.cards.filter(c => !c.eternal && c.effectOutcomes.every(t => !t.toLowerCase().includes("enters play"))).slice(0, 2) as ItemCard[];
+        for (const item of items) game.cardHandler.addInPlay(player1, item);
+        expect(TargetBuilder.validTargetExists(game, player1, card, "tap")).toBe(true);
+        game.select = (async (_p: unknown, min: number, _max: number, options: unknown[]) => ({ selected: options.slice(0, Math.max(min, 1)), remaining: [] })) as never;
+        const targets = await TargetBuilder.buildTargetsOnResolve(game, player1, card, "tap");
+        expect(targets).toContain(items[0]);
+        expect(targets).toContain("recharge each item a player controls.");
+    });
 });

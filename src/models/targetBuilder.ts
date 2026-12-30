@@ -620,7 +620,8 @@ export class TargetBuilder {
                 for(const option of options.options)
                 {
                     try {
-                        const tmp = TargetBuilder.getNextSelectorRaw(game, player, item, [...targets, TargetBuilder.convertToSelectionItems([option])[0]], effectId, false);
+                        // The targets chosen so far as selection items too (a cost's player, chosen before the option).
+                        const tmp = TargetBuilder.getNextSelectorRaw(game, player, item, TargetBuilder.convertToSelectionItems([...targets, option]), effectId, false);
                         if(tmp.complete || tmp.options.length > tmp.min)
                         {
                             feasibleChoices.push(option);
