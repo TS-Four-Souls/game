@@ -684,6 +684,9 @@ export function putAcounterAndInSlot(game: Game): AsyncEffectFunction
     return async (data: EffectData) => {
         if(data.it instanceof MonsterCard === false) return false;
         if(data.it.counters.counterOwned.length > 0) return true;
+        // Once it died (Ballos: "when this dies, after gaining rewards, …"): alive in its slot, it would be in two slots.
+        const entity = data.it.entity;
+        if (entity instanceof Monster && !entity.isDead && game.monsters.includes(entity)) return false;
         const idx = data.it.cleaners.length;
         // Its dead copy leaves its slot as its death finishes, which then leaves the new one where it is.
         const slot = await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer, data, false, [data.it], data.it);

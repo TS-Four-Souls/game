@@ -315,6 +315,8 @@ export const BECOMES_ITEM_TAIL = {
 } as const;
 /** The triggers of a monster that can make it an item: as it dies, it leaves its slot (turnMonsterIntoItem). */
 const DIES: ReadonlySet<string> = new Set(["this-dies", "this-dies-on-roll"]);
+/** Leaves about this monster once it died (Ballos): alive, it would be put in a second slot. */
+const ONCE_THIS_DIED: ReadonlySet<string> = new Set(["if-it-had-no-counters-on-it-put-a-counter-on-it-and-put-it-in-a"]);
 
 export type Chosen = "player" | "anotherPlayer" | "playerOrMonster";
 export const CHOSEN_TEXT: Record<Chosen, string> = { player: "choose a player", anotherPlayer: "choose another player", playerOrMonster: "choose a player or monster" };
@@ -363,7 +365,7 @@ export const REFERS_BACK: Readonly<Record<string, "this" | "thisCard" | "them">>
  * (the audit saw a change), but "recharge this" on an event or "this dies" on an item isn't a card anyone would write.
  */
 const THIS_IS: readonly [RegExp, readonly CardKind[]][] = [
-    [/\bthis item\b|\brecharge this\b|\bswap this with\b|\bthis becomes a copy\b|\bthis copies a ↷|\bthis levels\b|\bthis starts at level\b|\bthis is higher than level\b|\bthis gains (all of )?(the abilities|that item's abilities)\b|\bthis loses eternal\b|\bgive this (card )?to another player\b/, ["item"]],
+    [/\bthis item\b|\brecharge this\b|\bswap this with\b|\bthis becomes a copy\b|\bthis copies a ↷|\bthis levels\b|\bthis starts at level\b|\bthis is higher than level\b|\bthis gains (all of )?(the abilities|that item's abilities)\b|\bthis loses eternal\b|\bgive this (card )?to another player\b|\bthis becomes a soul and loses all abilities\b/, ["item"]],
     [/\bthis dies\b|^this (heals|takes|gains \{0\} \[)|\bthis has -?\{0\} \[|\bif this would die\b|\bthis would (take|die)\b|^while this is at\b|^combat damage this deals\b|\bcounters on it, it dies\b/, ["monster"]],
     // Attacked: a monster, or a room or item that can be attacked (validateCard).
     [/\bagainst this\b/, ["monster", "room", "item"]],
@@ -814,6 +816,8 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
             if (ctx.periodBefore && t.includes(", then")) issues.push({ path, message: msg("customIssues.ability.saysThenAfterPeriod", words("then")) });
             const refersBack = REFERS_BACK[leaf.id];
             if (refersBack === "this" && !(ctx.aboutThis && ctx.family === "m")) issues.push({ path, message: msg("customIssues.ability.itAfterMonsterTrigger", { ...words("it"), example: "each time this takes damage, " }) });
+            if (ONCE_THIS_DIED.has(leaf.id) && !(ctx.trigger !== undefined && (DIES.has(ctx.trigger) || ctx.trigger === "this-dies-after-rewards")))
+                issues.push({ path, message: msg("customIssues.ability.onlyOnceThisDied", { example: "when this dies, after gaining rewards, " }) });
             if (refersBack === "thisCard" && !ctx.aboutThis) issues.push({ path, message: msg("customIssues.ability.itAfterCardTrigger", { ...words("it"), example: "when this enters play, " }) });
             if (refersBack === "them" && ctx.gives === undefined && !ctx.they) issues.push({ path, message: msg("customIssues.ability.referentUnknown") });
             if (/^then\b/.test(t) && !ctx.continues) issues.push({ path, message: msg("customIssues.ability.startsWithThen", { then: "then" }) });

@@ -3,7 +3,9 @@ import type { Card, ItemCard, LootCard, MonsterCard } from "@/models/cards";
 import { customCardToEngineJson } from "@/models/customSets";
 import { Bot } from "@/models/bots";
 import type { Game } from "@/models/game";
-import { DiceRoll } from "@/models/stackElement";
+import { DiceRoll, ReplacementOnStack } from "@/models/stackElement";
+import { EffectData } from "@/models/types/cardTypes";
+import { revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect } from "@/models/effects/activeEffect";
 import { TargetBuilder } from "@/models/targetBuilder";
 import type { SelectionItem } from "@/shared/api";
 import { customSetManifestSchema, ONE_TAP_ABILITY, zodIssueMessage, type CustomCard } from "@/shared/customCards";
@@ -620,5 +622,150 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         const hp = [player1.currentHealthPoints, player2!.currentHealthPoints];
         for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
         expect([player1.currentHealthPoints, player2!.currentHealthPoints]).toEqual([hp[0]! - 1, hp[1]!]);
+    });
+
+    /** What the game logs as errors while f runs (an effect whose resolution stopped). */
+    const errorsDuring = async (f: () => Promise<unknown>): Promise<string[]> => {
+        const errors: string[] = [];
+        const original = console.error;
+        console.error = (...args: unknown[]) => { errors.push(args.map(a => (a instanceof Error ? a.message : String(a))).join(" ")); };
+        try { await f(); } finally { console.error = original; }
+        return errors;
+    };
+    const resolveAll = async (game: Game) => { for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack(); };
+    const liveCleaners = (card: Card) => card.cleaners.filter(f => f.toString().replace(/\s/g, "") !== "()=>{}");
+
+    it("Sisters Vis' \"if this dies this turn\" leaves nothing on the card once the turn is over (it was kept, and went with it to the discard pile)", async () => {
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
+        await game.resolveEntireStack();
+        const mob = game.obtainCard("r-sisters_vis") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, mob);
+        const ent = game.monsters.find(m => m.card === mob)!;
+        const own = liveCleaners(mob).length; // its abilities' subscription, while it is in play
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, ent);
+        await resolveAll(game); // the other player is chosen
+        expect(liveCleaners(mob)).toHaveLength(own + 1);
+        game.entityHandler.endCombat();
+        await resolveAll(game);
+        await game.endTurn();
+        for (let i = 0; i < 20 && game.currentPlayer === player1; i++) await game.actions.resolveStack();
+        expect(game.currentPlayer).not.toBe(player1);
+        expect(liveCleaners(mob)).toHaveLength(own);
+    });
+
+    it("\"each player may play a copy of it\" while replacement effects wait to be ordered: nobody plays it, as nothing goes above them", async () => {
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
+        await game.resolveEntireStack();
+        const penny = game.obtainCard("b2-a_penny") as LootCard;
+        game.decks.loot.addTopPosition(penny);
+        const waiting = new ReplacementOnStack(game, { data: new EffectData(penny, () => player1, []), apply: async () => {}, listener: null }, () => true);
+        game.stack.push(waiting);
+        game.select = (async (_p: unknown, _min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, max), remaining: options.slice(max) })) as never;
+        const coins = [player1.coins, player2!.coins];
+        const played = await revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect(game)(new EffectData(player1.character, () => player1, []));
+        expect(played).toBe(true);
+        expect(game.stack.peek()).toBe(waiting);
+        expect([player1.coins, player2!.coins]).toEqual(coins);
+    });
+
+    it("\"Cancel your attack, then cancel an attack on a monster and put that monster card on the bottom of the monster deck.\": the second has no attack left to cancel, and does nothing", async () => {
+        const { game, player1, card } = await gameWith("loot", ["Cancel your attack, then cancel an attack on a monster and put that monster card on the bottom of the monster deck."]);
+        await game.resolveEntireStack();
+        const ent = game.monsters[0]!;
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, ent);
+        await resolveAll(game);
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        const built = TargetBuilder.buildRandomValidTargets(game, player1, card as LootCard, "hand") as { targets: unknown[] };
+        expect(built.targets).toEqual([ent]);
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.length - 1, built.targets as never[]);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.isEngagedInCombat).toBe(false);
+        expect(game.monsters).toContain(ent);
+    });
+
+    it("\"At the end of each turn, this becomes a soul and loses all abilities.\" on a monster: refused by the catalogue, and nothing happens in a game", async () => {
+        expect(validateAbility({ kind: "trigger", id: "end-of-each-turn", effect: { kind: "leaf", id: "this-becomes-a-soul-and-loses-all-abilities" } }, "monster").length).toBeGreaterThan(0);
+        expect(validateAbility({ kind: "paid", cost: { id: "pay-coins", n: [1] }, effect: { kind: "leaf", id: "this-becomes-a-soul-and-loses-all-abilities" } }, "item")).toEqual([]);
+        const soulless = { id: "ghost", type: "monster", subtype: "bmonster", stats: { healthPoints: 2, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 }, effectOutcome: ["At the end of each turn, this becomes a soul and loses all abilities."], boxes: {}, i18n: { en: { name: "Ghost" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("ghost1", soulless)] });
+        await game.resolveEntireStack();
+        const mob = game.obtainCard("custom-ghost1-ghost") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, mob);
+        const errors = await errorsDuring(async () => {
+            await game.endTurn();
+            for (let i = 0; i < 20 && game.currentPlayer === player1; i++) await game.actions.resolveStack();
+        });
+        expect(errors).toEqual([]);
+        expect(game.monsters.some(m => m.card === mob)).toBe(true);
+        expect(game.players.some(p => p.souls.includes(mob))).toBe(false);
+    });
+
+    it("\"Put counters on this equal to the amount of damage taken\" after a cost has no amount: no counters (they became NaN), and \"remove any number of counters\" with none does nothing", async () => {
+        const { game, player1, card } = await gameWith("treasure", [
+            "[Paid Effect] Discard a loot card:\nPut counters on this equal to the amount of damage taken. Then, if this has 1+ counters, remove 1 counters from this and gain 1 treasure.",
+            "[Paid Effect] Discard 2 loot cards:\nYou may remove any number of counters from this. Gain +3 [atk] for your next attack roll this turn for each counter removed this way.",
+        ]);
+        await game.resolveEntireStack();
+        const item = card as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        for (let i = 0; i < 3; i++) game.cardHandler.addCardToHand(player1, game.decks.loot.draw());
+        const use = async (index: number) => {
+            const built = TargetBuilder.buildRandomValidTargets(game, player1, item, "inPlay") as { index: number | "tap"; targets: unknown[] };
+            const ability = item.activeEffectList.find(e => e.index === index)!;
+            expect(TargetBuilder.validTargetExists(game, player1, item, ability.index, ability.visualEffectBox.startIndex)).toBe(true);
+            const targets = index === built.index ? built.targets : [player1.hand.cards[0]!, player1.hand.cards[1]].slice(0, index + 1);
+            await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), targets as never[], index);
+            await resolveAll(game);
+        };
+        const errors = await errorsDuring(async () => {
+            await use(0);
+            expect(item.counters.value("normal")).toBe(0);
+            game.cardHandler.recharge(item);
+            await use(1);
+        });
+        expect(errors).toEqual([]);
+        expect(Number.isInteger(item.counters.value("normal"))).toBe(true);
+    });
+
+    it("Ballos' \"if it had no counters on it, put a counter on it, and put it in a monster slot not being attacked\" only once this died: alive, it was in two slots", async () => {
+        const leaf: EffectNode = { kind: "leaf", id: "if-it-had-no-counters-on-it-put-a-counter-on-it-and-put-it-in-a" };
+        expect(validateAbility({ kind: "trigger", id: "this-dies-after-rewards", effect: leaf }, "monster")).toEqual([]);
+        expect(validateAbility({ kind: "trigger", id: "this-takes-damage", effect: leaf }, "monster").map(i => strictEnglish(i.message))).toContain("Only once this monster died: after \"when this dies, after gaining rewards, \".");
+        const runner = { id: "runner", type: "monster", subtype: "bmonster", stats: { healthPoints: 3, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 }, effectOutcome: ["Each time this takes damage, if it had no counters on it, put a counter on it, and put it in a monster slot not being attacked."], boxes: {}, i18n: { en: { name: "Runner" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("runner1", runner)] });
+        await game.resolveEntireStack();
+        const mob = game.obtainCard("custom-runner1-runner") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, mob);
+        const ent = game.monsters.find(m => m.card === mob)!;
+        game.entityHandler.dealDamage(player1, ent, { card: player1.character, visualEffectBox: undefined }, 1);
+        await resolveAll(game);
+        expect(game.monsters.filter(m => m.card === mob)).toHaveLength(1);
+        expect(duplicates(game)).toEqual([]);
+    });
+
+    it("\"Players can't play more than one loot card each turn.\" coming into play, or changing control, mid-turn counts the loot cards already played this turn", async () => {
+        const famine = { id: "famine", type: "loot", trinket: true, effectOutcome: ["Players can't play more than one loot card each turn."], boxes: {}, i18n: { en: { name: "Famine" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("famine1", famine)] });
+        await game.resolveEntireStack();
+        const trinket = game.obtainCard("custom-famine1-famine") as LootCard;
+        const penny = game.obtainCard("b2-a_penny") as LootCard;
+        game.cardHandler.addCardToHand(player1, penny);
+        game.entityHandler.addLootPlay(player1, 2);
+        await game.actions.playCard(player1, player1.hand.cards.indexOf(penny), []);
+        await resolveAll(game);
+        expect(player1.canIUseLootThisTurn).toBe(true);
+        game.cardHandler.addInPlay(player2!, trinket);
+        expect(player1.canIUseLootThisTurn).toBe(false);
+        // Given to player 1 and back: still the same turn.
+        game.cardHandler.give(player2!, player1, trinket);
+        game.cardHandler.give(player1, player2!, trinket);
+        expect(player1.canIUseLootThisTurn).toBe(false);
+        expect(player2!.canIUseLootThisTurn).toBe(true);
     });
 });

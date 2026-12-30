@@ -1231,7 +1231,11 @@ export function playersCanOnlyPlayLootOnceATurn(game: Game): SyncEffectFunction 
     return (data: EffectData) => {
         let offPlayLoot: (() => void) | null = null;
         let offStartTurn: (() => void) | null = null;
-        let playersWhoPlayedLootThisTurn: Player[] = [];
+        // Those who already played a loot card this turn (it came into play, or changed control, during the turn): the
+        // turn's count, not only what was played since.
+        let playersWhoPlayedLootThisTurn: Player[] = game.players.filter(p => p.cardsPlayedThisTurn.length > 0);
+        for (const player of playersWhoPlayedLootThisTurn)
+            player.addToCanIUseLootThisTurn(1);
 
         offStartTurn = game.emitter.on("on:turn:start", (eventData) => {
             playersWhoPlayedLootThisTurn = [];

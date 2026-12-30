@@ -1800,6 +1800,8 @@ export class Counter
 
     addToValue(toAdd: number): void
     {
+        // A count is a whole number: anything else (an amount an effect couldn't find) adds nothing.
+        if (!Number.isInteger(toAdd)) return;
         this._value = Math.max(0, this._value + toAdd);
     }
 

@@ -159,8 +159,9 @@ export function cancelAttackAndPutMonsterOnBottomEffect(game: Game): SyncEffectF
         const monster = data.next as Monster;
         if(!(monster instanceof Monster))
             throw new GameError(`Target of cancelAttackAndPutMonsterOnBottomEffect should be a Monster`, toSerializedTranslation("error.behaviorError", { error: `Target of cancelAttackAndPutMonsterOnBottomEffect should be a Monster`}));
+        // No longer attacked (the combat ended before this resolved, e.g. "cancel your attack, then …"): no attack to cancel.
         if(!monster.isEngagedInCombat)
-            throw new GameError(`Target of cancelAttackAndPutMonsterOnBottomEffect should be a monster engaged in combat`, toSerializedTranslation("error.behaviorError", { error: `Target of cancelAttackAndPutMonsterOnBottomEffect should be a monster engaged in combat`}));
+            return false;
         game.entityHandler.endCombat();
         game.encounters.flushMonster(monster, "bottom");
         return true;
@@ -386,8 +387,9 @@ export function BecomesSoulEffect(game: Game): SyncEffectFunction {
         if (data.issuer instanceof Player === false) return false;
         // "This" in an ability another card has (Golden Trinket copying Ultra Flesh Kid's) is that card.
         const item = holderOf(data);
+        // Only an item becomes a soul this way (a monster in its slot has no controller to gain it): nothing happens.
         if(!(item instanceof ItemCard))
-            throw new GameError(`Card should be an ItemCard to become a soul: ${item.name}`, toSerializedTranslation("error.behaviorError", { error: `Card should be an ItemCard to become a soul: ${item.name}`}));
+            return false;
         // Only an item in play can become a soul: e.g. a second activation (paid while it had 10 counters) resolving
         // after the first one made it a soul would add it to the souls again.
         const controller = game.players.find(p => p.inPlay.includes(item));
@@ -1380,7 +1382,10 @@ export function flipThisItemEffect(game: Game): SyncEffectFunction {
 export function addCountersAndGainTreasureEffect(countersThreshold: number, toRemove:number, treasureToGain: number, game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        const dmg = data.peek() as number;
+        // The damage a "each time you take damage" trigger carries: without one (after a cost, e.g. a card discarded), no
+        // amount to count.
+        const dmg = data.peek();
+        if (typeof dmg !== "number" || !Number.isInteger(dmg) || dmg < 0) return false;
         game.cardHandler.addToCounter(data.issuer, data.it, "normal", dmg);
         if (data.it.counters.value("normal") >= countersThreshold) {
             game.cardHandler.addToCounter(data.issuer, data.it, "normal", -toRemove);
@@ -3659,7 +3664,10 @@ export function revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect(game: Game):
         for(const player of game.eachPlayerOrder(data.issuer)) {
             const copy = game.cardHandler.copyCard(target) as LootCard;
             // A player who can't play it (can't play loot now, e.g. Shadow of Famine, or no legal target) or declines doesn't play the copy.
-            if(!player.canIUseLootThisTurn || TargetBuilder.validTargetExists(game, player, copy, "tap") !== true) continue;
+            // Nor can anyone while replacement effects wait to be ordered (this card's own discards may have made some):
+            // nothing goes above them.
+            if(!player.canIUseLootThisTurn || game.isGameOver || game.assert.noReplacementsToOrder(false) !== true
+                || TargetBuilder.validTargetExists(game, player, copy, "tap") !== true) continue;
             const playCopy = await data.selectAndRecord(game, player, 0, 1, [target], qq("pending.playFreeCopyOfCard", {card: translationKeyFromCardSlug(target.slug)}), data.serializedCardAndBox, true, true);
             if(playCopy.selected.length === 0) continue;
             const targetTargets = await TargetBuilder.buildTargetsOnResolve(game, player, copy, "tap");
@@ -4126,15 +4134,23 @@ export function activePlayerChoosePlayerMustAttackThisAfterEachAttackRollEffect(
         // If the current player dies in the mean time or is not in combat anymore, we can end the effect immediately.
         if(issuer.isEngagedInCombat === false)
             return false;
+        // Nor if this already left its slot (it died, or was put away, before this resolved): its cleaners already ran,
+        // and nothing would remove what is registered below before the end of the turn.
+        const monster = data.it.entity;
+        if (!(monster instanceof Monster) || monster.isDead || !game.monsters.includes(monster))
+            return false;
         room.makeAnAttackRollAfterEachAttackRollEffect(game)(new EffectData(data.it, () => target, [], data.visualEffectBox));
         let offEndTurn: (() => void) | null = null;
         let offDeath: (() => void) | null = null;
 
+        // Everything goes at the end of the turn, or as this dies or leaves play (its cleaners), whichever comes first;
+        // the cleaner too, so the card keeps nothing.
         const cleanup = (): void => {
             offEndTurn?.();
             offEndTurn = null;
             offDeath?.();
             offDeath = null;
+            data.it.removeCleaner(cleanup);
         }
         offDeath = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
             const { eventIssuer } = eventData;
@@ -4180,13 +4196,10 @@ export function putMonsterUnderThisEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         const holder = holderOf(data);
         const monster = data.next as Monster;
-        // console.log("monsters: ", game.monsters.map(m => m.card.name), "target monster: ", monster?.card.name)
-        if(monster === undefined || !(monster instanceof Monster) || monster.isEngagedInCombat)
-        {
-            console.log(monster === undefined , !(monster instanceof Monster) , monster.isEngagedInCombat , !game.monsters.includes(monster) , monster.isDead)
+        if(!(monster instanceof Monster))
             throw new GameError("Invalid target for putMonsterUnderThisEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid target for putMonsterUnderThisEffect"}));
-        }
-        if(!game.monsters.includes(monster) || monster.isDead || (holder.tags.underThis?.length ?? 0) > 0)
+        // A target no longer valid as this resolves (attacked since, gone, dead) is left where it is.
+        if(monster.isEngagedInCombat || !game.monsters.includes(monster) || monster.isDead || (holder.tags.underThis?.length ?? 0) > 0)
             return false;
         // Under a card not in a slot, it is outside the game (rules, Outside the Game).
         if(game.encounters.removeCard(monster.card))
