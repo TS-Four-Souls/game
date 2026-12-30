@@ -968,14 +968,20 @@ class CharacterCard extends ItemCard {
         // Not Eternal (rulebook: Eternal is a keyword of items). Characters never sit in player.inPlay, so item
         // selectors don't see them; the generic paths that could (destroy) guard CharacterCard explicitly.
     }
+    /** Its stats are given to its player once: subscribing its abilities again (a copy layer, "This gains all of that
+     * item's abilities") gave them a second time. */
+    private _statsGiven = false;
     override onAddInPlay(issuerProvider: () => Entity): void {
         super.onAddInPlay(issuerProvider);
+        if (this._statsGiven) return;
         const owner = issuerProvider();
         owner.addHealthPoints(this._healthPoints);
         owner.addAttackPoints(this._attackPoints);
+        this._statsGiven = true;
         this.cleaners.push(() => {
             owner.addHealthPoints(-this._healthPoints);
             owner.addAttackPoints(-this._attackPoints);
+            this._statsGiven = false;
         });
     }
     onRemoveFromPlay(): void {

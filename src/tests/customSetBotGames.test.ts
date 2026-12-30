@@ -1250,4 +1250,26 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(errors).toEqual([]);
         expect(mob.evasion).toBe(3);
     });
+
+    it("a character's \"This gains all of that item's abilities till the start of your next turn.\" (an eternal item) leaves its [hp] and [atk] as they are: they were given again", async () => {
+        const card = (id: string, extra: Record<string, unknown>) => ({ id, boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1, ...extra }) as unknown as CustomCard;
+        const hero = card("hero", { type: "character", effectOutcome: ["[Tap Effect] Choose an eternal item another player controls. This gains all of that item's abilities till the start of your next turn."], stats: { healthPoints: 4, attackPoints: 2 }, eternalCard: "relic" });
+        const relic = card("relic", { type: "eternal", effectOutcome: ["[Tap Effect] Loot 1."] });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["custom-gains1-hero", "b2-blue_baby"], customCards: [customCardToEngineJson("gains1", hero), customCardToEngineJson("gains1", relic)] });
+        await game.resolveEntireStack();
+        const stats = () => [player1.healthPoints, player1.attackPoints];
+        const before = stats();
+        game.select = (async (_p: unknown, _min: number, _max: number, options: unknown[]) =>
+            ({ selected: [options.find(o => (o as Card | undefined)?.slug === "b2-forever_alone") ?? options[0]], remaining: [] })) as never;
+        game.addToStack(await player1.character.tryActivateEffect([], "tap"));
+        await game.resolveEntireStack();
+        expect(player1.character.slug).toBe("b2-forever_alone"); // it has Forever Alone's abilities
+        expect(stats()).toEqual(before);
+        player1.character.loseAllAbilities()();
+        expect(stats()).toEqual(before);
+        for (let i = 0; i < 4 && (game.currentPlayer !== player1 || i === 0); i++) { await game.endTurn(); await game.resolveEntireStack(); }
+        expect(game.currentPlayer).toBe(player1);
+        expect(player1.character.slug).toBe("custom-gains1-hero");
+        expect(stats()).toEqual(before);
+    });
 });
