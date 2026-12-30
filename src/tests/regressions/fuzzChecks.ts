@@ -231,8 +231,9 @@ export async function roundTripChecks(game: Game, counts: RoundTripCounts): Prom
             }
             // Swapped with an item of another player and back (Decoy, Placebo...): two changes of control at once, both
             // items leaving their controllers before either arrives (an ability counting the other item sees both moves).
+            // Only non-eternal items are swapped (every swap says so).
             const swapWith = other?.inPlay[counts.done % Math.max(1, other.inPlay.length)];
-            if (other !== undefined && swapWith !== undefined && !cowActive) {
+            if (other !== undefined && swapWith !== undefined && !cowActive && !item.eternal && !swapWith.eternal) {
                 const ok = step("swap", () => {
                     game.cardHandler.swapItems(item, swapWith);
                     game.cardHandler.swapItems(item, swapWith);
