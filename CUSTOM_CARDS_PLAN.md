@@ -754,29 +754,79 @@ Option A in detail:
 
 ## 9. Bots (done, M9)
 
-Bots use the players' actions, so a light check was enough: `src/tests/customSetBotGames.test.ts`
-plays bot games, each with a random custom set (`randomCustomSet.ts`: loot cards, a trinket, items,
-monsters, an event and a curse, abilities built from the catalogue by `randomAbilities.ts`, validated
-as an upload is). A game must not crash, stall or put a card in two places (8 games by default,
-`CUSTOM_FUZZ_GAMES=n` for more, `CUSTOM_FUZZ_SEED=n` for others, `CUSTOM_FUZZ_PRINT=1` to see the sets).
-What it found, fixed and tested in the same file:
+Bots use the players' actions, so bot games with random custom sets test what players can do with custom cards.
+`src/tests/customSetBotGames.test.ts` plays them; `src/tests/customSetFuzz.ts` is the fuzz, `randomCustomSet.ts` and
+`randomAbilities.ts` build the sets (every kind of custom card: loot cards, a trinket, items, monsters, events, a curse,
+a room, a character and its eternal item; abilities built from the catalogue and validated as an upload is).
 
-- a card had two ↷ abilities: the engine makes them one ability doing both. Refused (`ONE_TAP_ABILITY`,
-  in the schema and `validateCard`); no official card has two;
-- "choose one" after a cost that destroys items: the items are chosen first and the option is read
-  from the first target. Refused by the catalogue; "recharge up to {0} items you control" joins
-  with a period only (`TAKES_TARGETS_LEFT`), and no longer takes a target that isn't an item;
-- a $ ability's cost was checked against the text of another box (`validTargetExists` counted boxes as
-  abilities), and a "choose one" option found its box by its text, so another ability with that text
-  took it (`Card.chooseOneOptionBox`);
-- a loot card that becomes a soul (as it is played, or from a roll after it was discarded) was also
-  in the discard;
-- rolls that target each other ("Roll 2 times- 1-2: Subtract 2 from a roll.") looped when sent
-  (`StackElement.targetsJson`).
+**What a game checks** (heavy M9). 2 to 4 players, rooms and bonus souls at random. The bots also send requests no
+player would make, and cheat now and then (a card from a deck into play). After each step:
+- no card in two places or lost, a refused request changes nothing, no listener or cleaner left on a card out of play,
+  no "till end of turn" effect left once the turn changed, combat and active player consistent (the invariant fuzz's
+  checks, `regressions/fuzzChecks.ts`);
+- every player's state builds and serializes (`detailedStateJSON`: a throw there stops the updates of everyone);
+- no error logged: a stack element whose resolution throws is logged and the game goes on (`resolveStackElement`).
 
-Left (about 1 game in 300): `validTargetExists` can throw instead of
-answering for some "choose one" items whose options' targets depend on each other, and a curse once
-stayed in its monster slot as it was given (only in a long run, not alone).
+At the end, each item in play changes control and back, swaps, and loses its abilities: nothing else may change. A
+few games are played as the server does, saved, and loaded from their log: the loaded game must be the same. A set
+plays the same game whatever ran before it. `CUSTOM_FUZZ_GAMES=n` plays more games (8 by default),
+`CUSTOM_FUZZ_SEED=n` other ones (sets 1000n+1…), `CUSTOM_FUZZ_ONLY=a,b` those sets, `CUSTOM_FUZZ_REPLAY=n` that many
+saved and loaded games, `CUSTOM_FUZZ_PRINT=1` prints each set and game. The "found by" tests set up their games from
+one seed (`TEST_SEED` tries others).
+
+**Capability checks always answer.** `TargetBuilder.validTargetExists`, `canActivate` and the bots' `isFeasible`
+never throw: an ability whose targets can't be walked through is shown unusable.
+
+**Found and fixed**, each with a test in the same file that fails without the fix:
+- first round: two ↷ abilities on a card (refused: `ONE_TAP_ABILITY`); a $ ability's cost checked against another
+  box; a "choose one" option taking another ability's box (`Card.chooseOneOptionBox`); a loot card that becomes a
+  soul also discarded; rolls targeting each other looping when sent (`StackElement.targetsJson`);
+- "Choose one-" after a cost that chooses items (Chaos Card has no cost before its option): the option clicked is
+  placed after the cost's targets (`TargetBuilder.optionInItsPlace`), so the catalogue allows it again
+  (`ITEMS_PICKED_BY_COST` removed);
+- a loot card whose cost can't be paid can't be played, and one refused once taken goes back where it was;
+- a ↷ ability's cost ("[Tap Effect] Remove 1 counter from this: …") is checked as a $ ability's (Golden Trinket's
+  choice too);
+- targets: a roll's results read the targets not read yet ("Destroy 2 items you control: Choose a player. Roll- That
+  player gains ¢ equal to the result."); an item's "Give this card to another player" asks which player;
+- lasting effects: Soul of Greed given to two players (a gain inside another); Keke Is You's cleaners; "the next time
+  a player would roll"; the redirected soul gain and Curse of the Soulless kept listening; a trinket put into the loot
+  deck kept listening; a curse that becomes a soul stayed a curse;
+- combat and stats: attack modifiers ending in any order (attack points never below 0); a monster put into discard
+  mid-attack leaves the combat;
+- cards moving: a custom character's "swap this" or "give this" leaves it where it is; "this gains all of that item's
+  abilities" after the item was destroyed; "Roll- 4 or 4: Put this on top of the monster deck." that misses discards
+  the event; owners found during setup;
+- the state of a player with a counter of a type only their character has couldn't be built (not only custom
+  cards); a curse's own "destroy this" left it a curse too; "Give this card to another player, then …" that gave
+  nothing left its player to the next effect;
+- parser and catalogue: "killed" inside the quoted ability of an item a monster becomes; an event whose only ability
+  is "The active player may attack an additional time this turn."; a monster's "each time another player gains ¢";
+  five lasting abilities offered on the wrong kind of card (`WORKS_OVERRIDES`); an event that becomes an item has an
+  item's abilities.
+
+**Numbers.** The first, narrower test failed 1.57% of 3000 games. The widened fuzz on the engine before heavy M9
+(14b6d20) failed 488 of sets 1–1200 (40.67%: mostly loot cards lost or changed by a refused cost). After the fixes,
+4 of the same sets fail (0.33%), 13 of 2400 (0.54%), and none of 200 saved and loaded games. About 10,000 games
+were played for heavy M9 (sets 1–2400 and their replays).
+
+**Left:**
+- single games (a set in 2400 each): an official monster's cleaner left in the discard (Sisters Vis); a custom
+  monster in two monster slots; "at the end of each turn, this becomes a soul and loses all abilities" on a card that
+  isn't an item; a loot card played while replacement effects wait to be ordered; "remove any number of counters" with
+  none; a monster to put on the bottom of its deck no longer in combat;
+- a game can depend on the games played before it in the same process: set 893 failed only after 140 others;
+- the fuzz's control round trip of an eternal item resets an item's "players who activated this turn" memory (only the
+  fuzz moves an eternal item);
+- cleaners left on a card that had gained another item's abilities (`gainAbilities`' teardown, already run: they do
+  nothing, but the leak check can't tell);
+- `TAKES_TARGETS_LEFT` kept: "up to X" targets are read as one list, with no count per selector;
+- the card maker has no "character" kind, so abilities that move "this" aren't refused on a character (the engine
+  leaves it in place); it needs new en.json keys;
+- unused en.json keys: `customIssues.ability.chooseOneAfterItemCost`, `error.cannotReduceAttackPointsBelow0`,
+  `error.attackPointsCannotBeNegative`;
+- `interactions/copy.test.ts`, "r-glitch gaining fsp2-the_wiz's abilities…": fails on some random setups
+  (`TEST_SEED=g1`), before heavy M9 too.
 
 ---
 
@@ -843,7 +893,7 @@ Tests: `src/tests/customSetSubmission.test.ts` (in-memory store, a mini data rep
 | M6 ✅ | Effect catalogue | Build the catalogue, selection-mode audit, round-trip CI. Done: `src/shared/effectCatalogue.ts` and its generated leaves, `scripts/effectCatalogue*.ts`, `src/tests/effectCatalogue.test.ts`; 97.3% of official abilities can be built, souls' abilities, 28 official cards rebuilt and tested, the effect editor page `/effects` (§4) | M3 |
 | M7 ✅ | Card maker | Form, effect builder, boxes editor, import/export, validation. Done: `/card-maker` (§5), shared `.fscards` reader and writer, shared text regions, required number boxes | M6 |
 | M8 | i18n | Name/text fallback layer, generated effect text | M6, M7 |
-| M9 ✅ | Bots + fuzzing | Done: bot games with random custom sets, and the fixes they led to (§9) | M4, M6 |
+| M9 ✅ | Bots + fuzzing | Done: bot games with random custom sets, and the fixes they led to; heavy M9: every card kind, 2–4 players, the invariant checks, saved and loaded games, 0.54% of 2400 games failing (§9) | M4, M6 |
 | M10 ✅ | Submission | Done: "Send to the game" in the card maker, the submissions store and admin section, `import:custom` (§10) | M7 |
 
 M4 can first be tested with hand-written `.fscards` files, before the card maker exists.
