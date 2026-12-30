@@ -875,6 +875,13 @@ Each later batch of 4800 new sets ran on the code of its start; every failure wa
 The last two batches, on nearly the final code: 2 engine failures in 9600 games (0.02%, the slow game included), both
 fixed. A rare bug of a card combination no batch drew is still possible: each batch found one or two new ones.
 
+**Fuzz nights** (`scripts/fuzzNight.ts`, `scripts/fuzzNight.sh` for a scheduler): new sets each night after the last
+night's (state in `~/.fos-fuzz/state.json`), played in parallel by `src/tests/fuzzNight.worker.test.ts` (a stuck game is
+reported and the worker goes on after it), problems grouped by `fuzzSignature.ts` (no card text, ids, numbers or line
+numbers), known false positives in `scripts/fuzzKnown.json`, and each new signature shrunk: the set's cards are left out
+one by one while one of 4 games of the smaller set still shows it. The report (`~/.fos-fuzz/latest.md`) has one entry per
+new bug, with its cards and the command that replays it; a bug already reported is only counted.
+
 Done since: "up to X" targets followed by ", then" or "and" (§4.1, `END_OF_CHOICE`); a character in the card maker
 refuses what moves "this" (`validateCard`'s `character`, `customIssues.abilities.characterStays`); the unused custom
 keys removed from en.json.

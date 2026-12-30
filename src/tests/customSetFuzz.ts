@@ -49,6 +49,10 @@ export interface CustomFuzzOptions {
     roundTrips: boolean;
     /** Each action taken, in the result. */
     trace: boolean;
+    /** Ids of the set's cards left out (fuzzNight's shrinking). Never the character or its eternal card. */
+    without?: readonly string[];
+    /** Another game of the same set (fuzzNight's shrinking): 0, the default, is the seed's own game. */
+    variant?: number;
 }
 
 export const DEFAULT_OPTIONS: CustomFuzzOptions = { steps: 1500, rounds: 12, extra: 0.05, cheats: 0.02, serializeEach: true, roundTrips: true, trace: false };
@@ -67,8 +71,9 @@ export interface CustomFuzzResult {
 const OFFICIAL_CHARACTERS = ["b2-isaac", "b2-maggy", "b2-cain", "b2-judas", "b2-blue_baby", "b2-eve", "b2-samson", "b2-lazarus", "b2-lilith", "b2-the_forgotten"];
 
 /** The set of that seed, checked as an upload is: its engine cards, or why it is refused. */
-export function customFuzzSet(seed: number): { manifest: CustomSetManifest; cards: ReturnType<typeof validateCustomSet> } {
-    const manifest = randomCustomSet(seed);
+export function customFuzzSet(seed: number, without: readonly string[] = []): { manifest: CustomSetManifest; cards: ReturnType<typeof validateCustomSet> } {
+    const full = randomCustomSet(seed);
+    const manifest = without.length === 0 ? full : { ...full, cards: full.cards.filter(c => !without.includes(c.id)) };
     return { manifest, cards: validateCustomSet(manifest) };
 }
 
@@ -111,7 +116,7 @@ async function isolated<T>(game: { random: () => number }, logged: string[], f: 
 }
 
 export async function playCustomSetGame(seed: number, options: CustomFuzzOptions = DEFAULT_OPTIONS): Promise<CustomFuzzResult> {
-    const { manifest, cards: result } = customFuzzSet(seed);
+    const { manifest, cards: result } = customFuzzSet(seed, options.without);
     const empty = { steps: 0, round: 0, used: 0, total: 0, won: false, trace: [] };
     // What the catalogue accepts, an upload accepts.
     if (!result.success) return { ...empty, problems: result.issues.map(i => `INVALID SET ${i.cardId} ${i.path}: ${strictEnglish(i.message)}`) };
@@ -119,7 +124,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     const prefix = `${CUSTOM_SLUG_PREFIX}${manifest.id}-`;
     const playerCount = playerCountOf(seed);
     const { game } = await setupTestGame({
-        playerCount, randomSeed: `custom-fuzz-${seed}`, customCards: result.cards, rooms: "random", bonusSouls: "random", characters: charactersOf(seed, manifest),
+        playerCount, randomSeed: `custom-fuzz-${seed}${options.variant ? `-v${options.variant}` : ""}`, customCards: result.cards, rooms: "random", bonusSouls: "random", characters: charactersOf(seed, manifest),
     });
     const problems: string[] = [];
     // Every copy is in the game. Followed as cards from then on: a card can become a copy of another, slug included.
