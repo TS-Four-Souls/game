@@ -392,7 +392,9 @@ export async function setupTestGame(config: GameSetupConfig = {}): Promise<GameS
     if (players.length > 1) result.player2 = players[1];
     if (players.length > 2) result.player3 = players[2];
     if (players.length > 3) result.player4 = players[3];
-    game.resetCallbacks(true); // also drops the pending turn structure
+    // Also drops the pending turn structure. Not once the first turn is ending ("As your turn starts, end the turn."):
+    // dropped, the end of the turn would never come.
+    if (!game.isEndPhase) game.resetCallbacks(true);
 
     return result;
 }

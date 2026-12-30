@@ -873,4 +873,12 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(targets).toContain(items[0]);
         expect(targets).toContain("recharge each item a player controls.");
     });
+
+    it("a test game whose first turn ends as it starts (\"As your turn starts, end the turn. …\") goes on to the next turn: setting it up kept the end of the turn", async () => {
+        const { game, player1 } = await gameWithEternal(["As your turn starts, end the turn. Cancel everything that hasn't resolved."]);
+        expect(game.isEndPhase).toBe(true);
+        await resolveAll(game);
+        expect(game.currentPlayer).not.toBe(player1);
+        expect(game.isEndPhase).toBe(false);
+    });
 });
