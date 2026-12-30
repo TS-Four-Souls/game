@@ -428,14 +428,14 @@ export function temporaryStatModifierEffect(
     adders: ((entity: Entity, value: number, source: Card) => void)[],
     amount: number,
     game: Game,
-    targetType: "current" | "next" | "issuer",
+    targetType: "current" | "next" | "issuer" | "thisMonster",
     onResolveTargets?: TargetsSelector
 ): SyncEffectFunction 
 export function temporaryStatModifierEffect(
     adders: ((entity: Entity, value: number, source: Card) => void)[],
     amount: number,
     game: Game,
-    targetType: "current" | "next" | "issuer" | "selectionOnResolve",
+    targetType: "current" | "next" | "issuer" | "thisMonster" | "selectionOnResolve",
     onResolveTargets?: TargetsSelector
 ): EffectFunction 
 {
@@ -454,6 +454,9 @@ export function temporaryStatModifierEffect(
                 break;
             case "issuer":
                 target = data.issuer;
+                break;
+            case "thisMonster": // "it" on a monster: the monster, even when a player is the issuer ("When an attack is declared on this, the active player …")
+                target = data.issuer instanceof Monster ? data.issuer : game.monsters.find(m => m.card === data.it) ?? null;
                 break;
             case "selectionOnResolve":
                 if(!onResolveTargets)

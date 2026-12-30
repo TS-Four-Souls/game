@@ -1233,4 +1233,21 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player2!.inPlay).toContain(trinket);
         expect(player1.hand.cards.length).toBe(hand + 1);
     });
+
+    it("a monster's \"When an attack is declared on this, … it gains -2 [dc] till end of turn.\": the monster gains it, not the attacking player who is the issuer (it threw)", async () => {
+        const mobCard = { id: "mob", type: "monster", subtype: "bmonster", effectOutcome: ["When an attack is declared on this, it gains -2 [dc] till end of turn."], stats: { healthPoints: 2, attackPoints: 1, evasionPoints: 5 }, rewards: { coin: 1 }, boxes: {}, i18n: { en: { name: "Mob" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("dc1", mobCard)] });
+        await game.resolveEntireStack();
+        game.encounters.forceSetMonsterAtSlot(0, game.obtainCard("custom-dc1-mob") as MonsterCard);
+        const mob = game.encounters.monsterIn(0)!;
+        expect(mob.evasion).toBe(5);
+        const active = game.currentPlayer;
+        const errors = await errorsDuring(async () => {
+            game.actions.declareAttack(active);
+            await game.actions.declareAttackOnEntity(active, mob);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(mob.evasion).toBe(3);
+    });
 });

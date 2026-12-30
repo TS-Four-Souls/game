@@ -1427,9 +1427,9 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "prevent all damage you would take while it's not your turn":
             return logic.noTargetSyncEffect(passive.preventDamageNotOnYourTurnEffect(game));
         case "it gains x [dc] till end of turn":
-            return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], nr.nextNumber(), game, "issuer"));
+            return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], nr.nextNumber(), game, "thisMonster"));
         case "it gains -x [dc] till end of turn":
-            return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], -nr.nextNumber(), game, "issuer"));
+            return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], -nr.nextNumber(), game, "thisMonster"));
         case "while this has x+ counters on it, it has -x [dc]":
             const countersMin = nr.nextNumber();
             const DCsub = nr.nextNumber();
