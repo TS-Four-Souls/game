@@ -1297,4 +1297,20 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(triggers.length).toBe(3);
         expect(lengths).toEqual([0, 0, 0]);
     });
+
+    it("\"Each time a player rolls a 3, put a monster not being attacked or a shop item into discard. If you do, reroll an item they control.\": \"they\" is the player who rolled, read past the first effect's own target (it threw)", async () => {
+        const { game, player1, player2, card } = await gameWith("treasure", ["Each time a player rolls a 3, put a monster not being attacked or a shop item into discard. If you do, reroll an item they control."]);
+        await game.resolveEntireStack();
+        const theirs = game.decks.treasure.cards.find(c => !c.eternal && c.effectOutcomes.every(t => !t.toLowerCase().includes("enters play"))) as ItemCard;
+        game.cardHandler.addInPlay(player1, card as ItemCard);
+        game.cardHandler.addInPlay(player2!, theirs);
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.includes(theirs) ? [theirs] : options.filter(o => o !== card).slice(0, Math.max(min, Math.min(max, 1))), remaining: [] })) as never;
+        game.random = () => 0.4; // a 3
+        const errors = await errorsDuring(async () => {
+            game.rollDice(player2!, player2!.character);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player2!.inPlay).not.toContain(theirs); // rerolled
+    });
 });

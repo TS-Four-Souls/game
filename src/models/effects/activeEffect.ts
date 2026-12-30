@@ -2915,10 +2915,14 @@ export function rerollItemTheyControlEffect(game: Game, youMayEffectHanging: boo
     youMayEffectHanging[0] = false;
     return async (data: EffectData) => {
         let targetPlayer = data.next;
+        // "Each time a player rolls a 3, put a monster … into discard. If you do, reroll an item they control.": the first
+        // effect read on from its own target, past the roll: "they" is the player who rolled.
+        if(!(targetPlayer instanceof Player) && !(targetPlayer instanceof DiceRoll))
+            targetPlayer = data.targets.find(t => t instanceof DiceRoll);
         if(targetPlayer instanceof DiceRoll)
             targetPlayer = targetPlayer.issuer;
         if(!(targetPlayer instanceof Player))
-            throw new GameError("Invalid target player for rerollItemTheyControlEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid target player for rerollItemTheyControlEffect"}));
+            return false;
         if(!(data.issuer instanceof Player))
             throw new GameError("Issuer must be a player for rerollItemTheyControlEffect", toSerializedTranslation("error.behaviorError", { error: "Issuer must be a player for rerollItemTheyControlEffect"}));
         const selectionResult = await data.selectAndRecord(game, data.issuer, (includeZero ? 0 : 1), 1, targetPlayer.inPlay.filter(c => c.eternal === false), 
