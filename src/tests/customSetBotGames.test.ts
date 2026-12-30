@@ -1209,4 +1209,28 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
             expect(p.currentHealthPoints).toBe(p.healthPoints);
         }
     });
+
+    it("r-golden_trinket using an item's \"[Tap Effect] Give another non-eternal item you control to another player:\" by giving itself: no copy granted since then is activated (its cost was refused, the resolution stopped)", async () => {
+        const donor = { id: "donor", type: "treasure", subtype: "ptreasure", effectOutcome: ["[Tap Effect] Give another non-eternal item you control to another player:\nLoot 1."], boxes: {}, i18n: { en: { name: "donor" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-samson", "b2-isaac"], customCards: [customCardToEngineJson("gt1", donor)] });
+        await game.resolveEntireStack();
+        const item = game.obtainCard("custom-gt1-donor") as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        await game.resolveEntireStack();
+        const trinket = game.obtainCard("r-golden_trinket") as ItemCard;
+        // The gold counter on the donor, then the trinket as the item given, to Player 2.
+        game.select = (async (_p: unknown, _min: number, _max: number, options: unknown[]) =>
+            ({ selected: [options.includes(trinket) ? trinket : options.includes(item) ? item : options.find(o => o === player2) ?? options[0]], remaining: [] })) as never;
+        game.cardHandler.addInPlay(player1, trinket);
+        await game.resolveEntireStack();
+        expect(item.counters.value("golden")).toBe(1);
+        const hand = player1.hand.cards.length;
+        const errors = await errorsDuring(async () => {
+            game.addToStack(await trinket.tryActivateEffect([item], "tap"));
+            await game.resolveEntireStack();
+        });
+        expect(errors).toEqual([]);
+        expect(player2!.inPlay).toContain(trinket);
+        expect(player1.hand.cards.length).toBe(hand + 1);
+    });
 });

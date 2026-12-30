@@ -1594,6 +1594,9 @@ export class CardHandler {
                 if(choice !== undefined) {
                   partialChoices = [...choice.map(c=>{return {type: "chooseOne" as const, payload: c}})];
                 }
+                // The cards granted before the chosen ability is activated: its cost can move this card ("Give another
+                // non-eternal item you control to another player": this one), which grants it new copies.
+                const grantedBefore = [...copiedSelector.selector(issuer, gainer) as ItemCard[]];
                 const targets =  await TargetBuilder.buildTargetsOnResolve(this.game, effectIssuer, card, effectId, partialChoices);
                 card.recharge();
                 const effectOnStack = await card.tryActivateEffect(targets, effectId);
@@ -1602,7 +1605,8 @@ export class CardHandler {
                 // triger all tap effects.
                 if(effect.index === "tap")
                   for(const activeItem of copiedSelector.selector(issuer, gainer) as ItemCard[])
-                    if(card !== activeItem && activeItem.hasTapEffect() && TargetBuilder.validTargetExists(this.game, effectIssuer, activeItem, "tap") === true)
+                    if(card !== activeItem && grantedBefore.includes(activeItem) && activeItem.hasTapEffect() && TargetBuilder.validTargetExists(this.game, effectIssuer, activeItem, "tap") === true
+                      && TargetBuilder.verifyPaiementCanBeMade(this.game, effectIssuer, activeItem, activeItem.activeEffectList.find(e => e.index === "tap")?.description ?? "") === true)
                     {
                       const targets =  await TargetBuilder.buildTargetsOnResolve(this.game, effectIssuer, activeItem, effectId);
                       activeItem.recharge();
