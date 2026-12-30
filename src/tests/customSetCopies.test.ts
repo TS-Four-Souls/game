@@ -108,7 +108,8 @@ describe("Copies of custom cards", () => {
   });
 
   it("are used on their own: two copies of an item in play", async () => {
-    const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: COPIES() });
+    // Seeded: with a random setup, a copy was sometimes dealt to a shop slot, not left in the deck.
+    const { game, player1 } = await setupTestGame({ randomSeed: "custom-copies-sack", characters: ["b2-isaac", "b2-lilith"], customCards: COPIES() });
     const deck = game.decks.treasure as unknown as { getCard(f: (c: Card) => boolean): Card | undefined };
     const first = deck.getCard((c) => c.slug === slug("sack")) as ItemCard;
     const second = deck.getCard((c) => c.slug === slug("sack")) as ItemCard;
