@@ -958,4 +958,24 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(errors).toEqual([]);
         expect(player2!.currentHealthPoints).toBe(hp - 1);
     });
+
+    it("\"Players can't activate more than one ability each turn.\" coming into play, or changing control, mid-turn counts the abilities already activated this turn", async () => {
+        const limit = { id: "limit", type: "treasure", subtype: "ptreasure", effectOutcome: ["Players can't activate more than one ability each turn."], boxes: {}, i18n: { en: { name: "Limit" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const tapper = { id: "tapper", type: "treasure", subtype: "atreasure", effectOutcome: ["[Tap Effect] Gain 1¢."], boxes: {}, i18n: { en: { name: "Tapper" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("limit1", limit), customCardToEngineJson("limit1", tapper)] });
+        await game.resolveEntireStack();
+        const item = game.obtainCard("custom-limit1-tapper") as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), [], "tap");
+        await resolveAll(game);
+        expect(player1.canIActivateThisTurn).toBe(true);
+        const card = game.obtainCard("custom-limit1-limit") as ItemCard;
+        game.cardHandler.addInPlay(player2!, card);
+        expect(player1.canIActivateThisTurn).toBe(false);
+        // Given to player 1 and back: still the same turn.
+        game.cardHandler.give(player2!, player1, card);
+        game.cardHandler.give(player1, player2!, card);
+        expect(player1.canIActivateThisTurn).toBe(false);
+        expect(player2!.canIActivateThisTurn).toBe(true);
+    });
 });

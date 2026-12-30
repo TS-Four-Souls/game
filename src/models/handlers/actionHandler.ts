@@ -361,6 +361,7 @@ export class ActionHandler {
 
     const effectOnStack = await room.tryActivateEffect(targets, effectId);
     this.game.addToStack(effectOnStack);
+    player.countActivation();
     this.game.emit("on:card:activated", { eventIssuer: player, item: room, effectId });
     player.stats.nbRoomActivated++;
     return true;

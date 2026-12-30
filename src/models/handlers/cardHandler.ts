@@ -607,6 +607,7 @@ export class CardHandler {
         item: item,
       });
     }
+    player.countActivation();
     this.game.emit("on:card:activated", {
       eventIssuer: player,
       item: item,

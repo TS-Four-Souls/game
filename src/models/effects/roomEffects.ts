@@ -1207,7 +1207,10 @@ export function playersCanOnlyActivateOnceATurn(game: Game): SyncEffectFunction 
     return (data: EffectData) => {
         let offActivate: (() => void) | null = null;
         let offStartTurn: (() => void) | null = null;
-        let playersWhoActivatedThisTurn: Player[] = [];
+        // Those who already activated an ability this turn (it came into play, or changed control, during the turn): the
+        // turn's history, as playersCanOnlyPlayLootOnceATurn does with the loot cards played.
+        let playersWhoActivatedThisTurn: Player[] = game.players.filter(p => p.activationsThisTurn > 0);
+        for (const player of playersWhoActivatedThisTurn) player.addToCanIActivateThisTurn(1);
 
         offStartTurn = game.emitter.on("on:turn:start", (eventData) => {
             playersWhoActivatedThisTurn = [];

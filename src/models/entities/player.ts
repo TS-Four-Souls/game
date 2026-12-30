@@ -98,6 +98,8 @@ export class Player extends Entity {
 
   private _canIUseLootThisTurn: number = 0;
   private _canIActivateThisTurn: number = 0;
+  /** Abilities this player activated this turn (↷ and $ abilities of items, characters and rooms). */
+  private _activationsThisTurn: number = 0;
 
   private _engagedInPurchase: number = 0;
 
@@ -586,6 +588,15 @@ export class Player extends Entity {
     }
   }
 
+  get activationsThisTurn(): number {
+    return this._activationsThisTurn;
+  }
+
+  /** Counts an ability this player activated (before on:card:activated is sent). */
+  countActivation(): void {
+    this._activationsThisTurn++;
+  }
+
   resetCanIActivateThisTurn(): void {
     this._canIActivateThisTurn = 0;
   }
@@ -933,6 +944,7 @@ export class Player extends Entity {
     this._rollThisTurn = 0;
     this._remainingPurchaseThisTurn = 0;
     this.resetCanIActivateThisTurn();
+    this._activationsThisTurn = 0;
     this.resetCanIUseLootThisTurn();
     this._purchasedThisTurn = [];
     this._attackedIdsThisTurn = [];
