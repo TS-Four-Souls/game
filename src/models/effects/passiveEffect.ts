@@ -82,13 +82,41 @@ export function addPassiveEffectToStack(
     // What was chosen as an earlier time it triggered resolved is not this one's: a trigger's data is kept by its ability,
     // and the record of every choice grew with each time (the state sent to every player, a loop's signature).
     data.clearSelectionRecord();
-    const effectOnStack = new EffectOnStack(effectFunction, data, description, "passive", data.visualEffectBox, onCancel);
+    const effectOnStack = new EffectOnStack(withTargetsKept(effectFunction), data, description, "passive", data.visualEffectBox, onCancel);
     game.addAnimation({
         id: game.nextAnimationId,
         type: "activateInPlay",
         card: data.it.jsonAPI,
     });
     return game.addToStack(effectOnStack);
+}
+
+/**
+ * A trigger's resolution leaves its data's targets as long as it found them: what it added as it resolved (e.g. "discard
+ * any number of loot cards" adds the number discarded, for an "if you do") is this time's. The data is kept by the
+ * ability, so each time added to it: the state sent to every player grew, and the loop vote never saw the same
+ * resolution twice. The targets a trigger adds before it is put on the stack are still read on from.
+ */
+function withTargetsKept(effectFunction: EffectFunction): EffectFunction {
+    return (data: EffectData) => {
+        const length = data.targets.length;
+        const trim = (): void => {
+            if (data.targets.length <= length) return;
+            const read = data.targets.length - data.remaining.length;
+            data.targets.splice(length);
+            data.readFrom(Math.min(read, length));
+        };
+        let result: boolean | Promise<boolean>;
+        try {
+            result = effectFunction(data);
+        } catch (error) {
+            trim();
+            throw error;
+        }
+        if (result instanceof Promise) return result.finally(trim);
+        trim();
+        return result;
+    };
 }
 
 /** Adds `effect` to the replacement effects on the event, applied as it happens (rules, Replacement Effects; see `Game.emitReplaceable`). */

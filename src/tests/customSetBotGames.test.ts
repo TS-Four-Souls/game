@@ -1272,4 +1272,29 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player1.character.slug).toBe("custom-gains1-hero");
         expect(stats()).toEqual(before);
     });
+
+    it("a trigger's \"discard any number of loot cards\" leaves its ability's targets as they were: each time added the number discarded (a game's state grew till each step took seconds)", async () => {
+        const item = { id: "rag", type: "treasure", subtype: "ptreasure", effectOutcome: ["Each time you deal damage, discard any number of loot cards."], boxes: {}, i18n: { en: { name: "rag" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("rag1", item)], monsters: ["b2-fatty", "b2-fly"] });
+        await game.resolveEntireStack();
+        const rag = game.obtainCard("custom-rag1-rag") as ItemCard;
+        game.cardHandler.addInPlay(player1, rag);
+        await game.resolveEntireStack();
+        game.select = (async () => ({ selected: [], remaining: [] })) as never;
+        const triggers: EffectOnStack[] = [];
+        const addToStack = game.addToStack.bind(game);
+        game.addToStack = ((element: Parameters<Game["addToStack"]>[0]) => {
+            if (element instanceof EffectOnStack && element.data.it === rag) triggers.push(element);
+            return addToStack(element);
+        }) as Game["addToStack"];
+        const lengths: number[] = [];
+        for (let i = 0; i < 3; i++) {
+            game.entityHandler.dealDamage(player1, game.monsters[0]!, { card: player1.character, visualEffectBox: undefined } as never, 1);
+            await game.resolveEntireStack();
+            lengths.push(triggers.at(-1)!.data.targets.length);
+            game.monsters[0]!.heal();
+        }
+        expect(triggers.length).toBe(3);
+        expect(lengths).toEqual([0, 0, 0]);
+    });
 });
