@@ -560,7 +560,9 @@ export function renderEffect(node: EffectNode): string {
 
 /** The ability an item is made with, inside quotes: on one line ("[Paid Effect] Pay 1¢: Loot 1."). */
 function itemAbilityText(ability: AbilityNode): string {
-    return renderAbility(ability).replace(":\n", ": ");
+    // A cost's line break only: an effect's own ("each non-active player rolls:\n3-4: …") stays, as the parser reads it.
+    const text = renderAbility(ability);
+    return ability.kind === "paid" || (ability.kind === "tap" && ability.cost) ? text.replace(":\n", ": ") : text;
 }
 
 const SEQUENCE_LINK = { then: ", then ", period: " ", and: " and " } as const;
@@ -784,6 +786,9 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
             const leaf = leafById.get(node.id);
             if (!leaf) { issues.push({ path, message: msg("customIssues.ability.unknownEffect", { id: node.id }) }); return; }
             checkNumbers(leaf.slots, node.n, path, issues);
+            // Faces "{0}-{1}" ("each non-active player rolls:\n{0}-{1}: …"): in order, as a roll's results are.
+            for (const [, a, b] of leaf.text.matchAll(/\{(\d)\}-\{(\d)\}/g))
+                if ((node.n?.[Number(a)] ?? 0) > (node.n?.[Number(b)] ?? 0)) issues.push({ path: [...path, "n", Number(b)], message: msg("customIssues.ability.faces", { min: 1, max: 6 }) });
             const t = leaf.text;
             // As it reads after "they": "they must …" (Trigger.theyMay), "they recharge an item they control" (asThey).
             const afterThey = ctx.theyMay && /^you must /.test(t) ? t.slice("you must ".length) : ctx.theyIsYou ? asThey(t) : t;

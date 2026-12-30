@@ -10,7 +10,7 @@ import { TargetBuilder } from "@/models/targetBuilder";
 import type { SelectionItem } from "@/shared/api";
 import { customSetManifestSchema, ONE_TAP_ABILITY, zodIssueMessage, type CustomCard } from "@/shared/customCards";
 import * as helper from "@/utils/gameRequestHelpers";
-import { validateAbility, validateCard, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
+import { renderAbility, validateAbility, validateCard, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
 import { strictEnglish } from "@/utils/englishMessages";
 import { withNumberBoxes } from "./customSetFixtures";
 import { customFuzzSet, DEFAULT_OPTIONS, playCustomSetGame, replayCustomSetGame } from "./customSetFuzz";
@@ -833,5 +833,15 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(errors).toEqual([]);
         // Player 1's gain, then each other player's, once for each card.
         expect([player1.coins, player2!.coins]).toEqual([coins[0]! + 1, coins[1]! + 2]);
+    });
+
+    it("an item's ability with a line break of its own (\"each non-active player rolls:\\n3-4: …\") is refused inside \"becomes an item with\" (read on one line, it couldn't be parsed), and its faces are in order", () => {
+        const leaf = (n: number[]): EffectNode => ({ kind: "leaf", id: "each-non-active-player-rolls-x-x-they-must-make-an-attack-roll-a", n });
+        const asItem = (n: number[]): AbilityNode => ({ kind: "trigger", id: "this-dies", effect: { kind: "becomesItem", card: "monster", ability: { kind: "trigger", id: "you-declare-an-attack", effect: leaf(n) } } });
+        expect(validateAbility(asItem([3, 4]), "monster").map(i => strictEnglish(i.message))).toEqual(["Takes several lines: the item's ability is written on one line."]);
+        const own: AbilityNode = { kind: "trigger", id: "you-declare-an-attack", effect: leaf([3, 4]) };
+        expect(validateAbility(own, "item")).toEqual([]);
+        expect(renderAbility(own)).toContain("rolls:\n3-4: ");
+        expect(validateAbility({ ...own, effect: leaf([4, 3]) }, "item").map(i => strictEnglish(i.message))).toEqual(["Faces from 1 to 6, in order, each at most once."]);
     });
 });
