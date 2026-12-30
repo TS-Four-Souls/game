@@ -1841,7 +1841,8 @@ export function rollAgainEffect(game: Game): SyncEffectFunction {
         if(!previous || !previous.effect)
             throw new GameError("Roll again must resolve from a dice roll.", toSerializedTranslation("error.behaviorError", { error: "Roll again must resolve from a dice roll." }));
         const roll = game.rollDice(previous.issuer, data.it);
-        roll.attachEffect(previous.effect, data.it, [], previous.issuer);
+        // The results read the same targets again ("Choose a player, then roll-\n1-3: Swap … they control.\n4-6: Roll again.").
+        roll.attachEffect(previous.effect, data.it, data.remaining, previous.issuer);
         return true;
     };
 }

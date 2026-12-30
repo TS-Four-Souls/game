@@ -978,4 +978,24 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player1.canIActivateThisTurn).toBe(false);
         expect(player2!.canIActivateThisTurn).toBe(true);
     });
+
+    it("\"Choose a player, then roll-\\n1-3: Swap a non-eternal item you control with a non-eternal item they control.\\n4-6: Roll again.\": rolled again, the results still read that player", async () => {
+        const { game, player1, player2, card } = await gameWith("loot", ["Choose a player, then roll-\n1-3: Swap a non-eternal item you control with a non-eternal item they control.\n4-6: Roll again."]);
+        await game.resolveEntireStack();
+        const [mine, theirs] = game.decks.treasure.cards.filter(c => !c.eternal && c.effectOutcomes.every(t => !t.toLowerCase().includes("enters play"))).slice(0, 2) as ItemCard[];
+        game.cardHandler.addInPlay(player1, mine!);
+        game.cardHandler.addInPlay(player2!, theirs!);
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, Math.max(min, Math.min(max, 1))), remaining: [] })) as never;
+        const rolls = [0.99, 0.99, 0.01, 0.01]; // a 6 (roll again), then a 1: a roll draws twice
+        game.random = () => rolls.shift() ?? 0.5;
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.cards.indexOf(card as LootCard), [player2] as never[]);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.inPlay).toContain(theirs!);
+        expect(player2!.inPlay).toContain(mine!);
+    });
 });
