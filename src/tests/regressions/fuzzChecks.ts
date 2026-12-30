@@ -132,15 +132,21 @@ export function attackableReasons(p: Player): string | undefined {
 }
 
 /** The stats an item's abilities may change, for every player and monster, and the number of listeners. */
+/** A player's max hand size, or the "your max hand size is X" effects on them, in any order (the latest one applies). */
+function maxHandSizes(p: Game["players"][number]): number | string {
+    const overrides = (p as unknown as { _maxHandSizeOverrides: { value: number }[] })._maxHandSizeOverrides;
+    return overrides.length === 0 ? p.maxHandSize : overrides.map(o => o.value).sort().join("/");
+}
+
 export function statsFingerprint(game: Game): string {
     const listeners = Object.fromEntries([...(game.emitter as unknown as { listeners: Map<string, unknown[]> }).listeners.entries()].filter(([, l]) => l.length > 0).map(([e, l]) => [e, l.length]).sort());
     return JSON.stringify({
         // A "first roll each turn" bonus (Cancer) stays shown after the first roll till the next one starts; subscribed
         // again after that first roll, it isn't added: the same rolls get it either way, so it's only compared before.
         // An attackable player's evasion is the latest effect's (The Mark, The Nail): an item subscribed again is the
-        // latest, so the effects themselves are compared, in any order.
+        // latest, so the effects themselves are compared, in any order. So are "your max hand size is X" effects.
         players: game.players.map(p => [p.id, p.attackPoints, p.healthPoints, attackableReasons(p) ?? p.evasion,
-            p.attackRollThisTurn === 0 ? p.attackDiceModifier : "-", p.rollThisTurn === 0 ? p.diceModifier : "-", p.maxHandSize,
+            p.attackRollThisTurn === 0 ? p.attackDiceModifier : "-", p.rollThisTurn === 0 ? p.diceModifier : "-", maxHandSizes(p),
             p.canSeeTopOfLootDeck, p.canSeeTopOfTreasureDeck, p.canPlayTopOfLootDeck, p.remainingLootPlay, p.remainingPurchaseThisTurn,
             p.canIUseLootThisTurn, p.canIActivateThisTurn, p.attackable, p.mayAttackForFree.length,
             // Names and eternal (a rename or "gains eternal" that never ends), in any order (a round trip re-adds the item last).
