@@ -5,7 +5,8 @@ import { Bot } from "@/models/bots";
 import type { Game } from "@/models/game";
 import { DiceRoll, ReplacementOnStack } from "@/models/stackElement";
 import { EffectData } from "@/models/types/cardTypes";
-import { revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect } from "@/models/effects/activeEffect";
+import { putMonsterUnderThisEffect, revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect } from "@/models/effects/activeEffect";
+import { effectParser } from "@/models/effects/parsing/effectParser";
 import { rollXChoose1Effect } from "@/models/effects/passiveEffect";
 import { TargetBuilder } from "@/models/targetBuilder";
 import type { SelectionItem } from "@/shared/api";
@@ -908,5 +909,20 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(errors).toEqual([]);
         expect(game.rooms!.activeRooms).not.toContain(room);
         expect(player1.souls.filter(c => c === room)).toHaveLength(1);
+    });
+
+    it("\"At the end of each turn, destroy this.\" on a monster put under an item meanwhile destroys nothing: it was discarded and stayed under the item", async () => {
+        const mobCard = { id: "mob", type: "monster", subtype: "cmonster", stats: { healthPoints: 2, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 }, effectOutcome: ["At the end of each turn, destroy this."], boxes: {}, i18n: { en: { name: "Mob" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("mob1", mobCard)] });
+        await game.resolveEntireStack();
+        const mob = game.obtainCard("custom-mob1-mob") as MonsterCard;
+        game.encounters.forceSetMonsterAtSlot(0, mob);
+        const ent = game.monsters.find(m => m.card === mob)!;
+        const item = player1.inPlay[0]! as ItemCard;
+        expect(putMonsterUnderThisEffect(game)(new EffectData(item, () => player1, [ent]))).toBe(true);
+        for (const text of ["destroy this.", "destroy this"])
+            expect(await effectParser(text, game).effectFunction(new EffectData(mob, () => player1, []))).toBe(false);
+        expect(game.decks.monster.discard).not.toContain(mob);
+        expect(item.tags.underThis).toEqual([mob]);
     });
 });

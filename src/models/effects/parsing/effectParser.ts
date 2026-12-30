@@ -716,7 +716,9 @@ if (s.startsWith("you may") &&
         return {
             effectFunction: async (data:EffectData): Promise<boolean> => { 
                 // "This" in an ability another card has (Golden Trinket copying 1-Up) is that card, not the copy.
-                const destroyResult = game.cardHandler.destroyCardsOrSouls([active.holderOf(data)]); 
+                // Gone from play meanwhile, nothing is destroyed (see destroyThisEffect).
+                const it = active.holderOf(data);
+                const destroyResult = game.cardHandler.isInPlay(it) && game.cardHandler.destroyCardsOrSouls([it]);
                 if (s.substring("destroy this.".length).trim() === ".")
                     return destroyResult;
                 if(destroyResult)

@@ -2389,7 +2389,11 @@ export function deactivateItemEffect(game: Game, selectionOnResolve: boolean = f
 export function destroyThisEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        return game.cardHandler.destroyCardsOrSouls([holderOf(data)]);
+        // Gone from play meanwhile (a monster put under an item before its "at the end of each turn, destroy this"
+        // resolved): nothing to destroy. It was put into discard, and stayed where it was too.
+        const it = holderOf(data);
+        if (!game.cardHandler.isInPlay(it)) return false;
+        return game.cardHandler.destroyCardsOrSouls([it]);
     };
 }
 
