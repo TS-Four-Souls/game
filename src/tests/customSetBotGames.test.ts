@@ -3,7 +3,7 @@ import type { Card, ItemCard, LootCard, MonsterCard, RoomCard } from "@/models/c
 import { customCardToEngineJson } from "@/models/customSets";
 import { Bot } from "@/models/bots";
 import type { Game } from "@/models/game";
-import { DiceRoll, ReplacementOnStack } from "@/models/stackElement";
+import { DiceRoll, EffectOnStack, ReplacementOnStack } from "@/models/stackElement";
 import { EffectData } from "@/models/types/cardTypes";
 import { putMonsterUnderThisEffect, revealTopLootDeckAndEachPlayerMayPlayFreeCopyEffect } from "@/models/effects/activeEffect";
 import { effectParser } from "@/models/effects/parsing/effectParser";
@@ -144,7 +144,7 @@ describe("Found by the custom set bot games", () => {
         a.targets = [b];
         b.targets = [a];
         const json = a.json as { targets?: { type: string; payload: { targets?: unknown[] } }[] };
-        expect(json.targets?.map(t => [t.type, t.payload.targets?.length])).toEqual([["stackElement", 1]]);
+        expect(json.targets?.map(t => [t.type, t.payload.targets?.length])).toEqual([["stackElement", 0]]); // a target is sent without its own
         expect(() => JSON.stringify(a.json)).not.toThrow();
     });
 });
@@ -1100,5 +1100,22 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
             await resolveAll(game);
         });
         expect(errors).toEqual([]);
+    });
+
+    it("abilities targeting abilities on the stack (\"each time a monster or player dies, cancel the triggered ability of a monster or non-eternal item\" many times over): a target is sent without its own targets, or the state grew with each one and checking it took minutes", async () => {
+        const { game, player1, card } = await gameWith("treasure", ["Gain 1¢."]);
+        await game.resolveEntireStack();
+        let below: EffectOnStack | undefined;
+        for (let i = 0; i < 12; i++) {
+            const element = new EffectOnStack(() => true, new EffectData(card, () => player1, below ? [below] : []), "Cancel the triggered ability of a monster or non-eternal item.", "passive");
+            game.stack.push(element);
+            below = element;
+        }
+        const top = below!.json as { targets: { type: string, payload: { targets: unknown[] } }[] };
+        expect(top.targets.map(t => t.type)).toEqual(["stackElement"]);
+        expect(top.targets[0]!.payload.targets).toEqual([]);
+        const start = performance.now();
+        expect(() => JSON.stringify(game.detailedStateJSON(player1))).not.toThrow();
+        expect(performance.now() - start).toBeLessThan(1000);
     });
 });

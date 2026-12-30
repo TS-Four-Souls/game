@@ -49,12 +49,13 @@ export abstract class StackElement {
 
   private static readonly _serializingTargets = new Set<StackElement>();
   /**
-   * The targets, as sent. A target can be a stack element whose targets lead back to this one ("Roll 2 times- 1-2:
-   * Subtract 2 from a roll.": each roll can target the other): reached again that way, this element is sent without its
-   * targets, or its json would never end.
+   * The targets, as sent. A stack element sent as the target of another one is sent without its own targets: they
+   * can lead back to that one ("Roll 2 times- 1-2: Subtract 2 from a roll.": each roll can target the other), and
+   * abilities targeting abilities ("Each time a monster or player dies, cancel the triggered ability of a monster or
+   * non-eternal item.") nested each one in the next: the state grew with each, and checking it took minutes.
    */
   protected targetsJson(targets: readonly unknown[]): ReturnType<typeof TargetBuilder.convertToSelectionItems> {
-    if (StackElement._serializingTargets.has(this)) return [];
+    if (StackElement._serializingTargets.size > 0) return [];
     StackElement._serializingTargets.add(this);
     try {
       return TargetBuilder.convertToSelectionItems(targets.filter(s => typeof s !== "string") as any[]);
