@@ -273,7 +273,10 @@ it("r-glitch gaining fsp2-the_wiz's abilities as its turn starts: monsters have 
     game.shop.flush();
     const wiz = game.shop.itemsInShop.find(c => c?.slug === "fsp2-the_wiz");
     expect(wiz).toBeDefined();
-    game.select = (async (_player: Player, _min: number, _max: number, options: any[]) => {
+    // Glitch chooses The Wiz. An optional choice is declined: Glitch may have gained a shop item's abilities as the game
+    // started (a random one), such as r-undefined's "you may put a shop item into discard", which would discard The Wiz.
+    game.select = (async (_player: Player, min: number, _max: number, options: any[]) => {
+        if (min === 0) return { selected: [], remaining: options };
         const choice = options.includes(wiz) ? wiz : options[0];
         return { selected: [choice], remaining: options.filter(o => o !== choice) };
     }) as any;
