@@ -1033,4 +1033,22 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(errors).toEqual([]);
         expect(monster.currentHealthPoints).toBe(hp - 2);
     });
+
+    it("\"Put the top card of a deck into discard, then choose a player. Until the start of their next turn, their character is named cow …\": the deck chosen as it was played is the one read, and the player after it", async () => {
+        const { game, player1, player2, card } = await gameWith("loot", ["Put the top card of a deck into discard, then choose a player. Until the start of their next turn, their character is named cow and loses all abilities, and each item they control is named trash and loses all abilities, except eternal."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addCardToHand(player1, card as LootCard);
+        game.entityHandler.addLootPlay(player1, 1);
+        const asked: unknown[][] = [];
+        game.select = (async (_p: unknown, min: number, max: number, options: unknown[]) => { asked.push(options); return { selected: options.slice(0, Math.max(min, Math.min(max, 1))), remaining: [] }; }) as never;
+        const deck = game.decks.treasure;
+        const size = deck.cards.length;
+        const errors = await errorsDuring(async () => {
+            await game.actions.playCard(player1, player1.hand.cards.indexOf(card as LootCard), [deck, player2] as never[]);
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(deck.cards.length).toBe(size - 1);
+        expect(asked.filter(options => options.includes(deck))).toEqual([]);
+    });
 });
