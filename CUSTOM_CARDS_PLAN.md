@@ -803,30 +803,82 @@ never throw: an ability whose targets can't be walked through is shown unusable.
 - parser and catalogue: "killed" inside the quoted ability of an item a monster becomes; an event whose only ability
   is "The active player may attack an additional time this turn."; a monster's "each time another player gains ¢";
   five lasting abilities offered on the wrong kind of card (`WORKS_OVERRIDES`); an event that becomes an item has an
-  item's abilities.
+  item's abilities;
+- second round (after 0.54%): Sisters Vis' cleaner removes itself at the end of the turn; "each player may play a
+  copy" waits while replacements are to be ordered; cancel-attack, put-under, becomes-a-soul and counters-equal-to-
+  damage fizzle on what they can't take; Ballos' leaf only once the monster died; one-loot-per-turn counts the turn's
+  plays; the server refuses a set that would exceed the storage (503, "contact us on our Discord server");
+- third round (sets 1–4800 on the new shuffles): a loot card's cost no longer hands its targets to the effect
+  ("[Paid Effect] Destroy an item you control:\nChoose one-…"); "flip an eternal item you control if able, then …"
+  leaves the next effect its own target; "this gains the abilities of that item" out of play; two "instead each
+  player gains that much ¢" no longer loop; an item ability with a line break of its own is seen as several lines
+  (`itemAbilityText`), "{0}-{1}" faces in order; a monster's "you choose one of the rolls" is the active player's; a
+  copy's "Choose one-" after a cost's choices has options; "put this on the bottom of the loot deck" and "destroy
+  this" after the card moved; a room that becomes a soul leaves its slot; a character never becomes a soul;
+- fourth round (sets 4801–9600): "deal 1 damage to another player, then …" reads the player chosen; "players can't
+  activate more than one ability each turn" counts the abilities activated before it came into play
+  (`Player.activationsThisTurn`); "roll again" keeps the roll's targets; "swap … they control" after a period reads
+  "they" from the trigger; "deal X damage divided …, where X is the number of loot cards discarded to play this" is
+  0 when the cost discarded none; "put the top card of a deck into discard" reads the deck chosen as it was played;
+  a triggered ability's record of what was chosen as it resolved grew each time it triggered (the state sent to
+  every player): a trigger feeding itself slowed a game down until it seemed to hang, and the loop vote never saw
+  the same element twice. The fuzz's setup checks know a character replaced by its eternal card;
+- fifth round (sets 9601–19200): an item's "each item has \"↷: … rerolls it\" and eternal and loses all other
+  abilities" never makes itself a D6; "choose a non-active player. The next time the active player declares an
+  attack …" reads that player as it resolves; a stack element sent as another one's target is sent without its own
+  targets (abilities targeting abilities nested each in the next: a game's state took seconds to check, then
+  minutes). The fuzz accepts what a game ended by an empty deck refuses ("Game is over");
+- sixth round (sets 19201–24000): two "your max hand size is X" ending in any order (each card ends only its own,
+  `Player.overrideMaxHandSize`); a monster's "choose one-" is the active player's; "ambush" only for the loot card
+  being played; "gain double what you would've gained" reads the gain's amount; an item leaving play is never made a
+  D6 by an Isaac room (it ended an eternal D6 in the treasure discard). The fuzz swaps only non-eternal items, as
+  every swap says;
+- seventh round (sets 24001–28800): a player killed during setup (an eternal's "When this enters play, … deal 2
+  damage to the player to your left.") is alive as the first turn starts; Golden Trinket's ↷ activates only the
+  abilities granted before, whose cost can be paid (giving the trinket itself as a cost granted it a new copy, whose
+  refused cost stopped the resolution); "it gains X [dc] till end of turn" on a monster is the monster's, even when the
+  attacking player is the issuer ("When an attack is declared on this, …"); a character gives its [hp] and [atk] once
+  (a copy layer, "This gains all of that item's abilities", gave them again);
+- eighth round (sets 28801–33600): a trigger's resolution leaves its ability's targets as they were (`withTargetsKept`:
+  "discard any number of loot cards" added the number discarded to the data the ability keeps, each time; a game's
+  state grew until a step took a fraction of a second, 97 s for the game, 4 s now). The fuzz's setup checks know an
+  eternal card given to another player as it enters play;
+- ninth round (sets 33601–38400): "reroll an item they control" after an effect that chose its own target as it
+  resolved reads the player who rolled ("Each time a player rolls a 3, put a monster … into discard. If you do, …").
+  The fuzz's setup checks know a character that is a copy of another card as the game starts; its round trips compare
+  "your max hand size is X" effects in any order (an item swapped and back is the latest again).
+
+**Reproducible games.** A set's game no longer depends on what ran before it in the process. The cause was the fuzz
+ordering cards with `sort(() => random() - 0.5)`: such a sort's result is up to the JS engine, and Bun's changed once
+the DFG JIT compiled the code (with `BUN_JSC_useDFGJIT=0` the games matched). Every fuzz uses a seeded Fisher–Yates
+`shuffle` now; 400 sets gave the same games alone and 50 in a row. The engine itself has no such sort. Round-trip
+checks wait a microtask before comparing (an effect removes its listener in one), and the test setup keeps the end of
+a first turn that ends as it starts (`setupTestGame` dropped it).
 
 **Numbers.** The first, narrower test failed 1.57% of 3000 games. The widened fuzz on the engine before heavy M9
-(14b6d20) failed 488 of sets 1–1200 (40.67%: mostly loot cards lost or changed by a refused cost). After the fixes,
-4 of the same sets fail (0.33%), 13 of 2400 (0.54%), and none of 200 saved and loaded games. About 10,000 games
-were played for heavy M9 (sets 1–2400 and their replays).
+(14b6d20) failed 488 of sets 1–1200 (40.67%: mostly loot cards lost or changed by a refused cost). After the first
+fixes, 13 of 2400 (0.54%). On the new shuffles, sets 1–4800 failed 38 (0.79%); all 38 pass after the third round.
+Each later batch of 4800 new sets ran on the code of its start; every failure was then fixed, with its test:
+
+| sets | failed | of which engine bugs | the rest |
+|---|---|---|---|
+| 4801–9600 | 12 (0.25%) | 12 | |
+| 9601–14400 | 2 (0.04%) | 2 | |
+| 14401–19200 | 6 (0.125%) + 2 very slow games | 6 + 2 | |
+| 19201–24000 | 9 (0.19%) | 5 | 4 fuzz false positives (eternal items swapped) |
+| 24001–28800 | 5 (0.10%) | 5 | |
+| 28801–33600 | 1 (0.02%) + 1 slow game (97 s) | 0 + 1 | 1 fuzz false positive |
+| 33601–38400 | 3 (0.06%) | 1 (0.02%) | 2 fuzz false positives |
+
+The last two batches, on nearly the final code: 2 engine failures in 9600 games (0.02%, the slow game included), both
+fixed. A rare bug of a card combination no batch drew is still possible: each batch found one or two new ones.
 
 **Left:**
-- single games (a set in 2400 each): an official monster's cleaner left in the discard (Sisters Vis); a custom
-  monster in two monster slots; "at the end of each turn, this becomes a soul and loses all abilities" on a card that
-  isn't an item; a loot card played while replacement effects wait to be ordered; "remove any number of counters" with
-  none; a monster to put on the bottom of its deck no longer in combat;
-- a game can depend on the games played before it in the same process: set 893 failed only after 140 others;
-- the fuzz's control round trip of an eternal item resets an item's "players who activated this turn" memory (only the
-  fuzz moves an eternal item);
-- cleaners left on a card that had gained another item's abilities (`gainAbilities`' teardown, already run: they do
-  nothing, but the leak check can't tell);
 - `TAKES_TARGETS_LEFT` kept: "up to X" targets are read as one list, with no count per selector;
 - the card maker has no "character" kind, so abilities that move "this" aren't refused on a character (the engine
   leaves it in place); it needs new en.json keys;
 - unused en.json keys: `customIssues.ability.chooseOneAfterItemCost`, `error.cannotReduceAttackPointsBelow0`,
-  `error.attackPointsCannotBeNegative`;
-- `interactions/copy.test.ts`, "r-glitch gaining fsp2-the_wiz's abilities…": fails on some random setups
-  (`TEST_SEED=g1`), before heavy M9 too.
+  `error.attackPointsCannotBeNegative`.
 
 ---
 
