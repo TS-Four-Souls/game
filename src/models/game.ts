@@ -693,6 +693,13 @@ export class Game {
       miniDraft(this); // Add resolutions to game.promises.
     await this.awaitPromises();
     await this.executeWhenStackEmpty(async () => {
+      // A player killed during setup (a "when this enters play" damage) comes back before the first turn, as dead players do
+      // at the end of a turn: no turn starts with a dead active player.
+      for (const player of this.players)
+        if (player.isDead) {
+          player.resetEntityFlags();
+          player.heal();
+        }
       await this.startTurn();
     });
     // this.DEBUG_startOfGameSetup();

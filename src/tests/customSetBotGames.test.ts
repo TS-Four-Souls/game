@@ -1200,4 +1200,13 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(() => game.decks.eternal.discard).not.toThrow();
         expect(second.isCopyOfAnotherCard).toBe(false); // its own ability again
     });
+
+    it("a player killed during setup (an eternal's \"When this enters play, … deal 2 damage to the player to your left.\") is alive as the first turn starts", async () => {
+        const { game } = await gameWithEternal(["When this enters play, this levels up, then deal 2 damage to the player to your left."]);
+        await game.resolveEntireStack();
+        for (const p of game.players) {
+            expect(p.isDead).toBe(false);
+            expect(p.currentHealthPoints).toBe(p.healthPoints);
+        }
+    });
 });
