@@ -128,7 +128,9 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     // The character and its eternal card: the player who has it, and its card in play (their decks keep theirs, as for
     // official characters). Every other card: its copies.
     const characterSlug = `${prefix}${CARD_IDS.character}`;
-    const holder = game.players.find(p => p.character.slug === characterSlug);
+    // It can be a copy of another card as the game starts ("When this enters play, … This becomes a copy of that item till
+    // end of turn.").
+    const holder = game.players.find(p => p.character.slug === characterSlug) ?? game.players.find(p => p.character.isCopyOfAnotherCard);
     // Its eternal card can replace it as it enters play ("Replace your character with it and your starting item …"): the
     // character is gone, its eternal card outside the game.
     const replaced = game.cardHandler.outsideGameCards.some(c => c.slug === `${prefix}${CARD_IDS.eternal}`);
