@@ -163,12 +163,29 @@ export class Player extends Entity {
     return this.character.globalId;
   }
 
+  /** "Your max hand size is X" of each card saying it, the latest last: the latest one still there applies. */
+  private _maxHandSizeOverrides: { value: number }[] = [];
+
   get maxHandSize(): number {
-    return this._maxHandSize;
+    return this._maxHandSizeOverrides.at(-1)?.value ?? this._maxHandSize;
   }
 
+  /** The max hand size without any card's "Your max hand size is X". */
   set maxHandSize(x: number) {
     this._maxHandSize = x;
+  }
+
+  /**
+   * "Your max hand size is X" while a card says it.
+   * @returns what ends it: the max hand size is the latest other card's, or the game's once none is left.
+   */
+  overrideMaxHandSize(value: number): () => void {
+    const entry = { value };
+    this._maxHandSizeOverrides.push(entry);
+    return () => {
+      const index = this._maxHandSizeOverrides.indexOf(entry);
+      if (index !== -1) this._maxHandSizeOverrides.splice(index, 1);
+    };
   }
 
   get name(): SerializedTranslation {

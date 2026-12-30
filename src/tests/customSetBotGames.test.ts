@@ -1118,4 +1118,17 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(() => JSON.stringify(game.detailedStateJSON(player1))).not.toThrow();
         expect(performance.now() - start).toBeLessThan(1000);
     });
+
+    it("an item's \"Your max hand size is 2.\" stays once Curse of Tiny Hands (\"Your max hand size is 2.\") leaves: ending one ended both", async () => {
+        const { game, player1, card } = await gameWith("treasure", ["Your max hand size is 2."]);
+        await game.resolveEntireStack();
+        game.cardHandler.addInPlay(player1, card as ItemCard);
+        const curse = game.obtainCard("g2-curse_of_tiny_hands") as MonsterCard;
+        await game.cardHandler.addCurse(player1, curse);
+        expect(player1.maxHandSize).toBe(2);
+        game.cardHandler.removeCurse(player1, curse);
+        expect(player1.maxHandSize).toBe(2);
+        game.cardHandler.discard(card as ItemCard);
+        expect(player1.maxHandSize).toBe(game.gameParameters.maxHandSize.value);
+    });
 });

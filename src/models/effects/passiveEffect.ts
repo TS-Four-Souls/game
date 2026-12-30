@@ -2315,10 +2315,8 @@ export function maxHandSizeEffect(game: Game, newMaxHandSize:number): SyncEffect
         const issuer = data.issuer;
         if(issuer instanceof Player === false)
             return false;
-        issuer.maxHandSize = newMaxHandSize;
-        data.it.cleaners.push(()=>{
-            issuer.maxHandSize = game.gameParameters.maxHandSize.value;
-        })
+        // Ending it ends only this card's: another card saying it (Curse of Tiny Hands and an item) still applies.
+        data.it.cleaners.push(issuer.overrideMaxHandSize(newMaxHandSize));
         return true;
     }
 }
