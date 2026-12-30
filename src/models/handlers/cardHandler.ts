@@ -753,7 +753,10 @@ export class CardHandler {
         }
     }
     else {
-      card.cleanup();
+      // Leaving play: what its cleanup starts again sees it as gone (an Isaac room's D6s, one of them the other's source).
+      card.tags.leavingPlay = true;
+      try { card.cleanup(); }
+      finally { delete card.tags.leavingPlay; }
       card.startingCountersGiven = false; // it starts with its counters again if it re-enters play.
       card.abilityUses.clear(); // a new object: its "first time each turn" abilities are unused
       card.clearAbilityMemory(); // and remember nothing ("the same result twice in a row")

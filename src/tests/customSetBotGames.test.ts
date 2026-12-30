@@ -1156,13 +1156,13 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
             await resolveAll(game);
         });
         expect(errors).toEqual([]);
-        expect(player1.inPlay).toContain(card);
+        expect(player1.inPlay).toContain(card as ItemCard);
         const monster = game.encounters.monstersNotBeingAttacked[0]!;
         await errorsDuring(async () => {
             game.entityHandler.kill(player1, monster, { card: player1.character, visualEffectBox: undefined });
             await resolveAll(game);
         });
-        expect(player1.inPlay).toContain(card);
+        expect(player1.inPlay).toContain(card as ItemCard);
         // Not in a slot as a monster standing for it either (killed, that monster put the item into the loot discard).
         expect(game.encounters.monsters.map(m => m.card.slug)).not.toContain(card.slug);
     });
@@ -1182,5 +1182,22 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(errors).toEqual([]);
         expect(player1.inPlay).toContain(theirs);
         expect(player1.coins).toBe(coins + 4);
+    });
+
+    it("two items with \"Each character is named isaac, and each item has \" ↷ : … rerolls it\" and eternal and loses all other abilities.\": the one destroyed isn't made a D6 by the other as it leaves (a treasure was put into the eternal discard)", async () => {
+        const isaac = "Each character is named isaac, and each item has \" ↷ : Choose a dice roll. Its controller rerolls it\" and eternal and loses all other abilities.";
+        const card = (id: string) => ({ id, type: "treasure", subtype: "ptreasure", effectOutcome: [isaac], boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1 }) as unknown as CustomCard;
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("isaac1", card("first")), customCardToEngineJson("isaac1", card("second"))] });
+        await game.resolveEntireStack();
+        const first = game.obtainCard("custom-isaac1-first") as ItemCard;
+        const second = game.obtainCard("custom-isaac1-second") as ItemCard;
+        game.cardHandler.addInPlay(player1, first);
+        game.cardHandler.addInPlay(player1, second);
+        expect(second.isCopyOfAnotherCard).toBe(true); // a D6: the first's
+        expect(() => game.cardHandler.destroyCardsOrSouls([first])).not.toThrow();
+        expect(first.isCopyOfAnotherCard).toBe(false);
+        expect(game.decks.treasure.discard).toContain(first);
+        expect(() => game.decks.eternal.discard).not.toThrow();
+        expect(second.isCopyOfAnotherCard).toBe(false); // its own ability again
     });
 });
