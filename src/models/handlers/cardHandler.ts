@@ -694,6 +694,8 @@ export class CardHandler {
     cards = cards.filter((card) => !attackable.includes(card));
     if(cards.length === 0)
       return attackable;
+    // Who controlled each item, for "each time an item you control is destroyed" once it is gone.
+    const controllers = cards.map((card) => this.game.players.find((p) => card.isIn("inplay", p)));
     // A shop item on top of its slot goes to discard before the slot refills (rules, Refilling Slots): with an empty
     // treasure deck, the refill shuffles it back. discard() below does both; taking it out here would refill first.
     const onTopOfShopSlot = (card: Card) => (this.game.shop?.cardsOnTop as (Card | undefined)[] | undefined)?.includes(card) === true;
@@ -717,6 +719,10 @@ export class CardHandler {
     cards.forEach((card) => {
       this.discard(card);
       card.cleanup();
+    });
+    cards.forEach((card, i) => {
+      const controller = controllers[i];
+      if (controller) this.game.emit("on:item:destroyed:after", { eventIssuer: controller, card });
     });
 
     this.game.dispatch();
@@ -1149,6 +1155,7 @@ export class CardHandler {
       card: discardedCard.jsonAPI,
     })
     lootDeck.addDiscardTop(discardedCard);
+    this.game.emit("on:loot:discarded", { eventIssuer: player, card: discardedCard });
 
     return true;
   }

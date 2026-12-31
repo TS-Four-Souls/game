@@ -19,9 +19,10 @@
 import type { SerializedTranslation } from "./api";
 import { customIssue, issueList, type IssueValue } from "./customCards";
 import {
-    A_CARD, ALL_LEAVES, asThey, BECOMES_ITEM_TAIL, CARD_ABILITIES, CHOICE_LEAVES, CHOSEN_TEXT, CONDITIONS, COSTS, ENTERS_AS_ITEM, MAX_LEVEL,
-    NOT_OFFERED, renderAbility, SOUL_TEXT, TILL_END_OF_TURN, TILL_END_OF_TURN_SLOTS, TOO_FEW_OPTIONS, TRIGGERS, validateAbility,
-    type AbilityNode, type CardKind, type CatalogueIssue, type Chosen, type EffectNode, type Slot,
+    A_CARD, ALL_LEAVES, asThey, BECOMES_ITEM_TAIL, CARD_ABILITIES, CHOICE_LEAVES, CHOSEN_TEXT, CONDITIONS, COSTS, eachText, ENTERS_AS_ITEM, MAX_LEVEL,
+    NOT_OFFERED, renderAbility, REPEAT_SLOTS, REPEAT_TEXT, SOUL_TEXT, SUBJECT_TEXT, SUBJECTS, TILL_END_OF_TURN, TILL_END_OF_TURN_SLOTS, TOO_FEW_OPTIONS,
+    TRIGGERS, validateAbility, whileText,
+    type AbilityNode, type CardKind, type CatalogueIssue, type Chosen, type EffectNode, type Slot, type Subject,
 } from "./effectCatalogue";
 
 /* Suggestions */
@@ -104,6 +105,12 @@ const theyMayTerms = (word: "may" | "must"): Term[] => LEAF_TERMS.filter(t => t.
     .map(t => ({ ...t, label: t.label.slice(4), pieces: compile(t.label.slice(4)) }));
 const MAY_LEAF_TERMS = theyMayTerms("may");
 const MUST_LEAF_TERMS = theyMayTerms("must");
+/** After "each other player ": a leaf written for them ("gains {0}¢", eachText). */
+const EACH_LEAF_TERMS: readonly Term[] = LEAF_TERMS.flatMap(t => {
+    const said = eachText(t.label);
+    return said ? [{ ...t, label: said, pieces: compile(said) }] : [];
+});
+const EACH_HEADS: readonly Term[] = SUBJECTS.map(who => term(`${SUBJECT_TEXT[who]} `, "logic", about("each"), { rank: 3, tag: who, probes: ["gains 1¢", "loses 1¢", "takes 1 damage"] }));
 const STATIC_TERMS: readonly Term[] = ALL_LEAVES.filter(l => l.kind === "static" && offered(l.id))
     .map(l => term(l.text, "static", l.category, { id: l.id, slots: l.slots, official: l.official }));
 const TRIGGER_TERMS: readonly Term[] = TRIGGERS.map(t => term(t.text, "trigger", "trigger", { id: t.id, slots: t.slots, official: t.official, probes: PROBE_EFFECTS }));
@@ -133,8 +140,12 @@ const HELD_TERMS: readonly Term[] = [
     term("at the end of the turn, ", "logic", about("atEndOfTurn"), { rank: 3, tag: "end", probes: PROBE_EFFECTS }),
     term("at the end of the turn this was played, ", "logic", about("atEndOfTurnPlayed"), { rank: 2, tag: "played", probes: PROBE_EFFECTS }),
     term(TILL_END_OF_TURN, "logic", about("tillEndOfTurn"), { rank: 2, tag: "till", slots: TILL_END_OF_TURN_SLOTS, probes: PROBE_EFFECTS }),
-    ...CONDITIONS.map(c => term(c.text, "logic", about("condition"), { rank: 2, tag: `if:${c.id}`, probes: PROBE_EFFECTS })),
+    ...CONDITIONS.map(c => term(c.text, "logic", about("condition"), { rank: 2, tag: `if:${c.id}`, slots: c.slots, probes: PROBE_EFFECTS })),
+    term(REPEAT_TEXT, "logic", about("repeat"), { rank: 2, tag: "repeat", slots: REPEAT_SLOTS, probes: PROBE_EFFECTS }),
 ];
+/** Before a lasting ability: "while you have {0}¢ or more, " (a condition's). */
+const WHILE_TERMS: readonly Term[] = CONDITIONS.filter(c => c.while)
+    .map(c => term(whileText(c), "logic", about("while"), { rank: 2, tag: c.id, slots: c.slots, probes: PROBE_PASSIVES.slice(0, 1) }));
 const BECOMES_TERMS: readonly Term[] = [
     term("this becomes an item with \"", "logic", about("becomesItem"), { rank: 3, tag: "this", probes: (["loot", "event", "monster"] as const).map(k => `+1 [atk]."${BECOMES_ITEM_TAIL[k]}`) }),
     term("it becomes an item with \"", "logic", about("becomesItemAsItDies"), { rank: 2, tag: "it", probes: [`+1 [atk]."${BECOMES_ITEM_TAIL.monster.replace(/gains it$/, "gains this")}`] }),
@@ -421,7 +432,11 @@ class Reader {
     /** A lasting ability, or a trigger and its effect. */
     private passive(p: number, forms: readonly AbilityNode["kind"][], stop: Stop, push: (node: Passive, end: number | null) => void): void {
         const at = (node: Passive, end: number | null) => push(end === null ? node : this.span(node, p, end), end);
-        if (forms.includes("static")) for (const st of this.terms(p, STATIC_TERMS)) at({ kind: "static", id: st.term.id!, ...this.numbers(st) }, this.finish(st.end, stop));
+        if (forms.includes("static")) {
+            for (const st of this.terms(p, STATIC_TERMS)) at({ kind: "static", id: st.term.id!, ...this.numbers(st) }, this.finish(st.end, stop));
+            for (const w of this.terms(p, WHILE_TERMS)) for (const st of this.terms(w.end, STATIC_TERMS))
+                at({ kind: "static", id: st.term.id!, ...this.numbers(st), while: this.span({ id: w.term.tag!, ...this.numbers(w) }, p, w.end) }, this.finish(st.end, stop));
+        }
         if (forms.includes("trigger")) for (const tr of this.terms(p, TRIGGER_TERMS)) {
             const trigger = TRIGGERS.find(t => t.id === tr.term.id)!;
             const effects: Hit<EffectNode>[] = [...this.effect(tr.end)];
@@ -486,10 +501,25 @@ class Reader {
             }
             for (const h of this.terms(p, HELD_TERMS)) for (const e of this.effect(h.end)) {
                 const tag = h.term.tag!;
+                if (tag.startsWith("if:")) {
+                    const condition = { kind: "condition" as const, id: tag.slice(3), ...this.numbers(h) };
+                    add({ ...condition, effect: e.node }, e.end);
+                    // "If …, A. Otherwise, B." (not after options or a roll's results: they end with their own line).
+                    if (!this.s.slice(h.end, e.end).includes("\n")) for (const o of this.terms(e.end, [OTHERWISE])) if (!this.s.slice(e.end, o.end).includes("\n"))
+                        for (const b of this.effect(o.end)) add({ ...condition, effect: e.node, otherwise: b.node }, b.end);
+                    continue;
+                }
                 add(tag === "end" ? { kind: "atEndOfTurn", effect: e.node }
                     : tag === "played" ? { kind: "atEndOfTurn", played: true, effect: e.node }
-                    : tag === "till" ? { kind: "tillEndOfTurn", n: [h.n[0]!, h.n[1]!], effect: e.node }
-                    : { kind: "condition", id: tag.slice(3), effect: e.node }, e.end);
+                    : tag === "repeat" ? { kind: "repeat", times: h.n[0]!, effect: e.node }
+                    : { kind: "tillEndOfTurn", n: [h.n[0]!, h.n[1]!], effect: e.node }, e.end);
+            }
+            for (const h of this.terms(p, EACH_HEADS)) {
+                const who = h.term.tag as Subject;
+                // Where a suggestion is checked: the leaf it would be (holeReadings).
+                if (this.s[h.end] === HOLE) add({ kind: "each", who, effect: this.span({ kind: "leaf", id: HOLE_ID }, h.end, h.end + 1) }, h.end + 1);
+                for (const l of this.terms(h.end, EACH_LEAF_TERMS))
+                    add({ kind: "each", who, effect: this.span({ kind: "leaf", id: l.term.id!, ...this.numbers(l) }, h.end, l.end) }, l.end);
             }
             for (const b of this.terms(p, BECOMES_TERMS)) for (const a of this.ability(b.end, "item", "quote")) for (const tail of this.terms(a.end, TAIL_TERMS)) {
                 const it = b.term.tag === "it";

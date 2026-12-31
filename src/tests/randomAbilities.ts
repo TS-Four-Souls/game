@@ -1,5 +1,5 @@
 import {
-    ALL_LEAVES, CARD_ABILITIES, CHOICE_LEAVES, COSTS, getTrigger, LEAVES, REFERS_BACK, TRIGGERS,
+    ALL_LEAVES, CARD_ABILITIES, CHOICE_LEAVES, CONDITIONS, COSTS, eachText, getTrigger, LEAVES, REFERS_BACK, SUBJECTS, TRIGGERS,
     type AbilityNode, type CardKind, type EffectNode,
 } from "@/shared/effectCatalogue";
 
@@ -21,18 +21,25 @@ const actions = LEAVES.filter(l => l.kind !== "static" && !CHOICE_LEAVES.has(l.i
 const aboutThem = actions.filter(l => /\b[pm]p\b/.test(l.needs ?? "") || REFERS_BACK[l.id] === "them");
 const statics = ALL_LEAVES.filter(l => l.kind === "static");
 const rolledByActivePlayer = actions.filter(l => l.works.split(" ").includes("ma"));
+/** What each of them can do ("each other player loses 1¢"): a leaf written for "you". */
+const doneByEach = actions.filter(l => eachText(l.text) !== undefined);
+const conditionOf = (r: () => number) => { const c = pick(r, CONDITIONS); return { id: c.id, ...(c.slots ? { n: numbers(r, c.slots) } : {}) }; };
+const whileOf = (r: () => number) => { const c = pick(r, CONDITIONS.filter(c => c.while)); return { id: c.id, ...(c.slots ? { n: numbers(r, c.slots) } : {}) }; };
 const leafOf = (r: () => number, pool = actions): EffectNode => { const l = pick(r, pool); return { kind: "leaf", id: l.id, n: numbers(r, l.slots) }; };
 const linkOf = (r: () => number) => r() < 0.5 ? "then" as const : "period" as const;
 /** A line of "choose one-" or a roll: an effect, sometimes two or three one after the other, or this card becoming an item. */
-const lineOf = (r: () => number): EffectNode => { const x = r(); return x < 0.72 ? leafOf(r) : x < 0.97 ? sequenceOf(r) : becomesItemOf(r); };
+const lineOf = (r: () => number): EffectNode => { const x = r(); return x < 0.66 ? leafOf(r) : x < 0.72 ? eachOf(r) : x < 0.97 ? sequenceOf(r) : becomesItemOf(r); };
 /** "At the end of the turn, A", "till end of turn, each time …, A", "if a non-active player died, A": all that follows. */
 function heldOf(r: () => number): EffectNode {
     const effect = r() < 0.7 ? leafOf(r) : sequenceOf(r);
     const x = r();
     if (x < 0.4) return { kind: "atEndOfTurn", ...(r() < 0.3 ? { played: true } : {}), effect };
     if (x < 0.7) { const a = 1 + Math.floor(r() * 5); return { kind: "tillEndOfTurn", n: [a, a + 1 + Math.floor(r() * (6 - a))], effect }; }
-    return { kind: "condition", id: "a-non-active-player-died", effect };
+    if (x < 0.9) return { kind: "condition", ...conditionOf(r), effect, ...(r() < 0.3 ? { otherwise: leafOf(r) } : {}) };
+    return { kind: "repeat", times: 2 + Math.floor(r() * 2), effect };
 }
+/** "Each other player loses 1¢". */
+const eachOf = (r: () => number): EffectNode => ({ kind: "each", who: pick(r, SUBJECTS), effect: leafOf(r, doneByEach) });
 /** "This becomes an item with "…"", with a lasting ability, a trigger, a ↷ or a $ ability: said by that kind of card, or any. */
 export function becomesItemOf(r: () => number, said?: "loot" | "event" | "monster"): EffectNode {
     const s = pick(r, statics);
@@ -56,7 +63,8 @@ function sequenceOf(r: () => number): EffectNode {
 }
 function effectOf(r: () => number): EffectNode {
     const x = r();
-    if (x < 0.3) return leafOf(r);
+    if (x < 0.24) return leafOf(r);
+    if (x < 0.3) return r() < 0.5 ? eachOf(r) : { kind: "sequence", link: linkOf(r), parts: [leafOf(r), eachOf(r)] };
     if (x < 0.4) return { kind: "youMay", effect: leafOf(r) };
     if (x < 0.5) return { kind: "chooseOne", options: [lineOf(r), lineOf(r)] };
     if (x < 0.6) {
@@ -91,7 +99,7 @@ export function abilityOf(r: () => number, kind: CardKind): AbilityNode {
         case "paid": return { kind: "paid", cost: cost(), effect: effectOf(r) };
         case "play": return { kind: "play", effect: effectOf(r) };
         case "event": return { kind: "event", effect: effectOf(r) };
-        case "static": { const l = pick(r, statics); return { kind: "static", id: l.id, n: numbers(r, l.slots) }; }
+        case "static": { const l = pick(r, statics); return { kind: "static", id: l.id, n: numbers(r, l.slots), ...(r() < 0.2 ? { while: whileOf(r) } : {}) }; }
         case "trigger": {
             const t = pick(r, TRIGGERS);
             return { kind: "trigger", id: t.id, n: t.slots?.map(([min, max]) => min + Math.floor(r() * (max - min + 1))), effect: effectOf(r) };

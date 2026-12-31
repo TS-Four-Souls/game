@@ -181,6 +181,10 @@ export function effectParser(s: string, game: Game, selectionOnResolve = false, 
     if (standardEffect !== null) {
         return standardEffect;
     }
+    // "Each other player loses 1¢": a custom card's effect written for "you", done by each of them (only a whole leaf).
+    const eachEffect = logic.parseEachEffect(s, game);
+    if (eachEffect !== null)
+        return eachEffect;
     
     // If the effect includes multiple effects separated by "if you do, ", "otherwise, ", ", then ", " and ", or "." (when not at the end of the sentence), we split the effect in multiple parts and parse them individually.
     // Effects can be a combination of effects. Let's consider two effects A and B, separated by the following:
@@ -249,6 +253,11 @@ export function syncEffectParser(s: string, game: Game, nr?: NumberRobustString,
  *  Then, each time the trigger condition is met, the rest of the effect will be executed.
  */
 function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, selectionOnResolve: boolean, youMayEffectHanging: boolean[]): SyncParsedEffect | null {
+    // The custom cards' triggers ("each time you loot, ") and lasting abilities "while …, " (effectCatalogue.ts).
+    const onceTrigger = logic.parseOnceTrigger(s, game);
+    if (onceTrigger !== null) return onceTrigger;
+    const whileEffect = logic.parseWhileEffect(s, game);
+    if (whileEffect !== null) return whileEffect;
     if (s.startsWith("when you die, ")) {
         let restString = s.substring(s.indexOf(",") + 1).trim();
         if(restString.startsWith("before paying penalties, "))
@@ -615,6 +624,10 @@ function parseTriggeredEffect(s: string, game: Game, nr: NumberRobustString, sel
  * These are effects that require specific handling (e.g., "you may", "they"), or that can be easily identified by their first words (e.g., "choose one", "kill"). 
  * */
 function parseStartWithKeyExpressionEffect(s: string, game: Game, nr: NumberRobustString, selectionOnResolve: boolean, youMayEffectHanging: boolean[]): ParsedEffect | null {
+    if (s.startsWith("repeat ")) {
+        const repeated = logic.parseRepeatEffect(s, game);
+        if (repeated !== null) return repeated;
+    }
 if (s.startsWith("you may") &&
     // exceptions where "you may" is not a choice, but an extra action.
     // Otherwise after you may is parsed as "if you choose not to exerce the you may effect". It is currently only used in card Playdough Cookie.
@@ -1338,8 +1351,9 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "each player votes on a monster or player. each monster or player with the most votes or tied for the most takes x damage":
             return logic.noTargetEffect(active.voteToDamagePlayersOrMonstersEffect(game, nr.nextNumber()));
     }
-    if(s.startsWith("if a non-active player died, "))
-        return logic.parseIfAPlayerDiedThisTUrnEffect(s, game, false);
+    // "If a non-active player died, A", "if you have 10¢ or more, A. Otherwise, B" (CONDITIONS, effectCatalogue.ts).
+    if (s.startsWith("if "))
+        return logic.parseConditionEffect(s, game);
     return null;
 }
 

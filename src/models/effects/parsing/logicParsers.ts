@@ -14,6 +14,8 @@ import { GameError } from "@/models/GameError";
 import { DiceRoll } from "@/models/stackElement";
 import { LootCard, MonsterCard, RoomCard } from "@/models/cards";
 import { addPassiveEffectToStack } from "@/models/effects/passiveEffect.ts";
+import { CONDITIONS, eachText, LEAVES, SUBJECT_TEXT, SUBJECTS, whileText, type Subject } from "@/shared/effectCatalogue";
+import type { TriggerEvent } from "@/models/types/eventTypes.ts";
 
 export function eachTimeActivateItemEffect(s: string, game: Game): SyncParsedEffect {
     const restOfEffect = s.substring("each time a player activates an item, they".length).trim();
@@ -524,3 +526,175 @@ export function parseWhileYouControlThisSoulEffect(s: string, game: Game): SyncP
         targetSelectors: restParsed.targetSelectors
     };
 }
+
+/* The custom cards' forms (src/shared/effectCatalogue.ts): conditions, "while", "each …", "repeat", triggers. */
+
+/** Reads "if …, " (or "while …, ") of CONDITIONS at the start of s: its id, its numbers and what follows. */
+function readCondition(s: string, word: "if" | "while"): { id: string; n: number[]; rest: string } | null {
+    for (const c of CONDITIONS) {
+        if (word === "while" && !c.while) continue;
+        const text = (word === "if" ? c.text : whileText(c)).trim();
+        const pattern = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\{\d+\\\}/g, "\\+?(\\d+)");
+        const m = new RegExp(`^${pattern}\\s*`).exec(s);
+        if (m) return { id: c.id, n: m.slice(1).map(Number), rest: s.slice(m[0].length) };
+    }
+    return null;
+}
+
+const youOf = (data: EffectData): Player | undefined => (data.issuer instanceof Player ? data.issuer : undefined);
+
+/** Whether the condition holds, for the ability's controller ("you") and its card ("this"). */
+export function conditionHolds(id: string, n: readonly number[], game: Game): ((data: EffectData) => boolean) | null {
+    const k = n[0] ?? 0;
+    switch (id) {
+        case "a-non-active-player-died": return () => game.players.some(p => p.isDead && p !== game.currentPlayer);
+        case "a-player-died": return () => game.players.some(p => p.isDead);
+        case "you-have-coins": return data => (youOf(data)?.coins ?? 0) >= k;
+        case "you-have-souls": return data => (youOf(data)?.totalSouls ?? 0) >= k;
+        case "you-have-loot": return data => (youOf(data)?.hand.cards.length ?? 0) >= k;
+        case "you-have-no-loot": return data => youOf(data)?.hand.cards.length === 0;
+        case "you-control-items": return data => (youOf(data)?.inPlay.length ?? 0) >= k;
+        case "most-souls": return data => {
+            const you = youOf(data);
+            return you !== undefined && game.players.every(p => p.totalSouls <= you.totalSouls);
+        };
+        case "your-turn": return data => data.issuer === game.currentPlayer;
+        case "not-your-turn": return data => data.issuer !== game.currentPlayer;
+        case "this-has-counters": return data => data.it.counters.value("normal") >= k;
+    }
+    return null;
+}
+
+/**
+ * "If you have 10¢ or more, A" / "… A. Otherwise, B" (a condition of CONDITIONS): A only if it holds, else B. All that
+ * follows the condition is A (and B), split at its first ". otherwise, ".
+ */
+export function parseConditionEffect(s: string, game: Game): AsyncParsedEffect | null {
+    const read = readCondition(s, "if");
+    const holds = read && conditionHolds(read.id, read.n, game);
+    if (!read || !holds) return null;
+    const at = read.rest.indexOf(". otherwise, ");
+    const first = effectParser(at >= 0 ? read.rest.slice(0, at + 1) : read.rest, game, true);
+    const otherwise = at >= 0 ? effectParser(read.rest.slice(at + ". otherwise, ".length), game, true) : undefined;
+    return {
+        effectFunction: async (data: EffectData): Promise<boolean> => {
+            if (holds(data)) {
+                await first.effectFunction(data);
+                return true;
+            }
+            if (!otherwise) return false;
+            await otherwise.effectFunction(data);
+            return true;
+        },
+        targetSelectors: [...first.targetSelectors, ...(otherwise?.targetSelectors ?? [])],
+    };
+}
+
+/** "While you have 10¢ or more, +1 [atk]": a lasting ability, on while the condition holds (whileConditionEffect). */
+export function parseWhileEffect(s: string, game: Game): SyncParsedEffect | null {
+    const read = readCondition(s, "while");
+    const holds = read && conditionHolds(read.id, read.n, game);
+    if (!read || !holds) return null;
+    const restParsed = effectParser(read.rest, game);
+    return { effectFunction: passive.whileConditionEffect(holds, [restParsed.effectFunction], game), targetSelectors: restParsed.targetSelectors };
+}
+
+/** The leaves an "each" effect can say, by their masked text written for "they" (eachText): their catalogue text. */
+let eachLeaves: Map<string, string> | undefined;
+function eachLeafTexts(): Map<string, string> {
+    if (eachLeaves) return eachLeaves;
+    eachLeaves = new Map();
+    for (const leaf of LEAVES) {
+        const said = leaf.kind === "static" ? undefined : eachText(leaf.text);
+        if (said) eachLeaves.set(new NumberRobustString(said.replace(/\{\d+\}/g, "1")).normalizedMasked, leaf.text);
+    }
+    return eachLeaves;
+}
+
+/** Who "each other player", "the player to your left"… is, for the ability's controller: in turn order from the active player. */
+export function subjectPlayers(game: Game, who: Subject, data: EffectData): Player[] {
+    const you = youOf(data) ?? game.currentPlayer;
+    const order = game.eachPlayerOrder(data.issuer);
+    const most = (value: (p: Player) => number) => {
+        const top = Math.max(...order.map(value));
+        return order.filter(p => value(p) === top);
+    };
+    switch (who) {
+        case "eachPlayer": return order;
+        case "eachOtherPlayer": return order.filter(p => p !== you);
+        case "eachNonActivePlayer": return order.filter(p => p !== game.currentPlayer);
+        case "left": return [game.turnHandler.getPlayerTo(you, "left")];
+        case "right": return [game.turnHandler.getPlayerTo(you, "right")];
+        case "mostSouls": return most(p => p.totalSouls);
+        case "mostCoins": return most(p => p.coins);
+        case "mostLoot": return most(p => p.hand.cards.length);
+    }
+}
+
+/**
+ * "Each other player loses 1¢" (the "each" node): the leaf it says, written for "you" ("lose 1¢"), done by each of them as
+ * "you", its targets chosen by them as it resolves. Only a text that is such a leaf after its subject.
+ */
+export function parseEachEffect(s: string, game: Game): AsyncParsedEffect | null {
+    for (const who of SUBJECTS) {
+        const prefix = `${SUBJECT_TEXT[who]} `;
+        if (!s.startsWith(prefix)) continue;
+        const nr = new NumberRobustString(s.slice(prefix.length));
+        const leafText = eachLeafTexts().get(nr.normalizedMasked);
+        if (leafText === undefined) continue; // "each player " of "each player with the most souls …"
+        const youText = leafText.replace(/\{\d+\}/g, () => String(nr.nextNumber()));
+        const parsed = effectParser(youText, game, true);
+        return {
+            effectFunction: async (data: EffectData): Promise<boolean> => {
+                const players = subjectPlayers(game, who, data);
+                for (const player of players)
+                    await parsed.effectFunction(new EffectData(data.it, () => player, [], data.visualEffectBox));
+                return players.length > 0;
+            },
+            targetSelectors: noTargets,
+        };
+    }
+    return null;
+}
+
+/** "Repeat 3 times: A": A that many times, its targets chosen each time as it resolves. */
+export function parseRepeatEffect(s: string, game: Game): AsyncParsedEffect | null {
+    const m = /^repeat (\d+) times:\s*/.exec(s);
+    if (!m) return null;
+    const times = Number(m[1]);
+    const parsed = effectParser(s.slice(m[0].length), game, true);
+    return {
+        effectFunction: async (data: EffectData): Promise<boolean> => {
+            let done = false;
+            for (let i = 0; i < times; i++)
+                done = (await parsed.effectFunction(new EffectData(data.it, data.issuerProvider, [], data.visualEffectBox))) || done;
+            return done;
+        },
+        targetSelectors: noTargets,
+    };
+}
+
+/** The custom cards' triggers: the text, the event, whose it is, and when it counts. Ignored while their effect resolves. */
+const ONCE_TRIGGERS: readonly [string, TriggerEvent, "you" | "another" | "any", (data: EffectData, event: any) => boolean][] = [
+    ["each time you loot, ", "on:loot:after", "you", (_d, e) => e.numberOfCards > 0],
+    ["each time you play a loot card, ", "on:loot:played", "you", () => true],
+    ["each time you gain ¢, ", "on:coin:gained:after", "you", (_d, e) => (e.coinGained?.[0] ?? 0) > 0],
+    ["each time you lose ¢, ", "on:coin:lost:after", "you", (_d, e) => e.coinLost > 0],
+    ["each time you lose a soul, ", "on:soul:removed", "you", () => true],
+    ["each time you gain a treasure, ", "on:item:gained:after", "you", () => true],
+    ["each time an item you control is destroyed, ", "on:item:destroyed:after", "you", () => true],
+    ["each time you discard a loot card, ", "on:loot:discarded", "you", () => true],
+    ["each time another player loots, ", "on:loot:after", "another", (_d, e) => e.numberOfCards > 0],
+    ["each time another player plays a loot card, ", "on:loot:played", "another", () => true],
+    ["each time a counter is put on this, ", "on:counter:modified", "any", (d, e) => e.receiver === d.it && e.newValue > e.previousValue],
+];
+
+export function parseOnceTrigger(s: string, game: Game): SyncParsedEffect | null {
+    for (const [text, event, who, condition] of ONCE_TRIGGERS) {
+        if (!s.startsWith(text)) continue;
+        const restParsed = effectParser(s.slice(text.length), game, true);
+        return { effectFunction: passive.onEventOnceEffect(event, [restParsed.effectFunction], game, s, who, condition), targetSelectors: restParsed.targetSelectors };
+    }
+    return null;
+}
+

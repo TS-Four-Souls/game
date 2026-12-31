@@ -355,7 +355,25 @@ interface EffectTemplate {
 - **Effects that take all that follows them**, read where their text starts: "At the end of the turn, …"
   (on an item's ↷ or $ ability or a loot card's effect: once, at the end of this turn; Plan C), "At the
   end of the turn this was played, …" (a loot card; Murder), "Till end of turn, each time a player rolls
-  an attack roll of X or Y, …" (Lemon Mishap), "If a non-active player died, …" (Murder).
+  an attack roll of X or Y, …" (Lemon Mishap), "If a non-active player died, …" (Murder), "Repeat N
+  times: …" (2 to 5; a new resolution each time, `parseRepeatEffect`).
+- **Generic forms** (none on official cards; `CONDITIONS`, `SUBJECTS`, `parseConditionEffect`,
+  `parseEachEffect`, `parseWhileEffect`, `parseOnceTrigger` in `logicParsers.ts`):
+  - Conditions: "If you have N¢ or more / N souls or more / N loot cards or more / no loot cards / N items
+    or more, if no player has more souls than you, if it's (not) your turn, if this has N counters or more,
+    if a (non-active) player died this turn, …", with an optional ". Otherwise, …" (not after a roll or
+    "choose one", whose lines end the sentence). On a monster, only those not about "you".
+  - "While <condition>, <lasting ability>": the ability is set up while the condition holds and taken
+    off when it stops (`whileConditionEffect`; the game checks it at each dispatch and after each event).
+  - Who does it: "Each player / each other player / each non-active player / the player to your left
+    (right) / each player with the most souls (¢, loot cards)" + a leaf written for "they" (`eachText`:
+    "loses 1¢", "loots 2"); each of them in turn order, as the issuer of the effect. Stat boosts till end
+    of turn ("gain 1 [atk] till end of turn") are leaves already, so "each other player gains …" covers them.
+  - Triggers on events the engine fires: "each time you loot / play a loot card / gain ¢ / lose ¢ / lose
+    a soul / gain a treasure / discard a loot card, each time an item you control is destroyed, each time
+    another player loots / plays a loot card, each time a counter is put on this". They don't fire for
+    what their own effect does ("each time you gain ¢, gain 1¢" fires once).
+  - Costs: "take N damage", "put a counter (N counters) on this", "destroy a soul you control".
 - **"This becomes an item with "…""**: a loot card as it is played (Pills!), an event (Brea in
   Distress) or a monster as it dies (Balrog, Peeper), the whole effect or a roll's result. The item's
   ability is a lasting ability or a trigger (a loot card becomes a trinket), or a ↷ ability without a

@@ -205,7 +205,33 @@ const FIRES: Record<string, { n?: number[]; fire: Fire; who?: (s: Scene) => Play
     "enters-play": { fire: async ({ w }) => drain(w.game) },
     "this-reaches-hp": { n: [2], fire: async ({ w, monster }) => { w.game.entityHandler.dealDamage(w.p1, monster, src(w.p1), 2); await drain(w.game); } },
     "nth-counter": { n: [3], fire: async ({ w, card }) => { w.game.cardHandler.addToCounter(w.p1, card, "normal", 3); await drain(w.game); } },
+    "you-loot": { fire: async ({ w }) => { w.game.loot(w.p1, 1); await drain(w.game); } },
+    "you-play-a-loot-card": { fire: async ({ w }) => playLootCard(w, w.p1) },
+    "you-gain-coins": { fire: async ({ w }) => { w.game.gainCoins(w.p1, 3, "debug"); await drain(w.game); } },
+    "you-lose-coins": { fire: async ({ w }) => { w.game.gainCoins(w.p1, 5, "debug"); await drain(w.game); w.game.loseCoins(w.p1, 2, false); await drain(w.game); } },
+    "you-lose-a-soul": { fire: async ({ w }) => {
+        const soul = w.game.decks.monster.getCard((c: MonsterCard) => !c.isEvent && c.soul > 0)!;
+        w.game.cardHandler.addSoul(w.p1, soul); await drain(w.game); w.game.cardHandler.removeSoul(w.p1, soul); await drain(w.game);
+    } },
+    "you-gain-a-treasure": { fire: async ({ w }) => { w.game.gainTreasure(w.p1, 1); await drain(w.game); } },
+    "your-item-is-destroyed": { fire: async ({ w }) => {
+        const item = makeCard(w.game, "item", ["[Tap Effect] Loot 1."]) as ItemCard;
+        w.game.cardHandler.addInPlay(w.p1, item); await drain(w.game); w.game.cardHandler.destroyCardsOrSouls([item]); await drain(w.game);
+    } },
+    "you-discard-a-loot-card": { fire: async ({ w }) => { w.game.loot(w.p1, 1); await drain(w.game); w.game.cardHandler.discardFromHandAtIndex(w.p1, 0); await drain(w.game); } },
+    "another-player-loots": { fire: async ({ w }) => { w.game.loot(w.p2, 1); await drain(w.game); } },
+    "another-player-plays-a-loot-card": { fire: async ({ w }) => playLootCard(w, w.p2) },
+    "counter-put-on-this": { fire: async ({ w, card }) => { w.game.cardHandler.addToCounter(w.p1, card, "normal", 1); await drain(w.game); } },
 };
+
+/** The player plays a loot card ("Loot 1."). */
+async function playLootCard(w: World, player: Player): Promise<void> {
+    const loot = makeCard(w.game, "loot", ["Loot 1."]) as LootCard;
+    w.game.cardHandler.addCardToHand(player, loot);
+    w.game.entityHandler.addLootPlay(player, 1);
+    await w.game.actions.playCard(player, player.hand.cards.indexOf(loot), []);
+    await drain(w.game);
+}
 
 async function activate(w: World, player: Player): Promise<void> {
     const item = makeCard(w.game, "item", ["[Tap Effect] Loot 1."]) as ItemCard;
@@ -445,6 +471,7 @@ describe("Costs", () => {
             w.game.cardHandler.addInPlay(w.p1, card);
             w.game.cardHandler.addToCounter(w.p1, card, "normal", 10);
             w.game.gainCoins(w.p1, 20, "debug");
+            w.game.cardHandler.addSoul(w.p1, w.game.decks.monster.getCard((c: MonsterCard) => !c.isEvent && c.soul > 0)!); // "destroy a soul you control"
             const t = trace(w.game, card);
             const id = card.activeEffectList.find(e => e.index !== "tap")!.index;
             const selectors = card.getEffectTarget(id as number);

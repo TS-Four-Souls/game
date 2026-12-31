@@ -2072,6 +2072,86 @@ export function onYourEventEffect(
     };
 }
 
+/**
+ * TRIGGERED EFFECT (the custom cards' triggers): each time `event` happens for "you" (`who`: "you"; "another" player;
+ * "any"), when `condition` holds, effectFunctions go on the stack. Ignored while its own effect resolves: "each time you
+ * loot, loot 1" loots once, not forever.
+ */
+export function onEventOnceEffect(
+    event: TriggerEvent,
+    effectFunctions: EffectFunction[],
+    game: Game,
+    description: string,
+    who: "you" | "another" | "any",
+    condition: (data: EffectData, eventData: any) => boolean = () => true,
+): SyncEffectFunction {
+    return (data: EffectData) => {
+        let resolving = 0;
+        let off: (() => void) | null = game.emitter.on(event, (eventData: any) => {
+            if (resolving > 0) return;
+            const issuer = eventData.eventIssuer;
+            if (who === "you" && issuer !== data.issuer) return;
+            if (who === "another" && (issuer === data.issuer || !(issuer instanceof Player))) return;
+            if (!condition(data, eventData)) return;
+            const triggerData = data.withIssuer(data.issuerProvider);
+            triggerData.targets = [];
+            addPassiveEffectToStack(game, async (effectData: EffectData): Promise<boolean> => {
+                resolving++;
+                try {
+                    for (const func of effectFunctions) await func(effectData);
+                } finally {
+                    resolving--;
+                }
+                return true;
+            }, triggerData, description);
+        });
+        data.it.cleaners.push(() => {
+            off?.();
+            off = null;
+        });
+        return true;
+    };
+}
+
+/**
+ * LASTING EFFECT "while …, A" (a custom card's lasting ability with a condition): A is set up while `holds`, and what it
+ * set up (the cleaners it added to the card) is undone when it stops holding. Checked at each dispatch (Game.stateCheckers).
+ */
+export function whileConditionEffect(holds: (data: EffectData) => boolean, effectFunctions: EffectFunction[], game: Game): SyncEffectFunction {
+    return (data: EffectData) => {
+        const card = data.it;
+        let mine: (() => void)[] | null = null;
+        const turnOn = () => {
+            const before = new Set(card.cleaners);
+            for (const func of effectFunctions) void func(data); // a lasting ability: read by syncEffectParser
+            mine = card.cleaners.filter(c => !before.has(c));
+        };
+        const turnOff = () => {
+            const undo = mine ?? [];
+            mine = null;
+            const list = card.cleaners;
+            for (const cleaner of undo) {
+                const i = list.indexOf(cleaner);
+                if (i >= 0) list.splice(i, 1);
+            }
+            for (const cleaner of undo.toReversed()) cleaner();
+        };
+        const check = () => {
+            const should = holds(data);
+            if (should && mine === null) turnOn();
+            else if (!should && mine !== null) turnOff();
+        };
+        game.stateCheckers.add(check);
+        // Pushed before what the ability sets up: cleanup() runs it once that is undone.
+        card.cleaners.push(() => {
+            game.stateCheckers.delete(check);
+            mine = null;
+        });
+        check();
+        return true;
+    };
+}
+
 export function OnMyKillShare(game: Game){
     return onAnyEventEffect("on:death:rewards", [], game, "OnOtherPlayersKillGetHalf", (ef, ev:OnDeathRewardsData) => {
         if( ev.eventIssuer !== ef.issuer) return false;

@@ -1090,8 +1090,21 @@ export class Game {
       player.clearOutdatedAttackRequirements(this.attackableEntities);
       this.entityHandler.endCombatIfInvalid(player);
     }
+    this.checkState();
     this._onStateChange.dispatch();
   }
+  /**
+   * Lasting abilities "while …" are turned on or off as their condition holds (whileConditionEffect): at each dispatch
+   * and after each event. What they set up may dispatch again: that dispatch doesn't check them again.
+   */
+  private checkState(): void {
+    if (this._checkingState || this.stateCheckers.size === 0) return;
+    this._checkingState = true;
+    try { for (const check of [...this.stateCheckers]) check(); } finally { this._checkingState = false; }
+  }
+  /** Run at each dispatch: lasting abilities "while …" (whileConditionEffect). */
+  readonly stateCheckers = new Set<() => void>();
+  private _checkingState = false;
 
   /** Yields one event-loop tick so connected clients can observe the latest game state. */
   async waitForNextTick(): Promise<void> {
@@ -1372,6 +1385,8 @@ export class Game {
     }
     if (count > 0 && dispatch)
       this.dispatch();
+    else
+      this.checkState(); // "you lose 3¢" changes the state with no listener
     // If more than one element was pushed by this event, orders the triggered abilities and groups them by controller.
     // Game abilities are put on the stack first (so they resolve last), then each player's, in turn order starting from the current player.
     // Players can reorder their own abilities if they have multiple; the current player can reorder the game's.

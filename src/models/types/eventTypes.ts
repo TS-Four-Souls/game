@@ -232,6 +232,18 @@ export interface OnItemRemovedAfterData {
   changeOfControl?: boolean;
 }
 
+/** Data emitted after an item a player controlled was destroyed (one event for each item, once it is in the discard). */
+export interface OnItemDestroyedAfterData {
+  eventIssuer: Player;
+  card: Card;
+}
+
+/** Data emitted after a player discarded a loot card from their hand. */
+export interface OnLootDiscardedData {
+  eventIssuer: Player;
+  card: Card;
+}
+
 /** Data emitted when a player would have to discard loot cards (can be modified) */
 export interface OnLootWouldDiscardData {
   eventIssuer: Player;
@@ -510,6 +522,8 @@ export interface TriggerEventDataMap {
   "on:item:gained": OnItemGainedData;
   "on:item:gained:after": OnItemGainedAfterData;
   "on:item:removed:after": OnItemRemovedAfterData;
+  "on:item:destroyed:after": OnItemDestroyedAfterData;
+  "on:loot:discarded": OnLootDiscardedData;
   "on:card:copy:changed": OnCardCopyChangedData;
   "on:card:eternal:changed": OnCardCopyChangedData; // an item gained or lost eternal (Algiz)
   "on:card:discarded:before": OnCardDiscardBeforeData;

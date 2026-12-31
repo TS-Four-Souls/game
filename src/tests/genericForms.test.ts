@@ -1,0 +1,180 @@
+import { describe, expect, it } from "bun:test";
+import { createCardFromJson, ItemCard, LootCard, MonsterCard, type Card } from "@/models/cards";
+import { customCardToEngineJson } from "@/models/customSets";
+import type { Player } from "@/models/entities/player";
+import type { Game } from "@/models/game";
+import type { CustomCard } from "@/shared/customCards";
+import { renderAbility, validateAbility, type AbilityNode } from "@/shared/effectCatalogue";
+import { makeWorld, type World } from "../../scripts/effectAuditWorld";
+
+// The generic forms of the catalogue (CUSTOM_CARDS_PLAN.md §4): "each other player …", "if you have 5¢ or more, …
+// otherwise, …", "while …, <static>", "repeat N times: …", the triggers on events the engine fires, and the costs.
+
+let count = 0;
+
+function makeCard(game: Game, type: "item" | "loot" | "monster", effectOutcome: string[]): Card {
+    const base = { id: `g${++count}`, effectOutcome, boxes: {}, i18n: { en: { name: `Generic ${count}` } }, count: 1, minimumPlayers: 1 };
+    const custom = (type === "item" ? { ...base, type: "treasure", subtype: "ptreasure" }
+        : type === "loot" ? { ...base, type: "loot" }
+        : { ...base, type: "monster", subtype: "bmonster", stats: { healthPoints: 4, attackPoints: 1, evasionPoints: 3 }, rewards: { coin: 1 } }) as CustomCard;
+    const card = game.cardHandler.copyCard(createCardFromJson(-1, -1, customCardToEngineJson("gen", custom) as never));
+    game.cardHandler.ensureEffectsAttached(card);
+    return card;
+}
+
+/** The ability's text as the card maker writes it, checked by the validator. */
+function text(kind: "item" | "loot", node: AbilityNode): string {
+    expect(validateAbility(node, kind)).toEqual([]);
+    const s = renderAbility(node);
+    return s[0]!.toUpperCase() + s.slice(1);
+}
+
+async function drain(game: Game): Promise<void> {
+    for (let i = 0; i < 60 && !game.stack.isEmpty(); i++)
+        await game.actions.resolveStack();
+}
+
+async function play(w: World, player: Player, line: string): Promise<void> {
+    const loot = makeCard(w.game, "loot", [line]) as LootCard;
+    w.game.cardHandler.addCardToHand(player, loot);
+    w.game.entityHandler.addLootPlay(player, 1);
+    await w.game.actions.playCard(player, player.hand.cards.indexOf(loot), []);
+    await drain(w.game);
+}
+
+const coins = (w: World) => [w.p1.coins, w.p2.coins, w.p3.coins];
+
+describe("Each player", () => {
+    it("each other player loses 1¢", async () => {
+        const w = await makeWorld();
+        const line = text("loot", { kind: "play", effect: { kind: "each", who: "eachOtherPlayer", effect: { kind: "leaf", id: "lose-xc", n: [1] } } });
+        expect(line).toBe("Each other player loses 1¢.");
+        const before = coins(w);
+        await play(w, w.p1, line);
+        expect(coins(w)).toEqual([before[0]!, before[1]! - 1, before[2]! - 1]);
+    });
+
+    it("each player gains 2¢, and the player to your left loots 1", async () => {
+        const w = await makeWorld();
+        const before = coins(w);
+        await play(w, w.p1, "Each player gains 2¢.");
+        expect(coins(w)).toEqual(before.map(c => c + 2));
+        const left = w.game.turnHandler.getPlayerTo(w.p1, "left");
+        const hand = left.hand.cards.length;
+        await play(w, w.p1, "The player to your left loots 1.");
+        expect(left.hand.cards.length).toBe(hand + 1);
+    });
+
+    it("each player with the most ¢ loses 3¢ (ties included)", async () => {
+        const w = await makeWorld();
+        w.game.gainCoins(w.p2, 4, "debug");
+        w.game.gainCoins(w.p3, 4, "debug");
+        const before = coins(w);
+        await play(w, w.p1, "Each player with the most ¢ loses 3¢.");
+        expect(coins(w)).toEqual([before[0]!, before[1]! - 3, before[2]! - 3]);
+    });
+});
+
+describe("Conditions", () => {
+    const node = (n: number): AbilityNode => ({ kind: "play", effect: {
+        kind: "condition", id: "you-have-coins", n: [n], effect: { kind: "leaf", id: "gain-xc", n: [3] }, otherwise: { kind: "leaf", id: "lose-xc", n: [1] },
+    } });
+
+    it("does the effect when it holds, and what follows \"otherwise\" when it doesn't", async () => {
+        const w = await makeWorld();
+        const line = text("loot", node(5));
+        expect(line).toBe("If you have 5¢ or more, gain 3¢. Otherwise, lose 1¢.");
+        const c = w.p1.coins;
+        expect(c).toBeGreaterThanOrEqual(5);
+        await play(w, w.p1, line);
+        expect(w.p1.coins).toBe(c + 3);
+        await play(w, w.p1, text("loot", node(30)));
+        expect(w.p1.coins).toBe(c + 2);
+    });
+
+    it("does nothing when it doesn't hold and has no otherwise", async () => {
+        const w = await makeWorld();
+        const c = w.p1.coins;
+        await play(w, w.p1, "If you have no loot cards in your hand, gain 3¢.");
+        expect(w.p1.coins).toBe(c);
+    });
+});
+
+describe("While", () => {
+    it("turns a static ability on and off with its condition", async () => {
+        const w = await makeWorld();
+        const line = text("item", { kind: "static", id: "x-atk", n: [1], while: { id: "you-have-coins", n: [10] } });
+        expect(line.toLowerCase()).toMatch(/^while you have 10¢ or more, /);
+        const item = makeCard(w.game, "item", [line]) as ItemCard;
+        const atk = w.p1.attackPoints;
+        w.game.cardHandler.addInPlay(w.p1, item);
+        await drain(w.game);
+        expect(w.p1.coins).toBeLessThan(10);
+        expect(w.p1.attackPoints).toBe(atk);
+        w.game.gainCoins(w.p1, 10, "debug");
+        expect(w.p1.attackPoints).toBe(atk + 1);
+        w.game.gainCoins(w.p1, 10, "debug");
+        expect(w.p1.attackPoints).toBe(atk + 1); // not twice
+        w.game.loseCoins(w.p1, w.p1.coins, true);
+        expect(w.p1.attackPoints).toBe(atk);
+        // Leaving play takes it off for good.
+        w.game.gainCoins(w.p1, 10, "debug");
+        expect(w.p1.attackPoints).toBe(atk + 1);
+        await w.game.cardHandler.destroyAndGetDestroyed([item]);
+        await drain(w.game);
+        expect(w.p1.attackPoints).toBe(atk);
+        w.game.gainCoins(w.p1, 1, "debug");
+        expect(w.p1.attackPoints).toBe(atk);
+    });
+});
+
+describe("Repeat", () => {
+    it("repeats the effect", async () => {
+        const w = await makeWorld();
+        const line = text("loot", { kind: "play", effect: { kind: "repeat", times: 3, effect: { kind: "leaf", id: "gain-xc", n: [2] } } });
+        expect(line).toBe("Repeat 3 times: Gain 2¢.");
+        const c = w.p1.coins;
+        await play(w, w.p1, line);
+        expect(w.p1.coins).toBe(c + 6);
+    });
+});
+
+describe("New triggers", () => {
+    it("fire once for each event, not for what their own effect does", async () => {
+        const w = await makeWorld();
+        // Gaining ¢ makes you gain ¢: it fires for the first gain only.
+        const item = makeCard(w.game, "item", ["Each time you gain ¢, gain 1¢."]) as ItemCard;
+        w.game.cardHandler.addInPlay(w.p1, item);
+        await drain(w.game);
+        const c = w.p1.coins;
+        w.game.gainCoins(w.p1, 2, "debug");
+        await drain(w.game);
+        expect(w.p1.coins).toBe(c + 3);
+    });
+
+    it("another player loots: only for the others", async () => {
+        const w = await makeWorld();
+        const item = makeCard(w.game, "item", ["Each time another player loots, gain 1¢."]) as ItemCard;
+        w.game.cardHandler.addInPlay(w.p1, item);
+        await drain(w.game);
+        const c = w.p1.coins;
+        await play(w, w.p1, "Loot 1.");
+        expect(w.p1.coins).toBe(c);
+        await play(w, w.p2, "Loot 1.");
+        expect(w.p1.coins).toBe(c + 1);
+    });
+});
+
+describe("New costs", () => {
+    it("put a counter on this: pays and does the effect", async () => {
+        const w = await makeWorld();
+        const item = makeCard(w.game, "item", ["[Paid Effect] Put a counter on this: Gain 1¢."]) as ItemCard;
+        w.game.cardHandler.addInPlay(w.p1, item);
+        await drain(w.game);
+        const c = w.p1.coins;
+        await w.game.actions.activateItemAtIndex(w.p1, w.p1.inPlay.indexOf(item), [], item.activeEffectList[0]!.index);
+        await drain(w.game);
+        expect(item.counters.value("normal")).toBe(1);
+        expect(w.p1.coins).toBe(c + 1);
+    });
+});
