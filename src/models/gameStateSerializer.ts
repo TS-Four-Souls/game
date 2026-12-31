@@ -25,6 +25,12 @@ export class GameStateSerializer {
    */
   static validateRate = process.env.FOS_VALIDATE_STATE !== undefined ? Number(process.env.FOS_VALIDATE_STATE)
     : process.env.NODE_ENV === "test" ? 1 : 0.01;
+  /**
+   * A state that doesn't match the schema: a bug, reported once per game (the server's room manager saves the game's
+   * logs and a bug report); with no reporter, logged as an error (the fuzz reports it).
+   */
+  static onSchemaMismatch: ((game: Game, issues: string) => void) | undefined;
+  private static readonly _reported = new WeakSet<Game>();
 
   private game: Game;
 
@@ -84,7 +90,15 @@ export class GameStateSerializer {
     // Math.random, not the game's: a check must not change the game (its draws are replayed).
     if (GameStateSerializer.validateRate >= 1 || (GameStateSerializer.validateRate > 0 && Math.random() < GameStateSerializer.validateRate)) {
       const checked = api.detailedStateSchema.safeParse(state);
-      if (!checked.success) console.log(checked.error.message);
+      if (!checked.success) {
+        const issues = checked.error.issues.slice(0, 5).map(i => `${i.path.join(".")}: ${i.message}`).join("; ");
+        console.error(`State schema mismatch for ${player.id}: ${issues}`);
+        if (!GameStateSerializer._reported.has(this.game)) {
+          GameStateSerializer._reported.add(this.game);
+          try { GameStateSerializer.onSchemaMismatch?.(this.game, issues); }
+          catch (error) { console.error("State schema mismatch report failed:", error); }
+        }
+      }
     }
     return state;
   }

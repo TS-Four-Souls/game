@@ -3,6 +3,7 @@ import type { ItemCard } from "@/models/cards";
 import { Entity } from "@/models/entities/entity";
 import { DamageOnStack, DeathOnStack, EffectOnStack } from "@/models/stackElement";
 import { EffectData } from "@/models/types/cardTypes";
+import { GameStateSerializer } from "@/models/gameStateSerializer";
 import { detailedStateSchema } from "@/shared/api";
 import { beyondSchema } from "./customSetFuzz";
 import { setupTestGame } from "./testHelpers";
@@ -41,6 +42,28 @@ describe("Detailed state schema", () => {
         game.addToStack(new EffectOnStack(() => true, new EffectData(player1.character, () => player1, [gus.entity]), "effect", "passive"));
         const checked = detailedStateSchema.safeParse(game.detailedStateJSON(player1));
         expect(checked.success ? [] : checked.error.issues.map(i => `${i.path.join(".")} ${i.code}`)).toEqual([]);
+    });
+
+    it("a state that doesn't match is reported as a bug, once per game", async () => {
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: "state-schema", characters: ["b2-isaac", "b2-lilith"] });
+        await game.resolveEntireStack();
+        // Built by hand: dealDamage refuses such a receiver.
+        game.addToStack(new DamageOnStack(player1, 3 as never, [1], { card: player1.character, visualEffectBox: undefined } as never, game));
+        const reports: string[] = [];
+        const errors: string[] = [];
+        const original = { report: GameStateSerializer.onSchemaMismatch, error: console.error };
+        GameStateSerializer.onSchemaMismatch = (g, issues) => { expect(g).toBe(game); reports.push(issues); };
+        console.error = (...args: unknown[]) => { errors.push(args.join(" ")); };
+        try {
+            game.detailedStateJSON(player1);
+            game.detailedStateJSON(player2!);
+        } finally {
+            GameStateSerializer.onSchemaMismatch = original.report;
+            console.error = original.error;
+        }
+        expect(reports.length).toBe(1);
+        expect(reports[0]).toContain("stack.0");
+        expect(errors.length).toBe(2);
     });
 
     it("beyondSchema finds a field and an object the schema doesn't keep", () => {

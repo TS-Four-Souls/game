@@ -17,6 +17,8 @@ import {
   recordGameEndReached,
 } from "@/utils/db";
 import { toSerializedTranslation } from "@/utils/translation";
+import { insertReport } from "@/utils/db";
+import { GameStateSerializer } from "@/models/gameStateSerializer";
 
 const INACTIVE_ROOM_TIMEOUT = 3 * 60 * 60 * 1_000; // 3 hours
 export const MAX_PLAYER_COUNT = 4;
@@ -27,6 +29,12 @@ export class RoomManager {
     setInterval(() => {
       this.pruneInactiveRooms();
     }, 60_000);
+    // A state sent that doesn't match the API's schema (1% are checked) is a bug: reported with the game's logs.
+    GameStateSerializer.onSchemaMismatch = (game, issues) => {
+      const room = [...this.rooms.values()].find((r) => r.game === game);
+      const logs = room ? this.saveGameLogs(room.id, true) : undefined;
+      insertReport("bug", `[automatic] State schema mismatch: ${issues}`, null, logs ?? null);
+    };
   }
 
   private pruneInactiveRooms(): void {
