@@ -936,6 +936,9 @@ export function makePlayersLootXEffect(game: Game, x: number, selectionOnResolve
 
 export function getCardFromLootDiscardEffect(cardTxt: string | "top", game: Game, exactMatch: boolean): AsyncEffectFunction {
     return async (data: EffectData) => {
+        // A monster has no hand ("Each time this would take damage, prevent it then put the top card of the loot discard
+        // into your hand." on a monster): nothing is taken.
+        if (data.issuer instanceof Player === false) return false;
         const possibilities = game.decks.loot.discard.filter(card => exactMatch ? card.name.toLowerCase().replaceAll("!", "") === cardTxt : card.name.toLowerCase().includes(cardTxt));
         if(possibilities.length === 0 && cardTxt !== "top") return false;
         const card = cardTxt === "top" ? game.decks.loot.discard[0] :
@@ -2051,6 +2054,9 @@ export function chooseAnotherPlayerAndLootXEffect(game: Game, lootAmount: number
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
         const targetPlayer = data.next;
+        // Not a player (e.g. a copy of "Destroy an item you control: Choose another player. You and that player each
+        // loot 1." given the cost's item first): nothing is looted. Looting a non-player would draw a card and lose it.
+        if (!(targetPlayer instanceof Player)) return false;
         game.loot(data.issuer, lootAmount);
         game.loot(targetPlayer, lootAmount);
         return true;
@@ -2402,6 +2408,9 @@ export function destroyThisEffect(game: Game): SyncEffectFunction {
         // resolved): nothing to destroy. It was put into discard, and stayed where it was too.
         const it = holderOf(data);
         if (!game.cardHandler.isInPlay(it)) return false;
+        // A cost can't be paid with a room kept in play ("This room can't be put into discard till N goals are
+        // completed"): it would stay, and the ability could be activated again and again.
+        if (data.isPayment && it.type === "room" && !it.canBeDiscarded) return false;
         return game.cardHandler.destroyCardsOrSouls([it]);
     };
 }
@@ -2876,8 +2885,10 @@ export function rerollItemEffect(game: Game, selectors: TargetsSelector[] = [], 
         let cards = selectionOnResolve === true ? [] : [data.next];
         if(selectionOnResolve === true)
         {
-            if(data.issuer instanceof Player === false) 
-                throw new GameError("Issuer must be a player for selection on resolve reroll effect", toSerializedTranslation("error.behaviorError", { error: "Issuer must be a player for selection on resolve reroll effect"}));
+            // A monster controls no item to choose ("Each time you take damage, reroll an item you control" on a loot card
+            // that ambushed: a monster now, "you" is the monster).
+            if(data.issuer instanceof Player === false)
+                return false;
             const options = selectors[0]!.selector(data.issuer, data.it);
             cards = (await data.selectAndRecord(game, data.issuer, anyNumber ? 0 : 1, anyNumber ? options.length : 1, options, 
                 anyNumber ?
@@ -3395,12 +3406,21 @@ export function putOnTopOfMonsterDeckOnRollEffect(game: Game, rolls: number[]): 
                 throw new GameError("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards.", toSerializedTranslation("error.behaviorError", { error: "putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards."}));
             // Missed: it stays where it is, and goes on as usual (an event to discard, a dead monster to its soul or discard).
             if(!rolls.includes(n)) return false;
-            game.encounters.removeFromSlot(data.it);
+            const it = data.it;
+            // An item or a curse now (e.g. "When this enters play, it becomes an item"): not a card of the monster deck.
+            if (game.players.some(p => (p.inPlay as Card[]).includes(it) || (p.curses as Card[]).includes(it))) return false;
+            game.encounters.removeFromSlot(it);
             data.it.afterEffect = "handled"; // set once rolled: if the roll is cancelled, the card goes to the discard or a soul as usual
-            if(game.decks.monster.discard.includes(data.it)) {
-                game.encounters.obtainCardFromDiscard(data.it.slug, data.it.globalId);
+            if(game.decks.monster.discard.includes(it)) {
+                game.encounters.obtainCardFromDiscard(it.slug, it.globalId);
             }
-            game.decks.monster.addTopPosition(data.it);
+            // Taken from wherever else it is, so it is on top once: already in the monster deck ("Put this in the monster
+            // deck 1 cards from the top. If you do, … rolls- 2 or 3: Put this on top", or put on top by the same ability
+            // triggered twice), or a soul ("This becomes a soul. Gain it. If you do, roll- …: Put this on top …").
+            if (game.decks.monster.cards.includes(it)) game.decks.monster.remove(it); // (not getCard: an emptied deck would take its discard in)
+            const soulOwner = game.players.find(p => (p.souls as Card[]).includes(it));
+            if (soulOwner !== undefined) game.cardHandler.removeSoul(soulOwner, it);
+            game.decks.monster.addTopPosition(it);
             return true;
         }), data.it, []);
         return true;
@@ -3581,7 +3601,10 @@ export function killTargetEffect(game: Game, selectors: TargetsSelector[] = [], 
             game.entityHandler.kill(issuer, target.selected[0] as Entity, data.cardAndBox);
             return true;
         }
-        game.entityHandler.kill(issuer, data.next as Entity, data.cardAndBox);
+        let target = data.next;
+        if (target instanceof DiceRoll) target = target.issuer; // "that player": who rolled
+        if (!(target instanceof Entity)) return false; // no one to kill (e.g. "give an item to another player, then that player dies" gave none)
+        game.entityHandler.kill(issuer, target, data.cardAndBox);
         return true;
     };
 }
@@ -4421,9 +4444,14 @@ export function putThisOnBottomOfLootDeckEffect(game: Game): SyncEffectFunction 
             throw new GameError("Card is not a loot card for putThisOnBottomOfLootDeckEffect", toSerializedTranslation("error.behaviorError", { error: "Card is not a loot card for putThisOnBottomOfLootDeckEffect"}));
         if(data.it.parentCard)
             return false; // a copy (e.g. Blank Card) can't be put in a deck, so "if you do" fails.
+        const it = data.it;
+        // Put into a hand or a soul since it was played, it is another card now ("Give this to the player to your left.
+        // Put this on the bottom …", "This becomes a soul. Gain it, then put this on the bottom …", or looted again before
+        // "At the end of the turn, put this on the bottom …"): "this" is gone.
+        if (game.players.some(p => p.hand.cards.includes(it) || p.souls.includes(it)))
+            return false;
         data.it.afterEffect = "nothing"; // card placement is handled by the effect itself.
         // A trinket in play leaves play first: its abilities stop ("each time you would die, put this on the bottom …").
-        const it = data.it;
         const holder = game.players.find(p => (p.inPlay as Card[]).includes(it));
         if (holder !== undefined)
             game.cardHandler.removeInPlay(holder, it);
@@ -4492,7 +4520,8 @@ export function thisBecomeSoulGainItEffect(game: Game): SyncEffectFunction {
         // A card that changed zones since is another card (e.g. Experimental Treatment, destroyed as the cost, shuffled
         // back into the treasure deck and gained again): "this" is gone. It was taken from wherever it was, even a soul.
         const it = data.it;
-        if (game.players.some(p => p.souls.includes(it) || (p.inPlay as Card[]).includes(it))
+        // A hand too: a loot card given away first ("Give this to the player to your left. This becomes a soul. Gain it.").
+        if (game.players.some(p => p.souls.includes(it) || (p.inPlay as Card[]).includes(it) || (p.hand.cards as Card[]).includes(it))
             || game.deckNames.some(name => (game.decks[name].cards as Card[]).includes(it))
             || (game.shop.cardsOnTop as (Card | undefined)[]).includes(it))
             return false;

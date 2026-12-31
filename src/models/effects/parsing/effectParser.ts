@@ -660,13 +660,12 @@ if (s.startsWith("you may") &&
         const restTxt = "roll-" + s.substring(`roll x times`.length);
         const restEffect = parseRollEffect(restTxt, nr, game);
         const effect: EffectFunction = async (data:EffectData) => {
-            // The rolls don't use the ability's targets (a discarded loot card): put back as they were, even none (not [undefined]).
-            const targets = data.targets;
-            data.targets = [];
+            // Each roll keeps the targets not read yet, as one roll does (parseRollEffect): a trigger's ("each time a player
+            // rolls a 5, roll 2 times- 1: they must give you a loot card" reads the 5; "the first time you would gain ¢,
+            // roll 2 times- 1-3: gain double…" reads the gain). Emptying them lost what the results read.
             for(let i = 0; i < numberOfRolls; i++){
                 await restEffect.effectFunction(data);
             }
-            data.targets = targets;
             return true;
         }
         return logic.noTargetEffect(effect);
@@ -1900,7 +1899,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "when you start the game, look at the top x cards of the treasure deck and choose one. it becomes your starting item and gains eternal. put the rest on the bottom of the treasure deck":
             return logic.noTargetSyncEffect(passive.startingItemEffect(game, nr.nextNumber()));
         case "before a dice is rolled, choose a number. if the next roll is that number, loot x":
-            return { effectFunction: passive.lootOnNextRollEffect(game, nr.nextNumber()), targetSelectors: [...selectDiceWillRoll(game),...selectNumber1to6()] };
+            return targetsOnActivation({ effectFunction: passive.lootOnNextRollEffect(game, nr.nextNumber()), targetSelectors: [...selectDiceWillRoll(game),...selectNumber1to6()] });
         case "when you roll an attack roll of x, end your turn. cancel everything that hasn't resolved":
             return logic.noTargetSyncEffect(passive.endTurnOnAttackRollXEffect(game, nr.nextNumber()));
         case "the next time a player would roll a dice, they instead roll x dice. you choose one of the rolls as the result":
@@ -1954,7 +1953,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "look at the top x cards of the monster or room deck and put them back in any order":
             return targetsOnActivation({ effectFunction: active.lookAndReorderTopCardsEffect(game, nr.nextNumber(), undefined, "dataIssuer"), targetSelectors: selectDeck(game, 1, 1, (name) => ["room", "monster"].includes(name)) });
         case "before a dice is rolled, choose a number. till the end of turn, each time that number is rolled, deal x damage to a monster or player":
-            return { effectFunction: passive.chosenumberDamageOnRollThisTurnEffect(game, nr.nextNumber()), targetSelectors: [...selectDiceWillRoll(game),... selectNumber1to6()] };
+            return targetsOnActivation({ effectFunction: passive.chosenumberDamageOnRollThisTurnEffect(game, nr.nextNumber()), targetSelectors: [...selectDiceWillRoll(game),... selectNumber1to6()] });
         case "you may attack an additional time this turn":
             return logic.noTargetSyncEffect(active.giveAdditionalAttackThisTurnEffect(game, 1));
         case "put counters on this equal to the amount of damage taken. then, if this has x+ counters, remove x counters from this and gain x treasure":
@@ -2243,7 +2242,8 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "it deals x damage to each non-active player":
             return logic.noTargetSyncEffect(active.dealDamageToEachPlayerEffect(game, nr.nextNumber(), false));
         case "this gains x [dc] till end of turn":
-            return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], nr.nextNumber(), game, "issuer"));
+            // "This" is the monster, even when a player issues it ("When an attack is declared on this, this gains +2 [dc]…").
+            return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addDC.bind(game.entityHandler)], nr.nextNumber(), game, "thisMonster"));
         case "this gains x [atk] till end of turn":
         case "it gains x [atk] till end of turn":
             return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], nr.nextNumber(), game, "issuer"));
@@ -2463,17 +2463,35 @@ function parseSequence(first: string, second: string, afterPeriod: boolean, runS
     // "Flip an eternal item you control if able, then recharge it": "it" is the target A read, read again. Every other B
     // reads on from A's targets ("…if able, then subtract 3 from a roll").
     const rereadsFirst = /^recharge it\.?$/.test(second.trim());
+    // "…, then that player dies", "…. Swap a non-eternal item you control with one they control": B names a player A
+    // read, or else the one the ability is about (a trigger's: "each time a player rolls a 4, destroy a curse. That
+    // player takes 4 damage"), when A left nothing for it to read and it chooses no target of its own.
+    const namesAPlayer = secondParsed.targetSelectors.length === 0 && namesAPlayerAlreadyRead(second);
     return {
         effectFunction: async (data: EffectData): Promise<boolean> => {
             const firstStart = data.targets.length - data.remaining.length;
+            const subject = data.remaining[0];
             if (runSecond(Boolean(await firstParsed.effectFunction(data)))) {
                 if (rereadsFirst) data.readFrom(firstStart);
+                else if (namesAPlayer && data.remaining.length === 0) {
+                    const playerRead = data.targets.slice(firstStart).filter(t => t instanceof Player).pop();
+                    const named = playerRead ?? (subject instanceof DiceRoll || subject instanceof Player || subject instanceof Monster ? subject : undefined);
+                    if (named !== undefined) data.addTarget(named);
+                }
                 await secondFunction(data);
             }
             return true;
         },
         targetSelectors: afterPeriod ? firstParsed.targetSelectors : [...firstParsed.targetSelectors, ...secondParsed.targetSelectors]
     };
+}
+
+/** Whether the first sentence of `s` refers to a player named before it ("they", "their", "that player"), not to one
+ *  it introduces itself ("choose a player. they …"). */
+function namesAPlayerAlreadyRead(s: string): boolean {
+    const sentence = s.trim().split(".")[0]!;
+    const anaphor = /\b(they|their|that player)\b/.exec(sentence);
+    return anaphor !== null && !/\b(a|another|each|any) player\b|\bchooses?\b/.test(sentence.substring(0, anaphor.index));
 }
 
 function parseSplittedEffect(s: string, game: Game, nr: NumberRobustString, selectionOnResolve: boolean, youMayEffectHanging: boolean[]): ParsedEffect | null {

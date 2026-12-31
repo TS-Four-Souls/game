@@ -1109,6 +1109,10 @@ export function socialGoalsEffect(game: Game, numbers: number[]): SyncEffectFunc
     const nbTreasure = numbers[12]!;
 
     return (data: EffectData) => {
+        // Out of play (its cost destroyed it: "[Paid Effect] Destroy this: Note each goal …"), there is nothing left to
+        // keep from the discard pile: tracking goals there would never end.
+        if (!game.cardHandler.isInPlay(data.it))
+            return false;
         data.it.canBeDiscarded = false; // Prevent the card from being discarded until goals are completed
         data.it.counters.reset("normal"); // Note that the counter is only there for display purposes.
         let sixCoinGiven: boolean = false;
@@ -1145,8 +1149,6 @@ export function socialGoalsEffect(game: Game, numbers: number[]): SyncEffectFunc
                 game.cardHandler.discard(data.it);
             }
         }
-        
-        tryResolve()
 
         let offLootPlayed: (() => void) | null = null;
         let offMonsterKilled: (() => void) | null = null;
@@ -1198,6 +1200,9 @@ export function socialGoalsEffect(game: Game, numbers: number[]): SyncEffectFunc
             offDonation?.();
             offDonation = null;
         });
+
+        // Once the cleaner is in: goals already met (0 needed) discard this, which must undo all the above.
+        tryResolve();
 
         return true;
     }

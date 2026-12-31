@@ -203,6 +203,10 @@ export async function roundTripChecks(game: Game, counts: RoundTripCounts): Prom
             // gain, not undone by the way back: such a round trip proves nothing.
             const souls = () => game.players.map(x => x.souls.length).join(",");
             const soulsBefore = souls();
+            // Another item's abilities that come back on the way (it was a copy made by this item, "each item has ↷ … and loses
+            // all other abilities") apply for good, to this item too: such a round trip proves nothing.
+            const copies = () => game.players.flatMap(x => x.inPlay.filter(c => c !== item && c.isCopyOfAnotherCard).map(c => c.globalId)).join(",");
+            const copiesBefore = copies();
             // The item entering or leaving play must not trigger the other cards (e.g. a bonus soul counting the treasures
             // that enter play, Soul of Guppy): only its own abilities are checked.
             const muted = new Set(["on:enter:play", "on:enter:play:after", "on:item:removed:after"]);
@@ -264,7 +268,7 @@ export async function roundTripChecks(game: Game, counts: RoundTripCounts): Prom
                 if (!ok) return out;
                 await Promise.resolve();
                 const after = statsFingerprint(game);
-                if (after !== before && (dropped > 0 || souls() !== soulsBefore)) { counts.inconclusive++; return out; }
+                if (after !== before && (dropped > 0 || souls() !== soulsBefore || copies() !== copiesBefore)) { counts.inconclusive++; return out; }
                 if (after !== before) { out.push(`ROUNDTRIP lose ${item.slug}#${item.globalId} of ${p.id}${hadLost ? " (had lost its abilities)" : ""}${dropped > 0 ? ` (${dropped} stack effects cancelled)` : ""}: ${before} -> ${after}${listenerDiff(callbacksBefore, game)}`); return out; }
             }
             {

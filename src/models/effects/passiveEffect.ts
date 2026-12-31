@@ -884,6 +884,10 @@ export function permanentStatModifierEffect(
             throw new GameError("permanentStatModifierEffect amount must be non-negative.", toSerializedTranslation("error.behaviorError", {error: "permanentStatModifierEffect amount must be non-negative."}));
         // Apply the stat modification
         const target = chosenEntityOrIssuer(data);
+        // A monster that left its slot before this resolved ("Each time this kills a player, … This gains +1 [atk]", on the
+        // stack as it is put into discard): it gains nothing, as its cleaners already ran and none would undo the gain.
+        if (target instanceof Monster && target === data.it.entity && !game.monsters.includes(target))
+            return false;
         for (const adder of adders)
             adder(target, amount, data.it);
 
@@ -1164,8 +1168,26 @@ export function noPriorityPassesTillEndOfTurnEffect(game: Game): SyncEffectFunct
     };
 }
 
+/** The "each item has ↷ … and loses all other abilities" effects in play, by game: each makes its missing D6s again. */
+const isaacEffectsByGame = new WeakMap<Game, Set<() => void>>();
+function activeIsaacEffects(game: Game): Set<() => void> {
+    let set = isaacEffectsByGame.get(game);
+    if (set === undefined) { set = new Set(); isaacEffectsByGame.set(game, set); }
+    return set;
+}
+
 export function isaacEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
+        // A change of control isn't leaving play (rules): the D6s it made stay D6s. Undoing them meanwhile would give
+        // another card saying it its abilities back, which then makes this one a D6 (it is no source of its own D6s).
+        // Subscribed again for the new controller, it takes what it kept.
+        const kept = data.it.tags.isaacKept as { cleaner: () => void, consumed: boolean } | undefined;
+        if (kept !== undefined) {
+            delete data.it.tags.isaacKept;
+            kept.consumed = true;
+            data.it.cleaners.push(kept.cleaner);
+            return true;
+        }
         let offAddInPlay: (() => void) | null = null;
         // done is set when the item leaves play (its cleaners ran): nothing is left to restore then.
         const restores: { item: ItemCard, restore: () => boolean, done: boolean }[] = []
@@ -1222,24 +1244,42 @@ export function isaacEffect(game: Game): SyncEffectFunction {
         });
         // A copy the item was before the D6 ending also ends the D6 made on top of it (Is You's gained abilities ending
         // as its controller's turn starts): it becomes a D6 again.
-        let offTurnStart: (() => void) | null = game.emitter.on("on:turn:start", () => {
+        const reapply = (): void => {
             for (const player of game.players)
-                for (const item of player.inPlay) {
+                for (const item of [...player.inPlay]) {
+                    if (!player.inPlay.includes(item)) continue;
                     if (!affected(item) || restores.some(entry => entry.item === item && !entry.done)) continue;
                     item.unsubscribeOwnAbilities();
                     transform(item);
                     item.resubscribe(() => player);
                 }
-        });
-        
+        };
+        let offTurnStart: (() => void) | null = game.emitter.on("on:turn:start", reapply);
+        activeIsaacEffects(game).add(reapply);
+
         // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
+        const cleaner = (): void => {
+            if (data.it.tags.changingControl === true) {
+                const keep = { cleaner, consumed: false };
+                data.it.tags.isaacKept = keep;
+                // Not subscribed again (its abilities lost meanwhile): it ends as the item arrives.
+                const previous = data.it.tags.controlChangeCleanup as (() => void) | undefined;
+                data.it.tags.controlChangeCleanup = (): void => {
+                    previous?.();
+                    if (keep.consumed) return;
+                    keep.consumed = true;
+                    delete data.it.tags.isaacKept;
+                    cleaner();
+                };
+                return;
+            }
             for (const player of game.players)
                 player.removeName(data.it);
             offAddInPlay?.();
             offAddInPlay = null;
             offTurnStart?.();
             offTurnStart = null;
+            activeIsaacEffects(game).delete(reapply);
             for(const entry of restores)
             {
                 if (entry.done) continue;
@@ -1248,7 +1288,12 @@ export function isaacEffect(game: Game): SyncEffectFunction {
                 if (owner !== null)
                     entry.item.resubscribe(() => owner);
             }
-        });
+            // Another card saying it (given its abilities back by the restores above, as it was one of these D6s) made
+            // D6s of items not restored yet: restoring them took those off too. Each other one makes its D6s again.
+            for (const other of [...activeIsaacEffects(game)])
+                if (activeIsaacEffects(game).has(other)) other();
+        };
+        data.it.cleaners.push(cleaner);
         return true;
     };
 }
@@ -2957,9 +3002,28 @@ export function ConditionalStatModifierEffect(
         let currentlyActive = false;
         let adderStackId: number | null = null;
         let removerStackId: number | null = null;
+        // The entity the modifier was given to: it comes off that one, even if the issuer changed meanwhile (a room's
+        // issuer is the active player: a +3 [hp] given on one player's turn taken off another player's maximum).
+        let appliedTo: Entity | null = null;
+        const apply = (entity: Entity): void => {
+            currentlyActive = true;
+            appliedTo = entity;
+            for (const adder of adders)
+                adder(entity, amount, data.it);
+        };
+        const unapply = (): void => {
+            currentlyActive = false;
+            const from = appliedTo;
+            appliedTo = null;
+            if (from)
+                for (const adder of adders)
+                    adder(from, -amount, data.it);
+        };
         const applyModifierIfConditionMet = (entity: Entity): void => {
+            // While on, it is about the entity it was given to.
+            if (currentlyActive && appliedTo) entity = appliedTo;
             const shouldBeActive = condition(entity, data.it);
-            
+
             if (shouldBeActive && !currentlyActive) {
                 if (useStack) {
                     // Create the effect that will execute when the stack resolves
@@ -2967,16 +3031,12 @@ export function ConditionalStatModifierEffect(
                         if(currentlyActive === true) return true; // Already applied by another trigger
                         // A static condition: checked again as it applies (a soul gained then removed before this resolved).
                         if (!condition(entity, data.it)) return true;
-                        currentlyActive = true;
-                        for (const adder of adders)
-                            adder(entity, amount, data.it);
+                        apply(entity);
                         return true;
                     };
                     adderStackId = addPassiveEffectToStack(game, effect, data, "Apply conditional stat modifier");
                 } else {
-                    currentlyActive = true;
-                    for (const adder of adders)
-                        adder(entity, amount, data.it);
+                    apply(entity);
                 }
             } else if (!shouldBeActive && currentlyActive) {
                 if (useStack && removerStackId === null) {
@@ -2985,25 +3045,18 @@ export function ConditionalStatModifierEffect(
                         removerStackId = null;
                         if(currentlyActive === false) return true; // Already removed by another trigger
                         if (condition(entity, data.it)) return true; // met again before this resolved
-                        currentlyActive = false;
                         const index = game.stack.elements.findIndex(element => element.stackId === adderStackId);
                         if(index !== -1)
                         {
                             game.stack.removeAt(index);
                             adderStackId = null;
                         }
-                        else
-                        {
-                            for (const adder of adders)
-                                adder(entity, -amount, data.it);
-                        }
+                        unapply();
                         return true;
                     };
                     removerStackId = addPassiveEffectToStack(game, effect, data, "Remove conditional stat modifier");
                 } else {
-                    currentlyActive = false;
-                    for (const adder of adders)
-                        adder(entity, -amount, data.it);
+                    unapply();
                 }
             }
         };
@@ -3024,21 +3077,11 @@ export function ConditionalStatModifierEffect(
         data.it.cleaners.push(() => {
             // Remove modifier if still active
             const index = game.stack.elements.findIndex(element => element.stackId === adderStackId);
-            if (currentlyActive || index !== -1) {
-                currentlyActive = false; 
-                if(index !== -1)
-                    {
-                        game.stack.removeAt(index);
-                        adderStackId = null;
-                    }
-                else 
-                    for (const adder of adders)
-                        {
-                            // if(!(data.issuer instanceof Player)) 
-                            //     throw new GameError("ConditionalStatModifierEffect can only be removed from Players.", toSerializedTranslation("error.behaviorError", {error: "ConditionalStatModifierEffect can only be removed from Players."}));
-                            adder(data.issuer, -amount, data.it);
-                        }
+            if (index !== -1) {
+                game.stack.removeAt(index);
+                adderStackId = null;
             }
+            if (currentlyActive) unapply();
             // Remove event listeners
             for (const offEvent of offEvents) {
                 offEvent();

@@ -687,13 +687,26 @@ export function putAcounterAndInSlot(game: Game): AsyncEffectFunction
         // Once it died (Ballos: "when this dies, after gaining rewards, …"): alive in its slot, it would be in two slots.
         const entity = data.it.entity;
         if (entity instanceof Monster && !entity.isDead && game.monsters.includes(entity)) return false;
+        // Put into discard (or a deck) while its death was finishing (e.g. "Put each other monster into discard"): it left
+        // play, it is another card now; put in a slot too, it would be in two places.
+        const it = data.it;
+        if (game.decks.monster.discard.includes(it) || game.decks.monster.cards.includes(it)) return false;
         const idx = data.it.cleaners.length;
         // Its dead copy leaves its slot as its death finishes, which then leaves the new one where it is.
         const slot = await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer, data, false, [data.it], data.it);
+        const reborn = data.it.entity;
         const remainingCleaners = data.it.cleaners.slice(idx);
         data.it.cleaners.splice(idx);
         data.it.cleaners.push(() => {
-            data.it.cleaners.push(...remainingCleaners);
+            // The card is cleaned up as one of its copies leaves its slot. The dead one: the new one keeps its abilities.
+            // The new one (flushed while the dead one's death finishes, its card taken off its slot): they end now, or
+            // they would stay on the card in discard.
+            const encounters = game.encounters;
+            const rebornSlot = encounters.slots.findIndex((_, i) => encounters.monsterIn(i) === reborn);
+            if (reborn !== undefined && data.it.entity === reborn && rebornSlot >= 0 && encounters.visible[rebornSlot] === data.it)
+                data.it.cleaners.push(...remainingCleaners);
+            else
+                for (const cleaner of remainingCleaners.toReversed()) cleaner();
         })
         if( data.it.entity === undefined)
             return false;

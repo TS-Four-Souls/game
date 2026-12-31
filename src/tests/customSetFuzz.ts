@@ -129,7 +129,8 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     const problems: string[] = [];
     // Every copy is in the game. Followed as cards from then on: a card can become a copy of another, slug included.
     const placed = () => [...allZones(game).map(([, c]) => c), ...game.players.map(p => p.character)];
-    const customCards = new Set(placed().filter(c => c.slug.startsWith(prefix)));
+    const ownSlug = (c: Card) => { const parent = (c as { parentCard?: string | null }).parentCard; return c.isCopyOfAnotherCard && parent ? parent : c.slug; };
+    const customCards = new Set(placed().filter(c => ownSlug(c).startsWith(prefix)));
     // The character and its eternal card: the player who has it, and its card in play (their decks keep theirs, as for
     // official characters). Every other card: its copies.
     const characterSlug = `${prefix}${CARD_IDS.character}`;
@@ -147,7 +148,9 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
         || p.souls.some(c => c.slug.startsWith(prefix) && c.type === "eternal"))) problems.push(`ETERNAL of ${characterSlug} not in play`);
     const deckCard = (c: { type: string }) => c.type !== "character" && c.type !== "eternal";
     const expected = manifest.cards.filter(deckCard).flatMap(c => Array.from({ length: c.count }, () => `${prefix}${c.id}`)).toSorted();
-    const found = [...customCards].filter(deckCard).map(c => c.slug).toSorted();
+    // A copy is still its own card (a room makes each item a D6): its own slug.
+    const outsideDecks = new Set([`${prefix}${CARD_IDS.character}`, `${prefix}${CARD_IDS.eternal}`]);
+    const found = [...customCards].map(ownSlug).filter(slug => !outsideDecks.has(slug)).toSorted();
     if (JSON.stringify(found) !== JSON.stringify(expected)) {
         const less = (a: string[], b: string[]) => { const left = [...b]; return a.filter(s => { const i = left.indexOf(s); if (i < 0) return true; left.splice(i, 1); return false; }); };
         problems.push(`COPIES missing ${less(expected, found).join(", ") || "none"}; extra ${less(found, expected).join(", ") || "none"}`);
@@ -215,7 +218,8 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
                     try { JSON.stringify(game.detailedStateJSON(p)); }
                     catch (e) { found.push(`SERIALIZE for ${p.id}: ${(e as Error).message.split("\n")[0]} <- ${(e as Error).stack?.split("\n").filter(l => /^\s+at /.test(l)).slice(0, 6).join(" <- ")}`); }
                 }
-            if (game.stack.isEmpty() && !game.hasPendingSelections && !game.hasCallbacks())
+            // A game that ended in the middle of a death (an empty loot deck) is left as it was: no HP, death or slot check.
+            if (!game.isGameOver && game.stack.isEmpty() && !game.hasPendingSelections && !game.hasCallbacks())
                 found.push(...quiescentChecks(game, initialCards));
             if (game.turnHandler.turnId !== turn) {
                 turn = game.turnHandler.turnId;

@@ -499,7 +499,7 @@ export class EffectInterface {
                 throw new GameError(`Payment denied for ${this.it.slug}, with targets: "${JSON.stringify(TargetBuilder.convertToSelectionItems(targets))}".`,
                     toSerializedTranslation("error.paymentDenied", { card: this.it.nameKey })
                 );
-            return data.remaining;
+            return data.unread; // "up to" targets keep where they end (END_OF_TARGETS)
         };
         const paid = effect.executePayment(data);
         return paid instanceof Promise ? paid.then(checkPayment) : checkPayment(paid);

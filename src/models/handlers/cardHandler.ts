@@ -365,9 +365,13 @@ export class CardHandler {
     return undefined;
   }
 
-  /** Sends a card to its owner deck discard pile. */
-  discard(card: Card): void {
-    if (card.eternal && this.isInPlay(card))
+  /**
+   * Sends a card to its owner deck discard pile.
+   * @param heldByStandIn the card a stand-in held (discardStandIn): what was in play is the stand-in, so the card's own
+   * Eternal doesn't keep it (an Eternal monster card turned into an item as it dies, still in its slot till its death ends).
+   */
+  discard(card: Card, heldByStandIn: boolean = false): void {
+    if (card.eternal && !heldByStandIn && this.isInPlay(card))
       return; // Eternal: can't be put into discard (it only works in play).
     if (card.standsFor !== undefined)
       return this.discardStandIn(card);
@@ -440,7 +444,7 @@ export class CardHandler {
     const original = standIn.standsFor!;
     standIn.standsFor = undefined;
     original.cleanup();
-    this.discard(original);
+    this.discard(original, true);
   }
 
   /**
@@ -501,8 +505,10 @@ export class CardHandler {
   swapItems(item1: ItemCard, item2: ItemCard): boolean {
     // A player's character stays their character (a custom character's "swap this with …").
     if ([item1, item2].some(item => item instanceof CharacterCard && this.game.players.some(p => p.hasCharacter && p.character === item))) return false;
-    const owner1 = this.game.getOwner(item1);
-    const owner2 = this.game.getOwner(item2);
+    // In play only: an item that became a soul since (destroyed while its swap was on the stack, "If this would be
+    // destroyed, it becomes a soul instead") is no longer an item to swap.
+    const owner1 = this.game.getOwner(item1, "inplay");
+    const owner2 = this.game.getOwner(item2, "inplay");
     if (owner1 === owner2) return false; // nothing to swap (e.g. Placebo copying Decoy while another player controls it targets itself)
     if (owner1 && owner2) {
       this.removeInPlay(owner1, item1, false, true);
@@ -1023,6 +1029,9 @@ export class CardHandler {
   loot(player: Player, number: number = 1, reason: "lootStep" | "other" = "other"): void {
     this.game.assert.gameOngoing();
     this.game.assert.positiveNumber(number);
+    // Refused before a card is drawn: drawn for no player, it would be lost.
+    if (!(player instanceof Player))
+      throw new GameError("Only a player can loot.", toSerializedTranslation("error.behaviorError", { error: "Only a player can loot." }));
 
     const n = [number];
     const lootDeck = this.decks["loot"]!;
@@ -1610,7 +1619,9 @@ export class CardHandler {
                     {
                       const targets =  await TargetBuilder.buildTargetsOnResolve(this.game, effectIssuer, activeItem, effectId);
                       activeItem.recharge();
-                      const effectOnStack = await activeItem.tryActivateEffect(targets, effectId);
+                      // Paid and used by who activates this, as the chosen card's (its copy's owner may be whoever had
+                      // this when it was granted: their items paid the cost, or the cost was refused).
+                      const effectOnStack = await activeItem.tryActivateEffect(targets, effectId, undefined, effectIssuer);
                       this.game.addToStack(effectOnStack);
                     }
                 return true;

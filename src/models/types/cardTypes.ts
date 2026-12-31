@@ -120,6 +120,14 @@ export class EffectData {
         return this._targets.slice(this._nextIndex).filter(t => t !== END_OF_TARGETS);
     }
 
+    /** The targets not read yet, END_OF_TARGETS kept (what follows reads them with takeUpTo): those of the effect once
+     *  its cost read its own. A sentinel closing the targets read so far is theirs, read past. */
+    get unread(): any[] {
+        let index = this._nextIndex;
+        if (index > 0) while (this._targets[index] === END_OF_TARGETS) index++;
+        return this._targets.slice(index);
+    }
+
     addTarget(target: any): void {
         this._targets.push(target);
     }
