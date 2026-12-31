@@ -7,6 +7,7 @@ export function problemSignature(problem: string): string {
     const [message = "", ...stack] = problem.split(" <- ");
     const text = message
         .replace(/"(?:[^"\\]|\\.)*"/g, "\"…\"") // a card's text, a value
+        .replace(/\bcustom-fuzz\d+-c\d+/g, "c#") // a set's card by its slug (the set's seed in it)
         .replace(/\bc\d+\b/g, "c#") // a set's card
         .replace(/\b(Player|player) \d+\b/g, "player #")
         .replace(/\b\d+(\.\d+)?\b/g, "#")

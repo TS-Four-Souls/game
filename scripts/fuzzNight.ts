@@ -124,12 +124,14 @@ clearInterval(progress);
 const groups = new Map<string, { seeds: number[]; example: string }>();
 const skipped = new Map<string, number>();
 let failedGames = 0;
-// Slow next to the other games of the night: a loaded machine makes every game slower.
-const times = games.filter(g => g.steps > 0).map(g => g.ms).sort((a, b) => a - b);
-const slow = Math.max(SLOW_MS, 8 * (times[Math.floor(times.length / 2)] ?? 0));
+// Slow next to the other games of the night, by step: a loaded machine makes every game slower, and a long game's late
+// steps cost more (more cards, more listeners): 4 to 5 times the median on the games played to the step limit.
+const perStep = games.filter(g => g.steps > 0).map(g => g.ms / g.steps).sort((a, b) => a - b);
+const slowStep = 8 * (perStep[Math.floor(perStep.length / 2)] ?? 0);
+const isSlow = (g: GameLine) => g.ms > SLOW_MS && g.steps > 0 && g.ms / g.steps > slowStep;
 for (const g of games) {
     const problems = [...g.problems];
-    if (g.ms > slow && !problems.some(p => p.startsWith("NO RESULT"))) problems.push(`SLOW GAME: over ${Math.round(slow / 1000)} s`);
+    if (isSlow(g) && !problems.some(p => p.startsWith("NO RESULT"))) problems.push(`SLOW GAME: over ${Math.round(slowStep)} ms a step`);
     let real = false;
     for (const problem of new Set(problems)) {
         const signature = problemSignature(problem);

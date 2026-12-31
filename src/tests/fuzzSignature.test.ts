@@ -9,6 +9,11 @@ describe("fuzz problem signatures", () => {
         expect(problemSignature(a)).toBe("LOGGED ERROR card effect Fuzz c# # ISSUER player # EFFECT \"…\" : its resolution stopped: undefined is not an object (evaluating 'ent.isDead') @ isAlive (entity.ts)");
     });
 
+    it("leave out the set's seed in a card's slug", () => {
+        expect(problemSignature("DUPLICATE custom-fuzz231157-c12#917 in deck:monster and deck:monster | step 184 turn 4"))
+            .toBe(problemSignature("DUPLICATE custom-fuzz225421-c15#920 in deck:monster and deck:monster | step 32 turn 1"));
+    });
+
     it("differ for another message or another function", () => {
         const at = (fn: string) => `TEST THREW boom <-     at ${fn} (/x/game/src/models/game.ts:1:1)`;
         expect(problemSignature(at("startTurn"))).not.toBe(problemSignature(at("endTurn")));
