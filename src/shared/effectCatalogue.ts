@@ -867,6 +867,14 @@ function contains(node: EffectNode, is: (node: EffectNode) => boolean): boolean 
     }
 }
 
+/** Whether the effect is a leaf (or "you may" one) that uses what the trigger gives ("reroll it", "add 1 to that damage"). */
+function usesReferentFirst(node: EffectNode, ctx: Pick<Context, "family" | "gives" | "chosen">): boolean {
+    if (node.kind === "youMay") return usesReferentFirst(node.effect, ctx);
+    if (node.kind !== "leaf") return false;
+    const leaf = leafById.get(node.id);
+    return leaf !== undefined && usesReferent(leaf, ctx);
+}
+
 /** Whether the effect, as it starts, acts on what "them" is: a choice must be followed by what happens to the chosen one. */
 function startsWithReferent(node: EffectNode, ctx: Pick<Context, "family" | "gives" | "chosen">): boolean {
     switch (node.kind) {
@@ -1037,6 +1045,12 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
                 const previous = node.parts[i - 1];
                 const after = node.link === "then" && previous?.kind === "leaf" ? previous.id : undefined;
                 const destroyed = ctx.destroyed || node.parts.slice(0, i).some(p => p.kind === "leaf" && p.id === "destroy-this");
+                // A die roll or an amount a trigger gives ("it", "that damage") is one of the targets: an effect before that
+                // does something else chooses or adds its own (the player forced to discard, the number discarded), and
+                // "reroll it" would read those. Only effects that use it may come before.
+                if (i > 0 && ctx.gives !== undefined && /[dic]/.test(ctx.gives) && !ctx.chosen && usesReferentFirst(part, ctx)
+                    && node.parts.slice(0, i).some(p => !usesReferentFirst(p, ctx)))
+                    issues.push({ path: [...path, "parts", i], message: msg("customIssues.ability.referentAfterOtherEffect", words("it")) });
                 checkEffect(part, { ...ctx, ...referent, periodBefore, continues: i > 0 && node.link === "period", depth: ctx.depth + 1, modes, leads: i === 0 ? ctx.leads : true, followed: last ? null : node.link, inComposite: true, line: ctx.line, afterVerbWord: i === 0 && ctx.afterVerbWord, theyMay: i === 0 && ctx.theyMay, after, destroyed }, [...path, "parts", i], issues);
             });
             return;

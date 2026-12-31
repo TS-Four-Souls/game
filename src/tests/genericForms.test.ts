@@ -274,3 +274,17 @@ describe("While: what the ability sets up", () => {
         expect(on).toBe(0);
     });
 });
+
+describe("What a trigger gives, after another effect", () => {
+    // Fuzz run of 2026-12-31: "Each time a player would roll a 2, force a player to discard 2 loot card. Force that player
+    // to reroll it." The discard chose a player and added the number discarded: "reroll it" read them, not the roll.
+    it("isn't read after an effect with targets of its own", () => {
+        const reroll: EffectNode = { kind: "leaf", id: "force-that-player-to-reroll-it" };
+        const discard: EffectNode = { kind: "leaf", id: "force-a-player-to-discard-x-loot-card", n: [2] };
+        const issues = validateAbility({ kind: "trigger", id: "a-player-would-roll", n: [2], effect: { kind: "sequence", link: "period", parts: [discard, reroll] } }, "item");
+        expect(issues.map(i => i.message.key)).toContain("customIssues.ability.referentAfterOtherEffect");
+        // First, it still fits.
+        expect(validateAbility({ kind: "trigger", id: "a-player-would-roll", n: [2], effect: { kind: "sequence", link: "period", parts: [reroll, discard] } }, "item")
+            .map(i => i.message.key)).not.toContain("customIssues.ability.referentAfterOtherEffect");
+    });
+});
