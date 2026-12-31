@@ -565,6 +565,8 @@ export class EntityHandler {
     callbackTargets: any[] = []
   ): DamageOnStack | undefined {
     if (damage <= 0) return undefined;
+    // Not a player or a monster (an ability's "them" read a trigger's number, e.g. coins gained): no one takes it.
+    if (!(receiver instanceof Entity)) return undefined;
 
     const damageArray = [damage];
 

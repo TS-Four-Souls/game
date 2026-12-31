@@ -3547,7 +3547,9 @@ export function dealRollDamageEffect(s: string, game: Game, byGame: boolean = fa
         effectFunction: (data: EffectData): boolean => {
             if (data.issuer instanceof Player === false) return false;
             let target = data.next as Entity;
-            if(!target)
+            // None, or not a player or a monster ("The first time you would gain ¢ …, you may roll- Deal damage to them
+            // equal to the result": the trigger's coins): you.
+            if (!(target instanceof Entity))
                 target = data.issuer;
             const roll = game.rollDice(data.issuer, data.it);
             roll.attachEffect([...Array(6).keys()].map((i) =>

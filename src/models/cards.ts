@@ -1112,7 +1112,8 @@ class MonsterCard extends Card {
 class BsoulCard extends Card {
     granted: boolean = false;
 
-    override get jsonAPI(): BonusSoulCard {
+    /** As the state's bonus souls show it (anywhere else, as a soul or on the stack, it is a card: jsonAPI). */
+    get bonusSoulJsonAPI(): BonusSoulCard {
         return {
             ...super.jsonAPI,
             globalId: this._globalId,

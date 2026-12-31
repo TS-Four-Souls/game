@@ -225,6 +225,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
                             const checked = detailedStateSchema.safeParse(state);
                             if (!checked.success)
                                 found.push(`SCHEMA for ${p.id}: ${checked.error.issues.slice(0, 3).map(i => `${i.path.join(".")} ${i.code}`).join("; ")}`);
+                            else for (const extra of beyondSchema(state, checked.data)) found.push(`STATE BEYOND SCHEMA ${extra}`);
                         }
                     }
                     catch (e) { found.push(`SERIALIZE for ${p.id}: ${(e as Error).message.split("\n")[0]} <- ${(e as Error).stack?.split("\n").filter(l => /^\s+at /.test(l)).slice(0, 6).join(" <- ")}`); }
@@ -302,6 +303,24 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     return { problems, steps: step, round: game.turnHandler.round, used, total: customCards.size, won: game.won, trace };
 }
 
+/**
+ * What the state sent has that its schema doesn't keep (zod leaves it out), paths with indices as N: a field ("extra"),
+ * or an object that isn't plain data ("object", e.g. a card or a player: the server sends the state as built, see
+ * GameStateSerializer.validate).
+ */
+export function beyondSchema(state: unknown, kept: unknown, path = "", out = new Set<string>()): Set<string> {
+    if (state === null || typeof state !== "object") return out;
+    const proto = Object.getPrototypeOf(state);
+    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) { out.add(`object ${path} (${proto?.constructor?.name})`); return out; }
+    for (const [k, v] of Object.entries(state)) {
+        if (v === undefined) continue;
+        const at = `${path}.${/^\d+$/.test(k) ? "N" : k}`;
+        if (kept === null || typeof kept !== "object" || !(k in kept)) out.add(`extra ${at}`);
+        else beyondSchema(v, (kept as Record<string, unknown>)[k], at, out);
+    }
+    return out;
+}
+
 /** What a replay must give back: each player's view (animations aside) and the order of every deck and discard pile. */
 function fullState(game: Game): unknown {
     const views = Object.fromEntries(game.players.map(p => {
@@ -360,7 +379,7 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40,
         ignoreRejection(game.atGameStartDecisions());
         await idle();
         let lastAction = "start";
-        for (let step = 0; step < steps && !game.reachedEnd; step++) {
+        for (let step = 0; step < steps && !game.reachedEnd && !game.isGameOver; step++) { // over: e.g. a deck ran out
             const pending = [...game.pendingMultipleSelections.values()];
             if (pending.length === 0 && undo !== undefined) {
                 const check = undo;

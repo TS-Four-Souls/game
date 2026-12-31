@@ -11,14 +11,20 @@ import { TargetBuilder } from "@/models/targetBuilder";
 import * as api from "@/shared/api";
 import { toSerializedTranslation } from "@/utils/translation";
 import { getMainTitle } from "./gameStats";
+import { apiBox } from "@/utils/apiBox";
+
+/** A temporary effect as the state sends it (the engine's box has the ability's text). */
+const temporaryEffectJson = (t: api.TemporaryEffect): api.TemporaryEffect => ({ ...t, visualEffectBox: apiBox(t.visualEffectBox) });
 
 export class GameStateSerializer {
   /**
-   * Checks each state against the API's schema (a mismatch is logged): in tests (bun test) or with FOS_VALIDATE_STATE=1.
-   * Not on the server: it was most of the time spent building a state, for each player at each update. The fuzz checks
-   * states itself (customSetFuzz.ts).
+   * The share of states checked against the API's schema (a mismatch is logged): all of them in tests (bun test), 1% on
+   * the server (FOS_VALIDATE_STATE=rate to change it): checking was most of the time spent building a state, for each
+   * player at each update. The state is sent as built: the fuzz makes sure it is plain data with nothing the schema
+   * doesn't have (customSetFuzz.ts, beyondSchema), and checks it itself.
    */
-  static validate = process.env.NODE_ENV === "test" || process.env.FOS_VALIDATE_STATE === "1";
+  static validateRate = process.env.FOS_VALIDATE_STATE !== undefined ? Number(process.env.FOS_VALIDATE_STATE)
+    : process.env.NODE_ENV === "test" ? 1 : 0.01;
 
   private game: Game;
 
@@ -59,7 +65,7 @@ export class GameStateSerializer {
       players: this.serializedOtherPlayers(player, otherPlayers),
       monsters: this.serializeEncounter(player),
       ...(this.serializedRoom(player)),
-      bonusSouls: this.game.bonusSouls !== undefined ? this.game.bonusSouls.map((c) => c.jsonAPI) : undefined,
+      bonusSouls: this.game.bonusSouls !== undefined ? this.game.bonusSouls.map((c) => c.bonusSoulJsonAPI) : undefined,
       loot: this.serializeLootDeck(player),
       treasure: this.serializeShop(player),
       turn: this.game.currentPlayer.id,
@@ -75,7 +81,8 @@ export class GameStateSerializer {
         requestId: e.requestId,
       })),
     };
-    if (GameStateSerializer.validate) {
+    // Math.random, not the game's: a check must not change the game (its draws are replayed).
+    if (GameStateSerializer.validateRate >= 1 || (GameStateSerializer.validateRate > 0 && Math.random() < GameStateSerializer.validateRate)) {
       const checked = api.detailedStateSchema.safeParse(state);
       if (!checked.success) console.log(checked.error.message);
     }
@@ -193,7 +200,7 @@ export class GameStateSerializer {
       capabilities: {
         targetable: this.game.actions.canDeclareAttackOnEntity(me, entity, false),
       },
-      temporaryEffect: entity.temporaryEffects,
+      temporaryEffect: entity.temporaryEffects.map(temporaryEffectJson),
     };
   }
 
@@ -225,7 +232,6 @@ export class GameStateSerializer {
             ? undefined
             : {reason: e.reason, description: e.description, requestId: e.requestId}
           )[0]!,
-          targetable: this.game.actions.canDeclareAttackOnEntity(me, p, false),
           capabilities: {
             canSwitchTo: this.game.actions.canSwitchTo(me, p),
             canDonateCoinsTo: this.game.gameParameters.allowCoinDonation.value ? true : toSerializedTranslation("capability.forbidenBartering"),
@@ -265,7 +271,7 @@ export class GameStateSerializer {
           capabilities: {
             targetable: this.game.actions.canDeclareAttackOnEntity(me, item.entity, false),
           },
-          temporaryEffect: item.entity.temporaryEffects,
+          temporaryEffect: item.entity.temporaryEffects.map(temporaryEffectJson),
         }
       } : {})
     };
@@ -298,7 +304,7 @@ export class GameStateSerializer {
                 capabilities: {
                   targetable: this.game.actions.canDeclareAttackOnEntity(me, curse.entity, false),
                 },
-                temporaryEffect: curse.entity.temporaryEffects,
+                temporaryEffect: curse.entity.temporaryEffects.map(temporaryEffectJson),
               }
             } : {})
     };
@@ -369,7 +375,6 @@ export class GameStateSerializer {
 
           top: {
             ... (m.card.jsonAPI),
-            counter: m.card.counters.getIfDefined("normal"),
             ...(m.monster ? {
               ...(m.monster.card.counters.json !== undefined ? {counters: m.monster.card.counters.json} : {}),
               stats: {
@@ -380,7 +385,7 @@ export class GameStateSerializer {
                 capabilities: {
                   targetable: this.game.actions.canDeclareAttackOnEntity(player, m.monster, false),
                 },
-                temporaryEffect: m.monster.temporaryEffects,
+                temporaryEffect: m.monster.temporaryEffects.map(temporaryEffectJson),
               },
               indomitable: m.card.indomitable,
             } : {})

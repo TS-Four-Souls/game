@@ -19,7 +19,7 @@ import { CARD_IDS } from "./randomCustomSet";
  */
 const mode = process.env.FUZZ_WORKER;
 // As on the server: the games check states against the schema themselves, every 10 steps (customSetFuzz.ts).
-if (mode !== undefined) GameStateSerializer.validate = false;
+if (mode !== undefined) GameStateSerializer.validateRate = 0;
 
 function seeds(): number[] {
     const spec = process.env.FUZZ_SEEDS ?? "";

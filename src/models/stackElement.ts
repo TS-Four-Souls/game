@@ -7,6 +7,7 @@ import { Player } from "./entities/player";
 import { TargetBuilder } from "./targetBuilder";
 import { trueEffect } from "./effects/activeEffect";
 import { toSerializedTranslation } from "@/utils/translation";
+import { apiBox } from "@/utils/apiBox";
 import type { DamageSource } from "./handlers/entityHandler";
 import type { Effect } from "./effects/effects";
 import type { Replacement } from "./types/eventTypes";
@@ -154,7 +155,7 @@ export class DiceWillRoll extends StackElement {
       issuer: this.issuer.json, 
       card: this.card.jsonAPI,
       attackRoll: this.attackRoll,
-      visualEffectBox: this.visualEffectBox || undefined,
+      visualEffectBox: apiBox(this.visualEffectBox),
     }
   }
 
@@ -325,7 +326,7 @@ export class DiceRoll extends StackElement {
       diceRoll: this.value, 
       issuer: this.issuer.json, 
       card: !this._attackRoll ? this._card!.jsonAPI : undefined,
-      visualEffectBox: this.obtainVisualBox(),
+      visualEffectBox: apiBox(this.obtainVisualBox()),
       targets: !this._attackRoll ? this.targetsJson(this._targets) : undefined,
       ...super.baseJson,
       modifier: (this._attackRoll ? this._issuer.attackDiceModifier : 0) + this._issuer.diceModifier,
@@ -470,7 +471,7 @@ export class DamageOnStack extends StackElement {
   override get json(): DamageOnStackJson {
     const sourceName = this._source instanceof DiceRoll ? this._source.json : this._source.card.jsonAPI;
     // No box: undefined, not null (the state's schema; e.g. damage dealt by a card's whole text).
-    const box = this._source instanceof DiceRoll ? undefined : this._source.visualEffectBox ?? undefined;
+    const box = this._source instanceof DiceRoll ? undefined : apiBox(this._source.visualEffectBox);
     return {
       type: "damage",
       from: dealerJson(this.from, this._source),
@@ -516,7 +517,7 @@ export class DeathOnStack extends StackElement {
 
   override get json(): DeathOnStackJson {
     const sourceName = this.source instanceof DiceRoll ? this.source.json : this.source.card.jsonAPI;
-    const box = this.source instanceof DiceRoll ? undefined : this.source.visualEffectBox ?? undefined;
+    const box = this.source instanceof DiceRoll ? undefined : apiBox(this.source.visualEffectBox);
     this.receiver.json;
     return {
       type: "death",
@@ -660,7 +661,7 @@ export class LootCardEffect extends StackElement {
             card: this.card.jsonAPI,
             targets: this.targetsJson(this.targets),
             issuer: this.issuer.json,
-            visualEffectBox: this.visualEffectBox,
+            visualEffectBox: apiBox(this.visualEffectBox),
             ...super.baseJson,
         };
     }
@@ -738,7 +739,7 @@ export class EffectOnStack extends StackElement {
             targets: this.targetsJson([...this._data.targets, ...this._data.selectedOnResolve]),
             card: this.data.it.jsonAPI,
             effect: this._description,
-            visualEffectBox: this._visualEffectBox,
+            visualEffectBox: apiBox(this._visualEffectBox),
             ...super.baseJson,
         };
     }

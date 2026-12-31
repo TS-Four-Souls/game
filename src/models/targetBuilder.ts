@@ -10,6 +10,7 @@ import { isCardEffectOptions, isChooseOneOptions, type ChooseOneOptions } from "
 import { toSerializedTranslation } from "@/utils/translation";
 import { EffectTextNumber } from "./effectTextNumber";
 import { END_OF_TARGETS } from "./types/cardTypes";
+import { apiBox } from "@/utils/apiBox";
 
 /**
  * Target Builder - Standalone utility for progressive target selection
@@ -382,17 +383,20 @@ export class TargetBuilder {
             }
 
             if (typeof option === 'object' && option !== null && isChooseOneOptions(option)) {
-                return {type: "chooseOne", payload: {description: option.description, card: option.card.jsonAPI, visualEffectBox: option.visualEffectBox}};
+                return {type: "chooseOne", payload: {description: option.description, card: option.card.jsonAPI, visualEffectBox: apiBox(option.visualEffectBox)!}};
             }
             if (typeof option === 'object' && option !== null && isCardEffectOptions(option)) {
-                return {type: "cardEffect", payload: {card: option.card.jsonAPI, visualEffectBox: option.visualEffectBox, index: option.index}};
+                return {type: "cardEffect", payload: {card: option.card.jsonAPI, visualEffectBox: apiBox(option.visualEffectBox)!, index: option.index}};
             }
             if (typeof option === 'object' && option !== null && 'slug' in option && option instanceof Card) {
                 return { payload: option.jsonAPI, type: "card" };
             }
             if (typeof option === 'object' && option !== null && 'id' in option && option instanceof Entity) {
                 const entity = option;
-                return {type: entity.json.type, payload: entity.json};
+                // An animated item or room (e.g. Gus) is chosen as a monster is: no "animated" selection in the API (its
+                // payload says what it is; resolveIdentifier finds any entity by its global id).
+                const json = entity.json;
+                return {type: json.type === "animated" ? "monster" : json.type, payload: json};
             }
 
             if (isStackElement(option)) {
