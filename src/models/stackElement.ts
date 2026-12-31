@@ -469,7 +469,8 @@ export class DamageOnStack extends StackElement {
   }
   override get json(): DamageOnStackJson {
     const sourceName = this._source instanceof DiceRoll ? this._source.json : this._source.card.jsonAPI;
-    const box = this._source instanceof DiceRoll ? undefined : this._source.visualEffectBox;
+    // No box: undefined, not null (the state's schema; e.g. damage dealt by a card's whole text).
+    const box = this._source instanceof DiceRoll ? undefined : this._source.visualEffectBox ?? undefined;
     return {
       type: "damage",
       from: dealerJson(this.from, this._source),
@@ -515,7 +516,7 @@ export class DeathOnStack extends StackElement {
 
   override get json(): DeathOnStackJson {
     const sourceName = this.source instanceof DiceRoll ? this.source.json : this.source.card.jsonAPI;
-    const box = this.source instanceof DiceRoll ? undefined : this.source.visualEffectBox;
+    const box = this.source instanceof DiceRoll ? undefined : this.source.visualEffectBox ?? undefined;
     this.receiver.json;
     return {
       type: "death",

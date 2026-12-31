@@ -13,6 +13,13 @@ import { toSerializedTranslation } from "@/utils/translation";
 import { getMainTitle } from "./gameStats";
 
 export class GameStateSerializer {
+  /**
+   * Checks each state against the API's schema (a mismatch is logged): in tests (bun test) or with FOS_VALIDATE_STATE=1.
+   * Not on the server: it was most of the time spent building a state, for each player at each update. The fuzz checks
+   * states itself (customSetFuzz.ts).
+   */
+  static validate = process.env.NODE_ENV === "test" || process.env.FOS_VALIDATE_STATE === "1";
+
   private game: Game;
 
   constructor(game: Game) {
@@ -68,14 +75,11 @@ export class GameStateSerializer {
         requestId: e.requestId,
       })),
     };
-    const serializedState = api.detailedStateSchema.safeParse(state);
-    if(!serializedState.success)
-    {
-      console.log(serializedState.error.message);
-      return state;
-    } 
-    
-    return serializedState.data;
+    if (GameStateSerializer.validate) {
+      const checked = api.detailedStateSchema.safeParse(state);
+      if (!checked.success) console.log(checked.error.message);
+    }
+    return state;
   }
   /**
    * Computes the serialized state of a specific player, including their hand, in-play cards, capabilities, and pending selection.

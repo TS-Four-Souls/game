@@ -6,6 +6,7 @@ import { Game } from "@/models/game";
 import { GameError } from "@/models/GameError";
 import { GameParameters } from "@/models/gameParameters";
 import { TargetBuilder } from "@/models/targetBuilder";
+import { detailedStateSchema } from "@/shared/api";
 import { CUSTOM_SLUG_PREFIX, type CustomSetManifest } from "@/shared/customCards";
 import { shuffle } from "@/utils/auxiliary";
 import { strictEnglish } from "@/utils/englishMessages";
@@ -213,9 +214,19 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
             found.push(...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`));
             // What the server sends each player must build and serialize (a throw there stops every update).
             // Over, the game is no longer sent (a game over broadcast is): detailedStateJSON refuses it.
+            // Each player's state is built (it must not throw), and every 10 steps checked against the API's schema (the
+            // costly part: the server doesn't, see GameStateSerializer.validate).
             if ((options.serializeEach || step % 10 === 0) && !game.isGameOver)
                 for (const p of game.players) {
-                    try { JSON.stringify(game.detailedStateJSON(p)); }
+                    try {
+                        const state = game.detailedStateJSON(p);
+                        JSON.stringify(state);
+                        if (step % 10 === 0) {
+                            const checked = detailedStateSchema.safeParse(state);
+                            if (!checked.success)
+                                found.push(`SCHEMA for ${p.id}: ${checked.error.issues.slice(0, 3).map(i => `${i.path.join(".")} ${i.code}`).join("; ")}`);
+                        }
+                    }
                     catch (e) { found.push(`SERIALIZE for ${p.id}: ${(e as Error).message.split("\n")[0]} <- ${(e as Error).stack?.split("\n").filter(l => /^\s+at /.test(l)).slice(0, 6).join(" <- ")}`); }
                 }
             // A game that ended in the middle of a death (an empty loot deck) is left as it was: no HP, death or slot check.
@@ -319,13 +330,20 @@ function diff(a: unknown, b: unknown, path = "", out: string[] = [], max = 5): s
 
 /**
  * A game of that seed started and played as the server does, with the seed's custom set; every `every` quiet steps its log
- * goes through JSON and is loaded into a new game, which must be the same. The problems found.
+ * goes through JSON and is loaded into a new game, which must be the same. A bot request is undone now and then
+ * (`rollbacks`: the chance, for each one): once it and its prompts are settled, the game loaded from the rollback log
+ * (as the server's "rollback" does) must be the game before it. Play goes on from each loaded game. The problems found.
  */
-export async function replayCustomSetGame(seed: number, steps = 400, every = 40): Promise<string[]> {
+export const replayCounts = { loads: 0, rollbacks: 0 };
+export async function replayCustomSetGame(seed: number, steps = 400, every = 40, rollbacks = 0.05): Promise<string[]> {
     const { manifest, cards: result } = customFuzzSet(seed);
     if (!result.success) return [`INVALID SET ${result.issues.map(i => `${i.cardId} ${i.path}`).join(", ")}`];
     const rng = random(seed * 13 + 5);
+    const rollbackRng = random(seed * 7 + 3); // its own: the games stay those of the seed
     const pick = <T,>(array: T[]): T => array[Math.floor(rng() * array.length)]!;
+    const historyLength = (g: Game) => (g as unknown as { _historicHandler: { _history: unknown[] } })._historicHandler._history.length;
+    // A request to undo once settled: the game before it, and the history length then (its entry comes next).
+    let undo: { before: unknown; length: number; action: string; by: string } | undefined;
     const params = new GameParameters(() => {});
     applyCustomSetRecords(params, [{ id: manifest.id, name: manifest.name, hash: "fuzz", manifestHash: customManifestHash(manifest), manifest, enabled: true }]);
     params.setParameterByKey("playWithRooms", true);
@@ -344,6 +362,28 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40)
         let lastAction = "start";
         for (let step = 0; step < steps && !game.reachedEnd; step++) {
             const pending = [...game.pendingMultipleSelections.values()];
+            if (pending.length === 0 && undo !== undefined) {
+                const check = undo;
+                undo = undefined;
+                // Asked by another player (one can't undo their own request without the cheat options).
+                const log = game.getRollbackLog(game.players.find(p => p.id !== check.by) ?? game.players[0]!);
+                // Recorded (not refused) and the last request settled with no selection pending: the rollback undoes it.
+                if (log.length === check.length) {
+                    let loaded: Game;
+                    try {
+                        loaded = await loadGameFromLogs(throughJson(log));
+                        await idle();
+                    } catch (error) {
+                        problems.push(`step ${step}: ROLLBACK FAILED ${(error as Error).stack?.split("\n").slice(0, 5).join(" <- ")} | last=${check.action}`);
+                        break;
+                    }
+                    const differences = diff(check.before, fullState(loaded));
+                    if (differences.length > 0) { problems.push(`step ${step}: ROLLBACK DIVERGED ${differences.join(" ; ")} | last=${check.action}`); break; }
+                    replayCounts.rollbacks++;
+                    game = loaded;
+                    continue;
+                }
+            }
             if (pending.length === 0 && step > 0 && step % every === 0) {
                 const losses = jsonLosses(game.saveLog);
                 if (losses.length > 0) { problems.push(`step ${step}: SAVE NOT JSON-SAFE ${losses.join(" ; ")} | last=${lastAction}`); break; }
@@ -356,6 +396,7 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40)
                     break;
                 }
                 if (loaded.reachedEnd !== game.reachedEnd) { problems.push(`step ${step}: reachedEnd live=${game.reachedEnd} loaded=${loaded.reachedEnd} | last=${lastAction}`); break; }
+                replayCounts.loads++;
                 if (!game.reachedEnd) {
                     const differences = diff(fullState(game), fullState(loaded));
                     if (differences.length > 0) { problems.push(`step ${step}: DIVERGED ${differences.join(" ; ")} | last=${lastAction}`); break; }
@@ -381,6 +422,8 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40)
             if (actions.length === 0) { await idle(); continue; }
             const action = pick(actions) as { type: string; item?: Card; index?: number };
             lastAction = `${me.id}:${action.type}:${action.item?.slug ?? (action.index !== undefined ? me.hand.playableCards[action.index]?.slug : "") ?? ""}`;
+            if (undo === undefined && rollbackRng() < rollbacks)
+                undo = { before: fullState(game), length: historyLength(game), action: lastAction, by: me.id };
             try { await sendRandomRequest(game, me, action, rng, pick, false, ignoreRejection); } catch (e) {
                 if (!(e instanceof GameError)) { problems.push(`step ${step}: CRASH ${(e as Error).stack?.split("\n").slice(0, 6).join(" <- ")} | last=${lastAction}`); break; }
             }
