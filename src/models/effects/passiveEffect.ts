@@ -2121,6 +2121,7 @@ export function whileConditionEffect(holds: (data: EffectData) => boolean, effec
     return (data: EffectData) => {
         const card = data.it;
         let mine: (() => void)[] | null = null;
+        let busy = false;
         const turnOn = () => {
             const before = new Set(card.cleaners);
             for (const func of effectFunctions) void func(data); // a lasting ability: read by syncEffectParser
@@ -2129,17 +2130,27 @@ export function whileConditionEffect(holds: (data: EffectData) => boolean, effec
         const turnOff = () => {
             const undo = mine ?? [];
             mine = null;
+            // Taken out in place (cleanup won't run them again): copy restore points are addressed by index.
             const list = card.cleaners;
             for (const cleaner of undo) {
                 const i = list.indexOf(cleaner);
-                if (i >= 0) list.splice(i, 1);
+                if (i >= 0) list[i] = () => {};
             }
             for (const cleaner of undo.toReversed()) cleaner();
         };
         const check = () => {
+            // Not while the card's abilities are taken off (it leaves play, changes control): its cleaners run then, and
+            // turned on again, it would keep what it set up (the next check after it settles is right).
+            if (card.isCleaningUp || busy) return;
             const should = holds(data);
-            if (should && mine === null) turnOn();
-            else if (!should && mine !== null) turnOff();
+            // Setting it up may emit an event, which checks again: not turned on twice.
+            busy = true;
+            try {
+                if (should && mine === null) turnOn();
+                else if (!should && mine !== null) turnOff();
+            } finally {
+                busy = false;
+            }
         };
         game.stateCheckers.add(check);
         // Pushed before what the ability sets up: cleanup() runs it once that is undone.

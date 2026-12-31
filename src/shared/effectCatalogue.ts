@@ -372,7 +372,9 @@ function third(verb: string): string {
  * so: one sentence about "you" that says no "you", "they" or "if" (the parser finds the leaf from it, see the "each" node).
  */
 export function eachText(text: string): string | undefined {
-    if (/\n|\. |, then|\bif\b|\bthey\b|\bthem\b|\btheir\b|\byou\b|\bthat player\b/.test(text)) return undefined;
+    // "X" ("loot X, where X is …"): "each player loots X" is read as an official text of its own. "It", "again": about what
+    // the ability had ("roll again", "put a counter on it"), which each player's own effect doesn't have.
+    if (/\n|\. |, then|\bif\b|\bthey\b|\bthem\b|\btheir\b|\byou\b|\bthat player\b|\bX\b|\bit\b|\bagain\b/.test(text)) return undefined;
     const first = /^[a-z]+/.exec(text)?.[0];
     if (!first || !EACH_VERBS.has(first)) return undefined;
     return (third(first) + text.slice(first.length))

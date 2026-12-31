@@ -595,7 +595,8 @@ export function parseWhileEffect(s: string, game: Game): SyncParsedEffect | null
     const read = readCondition(s, "while");
     const holds = read && conditionHolds(read.id, read.n, game);
     if (!read || !holds) return null;
-    const restParsed = effectParser(read.rest, game);
+    // A lasting ability: "you may add or subtract …" is one, not "you may" in front of an effect.
+    const restParsed = syncEffectParser(read.rest, game) ?? effectParser(read.rest, game);
     return { effectFunction: passive.whileConditionEffect(holds, [restParsed.effectFunction], game), targetSelectors: restParsed.targetSelectors };
 }
 

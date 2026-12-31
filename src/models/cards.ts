@@ -362,6 +362,11 @@ class Card {
     get cleaners(): (() => void)[] {
         return this._cleanup;
     }
+    /** Its abilities are being taken off (cleanup, unsubscribeOwnAbilities): a "while …" ability doesn't turn on meanwhile. */
+    get isCleaningUp(): boolean {
+        return this._cleaningUp > 0;
+    }
+    private _cleaningUp = 0;
     /**
      * Removes a cleaner so cleanup() will not run it.
      * @returns True if the cleaner was still registered. False during cleanup(), which runs it itself.
@@ -443,8 +448,13 @@ class Card {
         const list = this._cleanup;
         this._cleanup = [];
         this._copyCleaners.clear();
-        for (const cleaner of list.toReversed()) {
-            cleaner();
+        this._cleaningUp++;
+        try {
+            for (const cleaner of list.toReversed()) {
+                cleaner();
+            }
+        } finally {
+            this._cleaningUp--;
         }
         this.regainAbilities();
     }
@@ -462,6 +472,11 @@ class Card {
     /** unsubscribeAbilities, without regaining lost abilities (loseAllAbilities): e.g. a flip, which doesn't end the loss. */
     unsubscribeOwnAbilities(): void {
         this._unsubscribeCount++;
+        this._cleaningUp++;
+        try { this.unsubscribeOwnCleaners(); } finally { this._cleaningUp--; }
+    }
+
+    private unsubscribeOwnCleaners(): void {
         for (const kept of this._keptAbilities) kept.subscribed = false; // their cleaners run below
         const list = [...this._cleanup];
         let lastKept = -1;

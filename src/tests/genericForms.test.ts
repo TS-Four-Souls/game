@@ -4,8 +4,11 @@ import { customCardToEngineJson } from "@/models/customSets";
 import type { Player } from "@/models/entities/player";
 import type { Game } from "@/models/game";
 import type { CustomCard } from "@/shared/customCards";
-import { renderAbility, validateAbility, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
+import { eachText, renderAbility, validateAbility, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
 import { makeWorld, type World } from "../../scripts/effectAuditWorld";
+import { TargetBuilder } from "@/models/targetBuilder";
+import { EffectData } from "@/models/cards";
+import { whileConditionEffect } from "@/models/effects/passiveEffect";
 
 // The generic forms of the catalogue (CUSTOM_CARDS_PLAN.md §4): "each other player …", "if you have 5¢ or more, …
 // otherwise, …", "while …, <static>", "repeat N times: …", the triggers on events the engine fires, and the costs.
@@ -188,5 +191,86 @@ describe("Triggers about an amount", () => {
         expect(issues.map(i => i.message.key)).toContain("customIssues.ability.triggerGivesAnAmount");
         // What reads the amount still fits.
         expect(validateAbility({ kind: "trigger", id: "you-would-deal-damage", effect: { kind: "leaf", id: "add-x-to-that-instance-of-damage", n: [1] } }, "item")).toEqual([]);
+    });
+});
+
+describe("Forms the fuzz found refused by the parser", () => {
+    // Fuzz run of 2026-12-31: generated sets refused as they were uploaded (4% of them).
+    it("\"while …, you may add or subtract …\" is a lasting ability, not \"you may\" in front of an effect", async () => {
+        const w = await makeWorld();
+        const node: AbilityNode = { kind: "static", id: "you-may-add-or-subtract-x-from-any-of-your-non-attack-rolls", n: [2], while: { id: "your-turn" } };
+        const line = text("item", node);
+        expect(() => makeCard(w.game, "item", [line])).not.toThrow();
+    });
+
+    it("each player doesn't say \"roll again\": each one's effect has no roll", () => {
+        expect(eachText("roll again")).toBeUndefined();
+        expect(eachText("put a counter on it")).toBeUndefined();
+        expect(eachText("lose {0}¢")).toBe("loses {0}¢");
+    });
+
+    it("each player doesn't say a leaf with X (\"each player loots X\" is an official text of its own)", () => {
+        expect(validateAbility({ kind: "play", effect: { kind: "each", who: "eachPlayer", effect: { kind: "leaf", id: "loot-x-where-x-is-equal-to-the-number-of-loot-cards-in-your-hand" } } }, "loot")).not.toEqual([]);
+    });
+});
+
+describe("\"Destroy a soul you control\" as a cost", () => {
+    // Fuzz run of 2026-12-31: Golden Trinket used a $ ability with that cost, and a copy of a loot card with it was played,
+    // by a player with no soul: the payment was refused in the middle of the effect, which stopped.
+    it("can't be used without a soul", async () => {
+        const w = await makeWorld();
+        const loot = makeCard(w.game, "loot", ["[Paid Effect] Destroy a soul you control:\nGain 1¢."]) as LootCard;
+        while (w.p1.souls.length > 0) w.game.cardHandler.destroyCardsOrSouls([w.p1.souls[0]!]);
+        w.game.cardHandler.addCardToHand(w.p1, loot);
+        expect(TargetBuilder.validTargetExists(w.game, w.p1, loot as never, "tap")).not.toBe(true);
+        w.game.cardHandler.addSoul(w.p1, w.game.decks.monster.getCard((c: MonsterCard) => !c.isEvent && c.soul > 0)!);
+        expect(TargetBuilder.validTargetExists(w.game, w.p1, loot as never, "tap")).toBe(true);
+    });
+});
+
+describe("While: what the ability sets up", () => {
+    // Fuzz run of 2026-12-31: "While it's your turn, you may attack an additional time on your turn." Setting it up adds an
+    // attack, which dispatches the state, which checked it again: turned on twice, and only one was taken off.
+    it("is set up once, even when setting it up checks the state again", async () => {
+        const w = await makeWorld();
+        const item = makeCard(w.game, "item", ["Gain 1¢."]) as ItemCard;
+        w.game.cardHandler.addInPlay(w.p1, item);
+        let on = 0;
+        const ability = () => {
+            on++;
+            item.cleaners.push(() => { on--; });
+            w.game.dispatch();
+            return true;
+        };
+        let holds = true;
+        whileConditionEffect(() => holds, [ability], w.game)(new EffectData(item, () => w.p1, []));
+        expect(on).toBe(1);
+        holds = false;
+        w.game.dispatch();
+        expect(on).toBe(0);
+        holds = true;
+        w.game.dispatch();
+        expect(on).toBe(1);
+        item.cleanup();
+        expect(on).toBe(0);
+        w.game.dispatch();
+        expect(on).toBe(0);
+    });
+
+    it("isn't undone twice when what it undoes as it leaves play changes its condition", async () => {
+        const w = await makeWorld();
+        const item = makeCard(w.game, "item", ["Gain 1¢."]) as ItemCard;
+        w.game.cardHandler.addInPlay(w.p1, item);
+        let on = 0;
+        let holds = true;
+        const ability = () => {
+            on++;
+            item.cleaners.push(() => { on--; holds = false; w.game.dispatch(); });
+            return true;
+        };
+        whileConditionEffect(() => holds, [ability], w.game)(new EffectData(item, () => w.p1, []));
+        expect(on).toBe(1);
+        item.cleanup();
+        expect(on).toBe(0);
     });
 });

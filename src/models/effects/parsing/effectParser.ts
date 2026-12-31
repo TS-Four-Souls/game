@@ -1247,7 +1247,9 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
         case "destroy an item. if it was controlled by a player, they may steal an item from the shop":
             return targetsOnActivation({ effectFunction: active.destroyItemStealFromShopEffect(game, true), targetSelectors: selectNonEternalItemFromAnywhere(game) });
         case "destroy a soul you control":
-            return logic.noTargetEffect(active.destroyOneEffect(game, selectSoulYouControl(game)[0]!, "selectionOnResolve"));
+            // Chosen on activation (as "destroy an item you control"): as a cost, an ability that would use it (Golden Trinket,
+            // a copy played) sees there is no soul to pay with (TargetBuilder.validTargetExists).
+            return targetsOnActivation({ effectFunction: active.destroyOneEffect(game, selectSoulYouControl(game)[0]!, "next"), targetSelectors: selectSoulYouControl(game) });
         case "each player votes on an item in play. destroy the item with the most votes. if there is a tie, nothing happens":
             return logic.noTargetEffect(active.eachPlayersVoteToDestroyItemEffect(game));
         case "as you play this, choose an item. this copies one of that item's ↷ abilities":
