@@ -4,7 +4,7 @@ import { customCardToEngineJson } from "@/models/customSets";
 import type { Player } from "@/models/entities/player";
 import type { Game } from "@/models/game";
 import type { CustomCard } from "@/shared/customCards";
-import { renderAbility, validateAbility, type AbilityNode } from "@/shared/effectCatalogue";
+import { renderAbility, validateAbility, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
 import { makeWorld, type World } from "../../scripts/effectAuditWorld";
 
 // The generic forms of the catalogue (CUSTOM_CARDS_PLAN.md §4): "each other player …", "if you have 5¢ or more, …
@@ -176,5 +176,17 @@ describe("New costs", () => {
         await drain(w.game);
         expect(item.counters.value("normal")).toBe(1);
         expect(w.p1.coins).toBe(c + 1);
+    });
+});
+
+describe("Triggers about an amount", () => {
+    // Fuzz set 290670: "Each time you would deal damage to a monster or player, you and that player or monster each takes
+    // 1 damage" passed validation, and "that player or monster" read the damage (a number): the game stopped.
+    it("don't take \"that player or monster\" for what they give", () => {
+        const effect: EffectNode = { kind: "leaf", id: "you-and-that-player-or-monster-each-takes-x-damage", n: [1] };
+        const issues = validateAbility({ kind: "trigger", id: "you-would-deal-damage", effect }, "item");
+        expect(issues.map(i => i.message.key)).toContain("customIssues.ability.triggerGivesAnAmount");
+        // What reads the amount still fits.
+        expect(validateAbility({ kind: "trigger", id: "you-would-deal-damage", effect: { kind: "leaf", id: "add-x-to-that-instance-of-damage", n: [1] } }, "item")).toEqual([]);
     });
 });

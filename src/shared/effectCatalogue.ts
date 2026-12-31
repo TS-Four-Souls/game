@@ -932,6 +932,10 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
             if (!thisFits(t, ctx.kind)) issues.push({ path, message: thisMessage(t, ctx.kind) });
             if (ctx.inTrigger && /^(when|each time|the first time)\b/.test(t)) issues.push({ path, message: msg("customIssues.ability.triggerInTrigger") });
             if (ctx.chosen && ctx.gives === "p" && /\bthat player or monster\b/.test(t)) issues.push({ path, message: msg("customIssues.ability.saysOrMonster", { orMonster: "or monster" }) });
+            // A trigger about an amount (the damage, the ¢) gives no player or monster: "that player or monster" would read the amount.
+            const someone = /\bthat player or monster\b|\bthat player\b|\bthat monster\b|\bthem\b/.exec(t);
+            if ((ctx.gives === "i" || ctx.gives === "c") && !ctx.chosen && someone && !usesReferent(leaf, ctx))
+                issues.push({ path, message: msg("customIssues.ability.triggerGivesAnAmount", { who: someone[0] }) });
             if (ctx.line && t.includes("\n")) issues.push({ path, message: msg("customIssues.ability.severalLinesInLine") });
             if (ctx.afterVerbWord && !VERB.test(afterThey)) issues.push({ path, message: msg("customIssues.ability.notAfterYouMay", words("youMay", "they")) });
             // After a choice's "they", the parser reads the text only if no "you" is left once "you" is written "they".
