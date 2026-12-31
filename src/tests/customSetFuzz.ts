@@ -350,11 +350,14 @@ function diff(a: unknown, b: unknown, path = "", out: string[] = [], max = 5): s
 /**
  * A game of that seed started and played as the server does, with the seed's custom set; every `every` quiet steps its log
  * goes through JSON and is loaded into a new game, which must be the same. A bot request is undone now and then
- * (`rollbacks`: the chance, for each one): once it and its prompts are settled, the game loaded from the rollback log
- * (as the server's "rollback" does) must be the game before it. Play goes on from each loaded game. The problems found.
+ * (`rollbacks`: the chance, for each one; at most `ROLLBACKS.max` a game, `ROLLBACKS.gap` steps apart), and the game's
+ * last request always (after `steps`, the next request that settles): once it and its prompts are settled, the game
+ * loaded from the rollback log (as the server's "rollback" does) must be the game before it. Play goes on from each
+ * loaded game. The problems found.
  */
-export const replayCounts = { loads: 0, rollbacks: 0 };
-export async function replayCustomSetGame(seed: number, steps = 400, every = 40, rollbacks = 0.05): Promise<string[]> {
+export const replayCounts = { loads: 0, rollbacks: 0, finals: 0 };
+export const ROLLBACKS = { max: 4, gap: 40, finalSteps: 60 };
+export async function replayCustomSetGame(seed: number, steps = 400, every = 40, rollbacks = 0.005): Promise<string[]> {
     const { manifest, cards: result } = customFuzzSet(seed);
     if (!result.success) return [`INVALID SET ${result.issues.map(i => `${i.cardId} ${i.path}`).join(", ")}`];
     const rng = random(seed * 13 + 5);
@@ -362,7 +365,8 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40,
     const pick = <T,>(array: T[]): T => array[Math.floor(rng() * array.length)]!;
     const historyLength = (g: Game) => (g as unknown as { _historicHandler: { _history: unknown[] } })._historicHandler._history.length;
     // A request to undo once settled: the game before it, and the history length then (its entry comes next).
-    let undo: { before: unknown; length: number; action: string; by: string } | undefined;
+    let undo: { before: unknown; length: number; action: string; by: string; final: boolean } | undefined;
+    let midGame = 0, lastRollback = -Infinity, finalChecked = false;
     const params = new GameParameters(() => {});
     applyCustomSetRecords(params, [{ id: manifest.id, name: manifest.name, hash: "fuzz", manifestHash: customManifestHash(manifest), manifest, enabled: true }]);
     params.setParameterByKey("playWithRooms", true);
@@ -379,7 +383,9 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40,
         ignoreRejection(game.atGameStartDecisions());
         await idle();
         let lastAction = "start";
-        for (let step = 0; step < steps && !game.reachedEnd && !game.isGameOver; step++) { // over: e.g. a deck ran out
+        for (let step = 0; !game.reachedEnd && !game.isGameOver; step++) { // over: e.g. a deck ran out
+            // Past `steps`, the next request is undone; a few more steps for it to settle (and be recorded).
+            if (step >= steps && (finalChecked || step >= steps + ROLLBACKS.finalSteps)) break;
             const pending = [...game.pendingMultipleSelections.values()];
             if (pending.length === 0 && undo !== undefined) {
                 const check = undo;
@@ -399,6 +405,7 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40,
                     const differences = diff(check.before, fullState(loaded));
                     if (differences.length > 0) { problems.push(`step ${step}: ROLLBACK DIVERGED ${differences.join(" ; ")} | last=${check.action}`); break; }
                     replayCounts.rollbacks++;
+                    if (check.final) { replayCounts.finals++; finalChecked = true; }
                     game = loaded;
                     continue;
                 }
@@ -441,8 +448,11 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40,
             if (actions.length === 0) { await idle(); continue; }
             const action = pick(actions) as { type: string; item?: Card; index?: number };
             lastAction = `${me.id}:${action.type}:${action.item?.slug ?? (action.index !== undefined ? me.hand.playableCards[action.index]?.slug : "") ?? ""}`;
-            if (undo === undefined && rollbackRng() < rollbacks)
-                undo = { before: fullState(game), length: historyLength(game), action: lastAction, by: me.id };
+            const final = step >= steps;
+            if (undo === undefined && (final || (midGame < ROLLBACKS.max && step - lastRollback >= ROLLBACKS.gap && rollbackRng() < rollbacks))) {
+                undo = { before: fullState(game), length: historyLength(game), action: lastAction, by: me.id, final };
+                if (!final) { midGame++; lastRollback = step; }
+            }
             try { await sendRandomRequest(game, me, action, rng, pick, false, ignoreRejection); } catch (e) {
                 if (!(e instanceof GameError)) { problems.push(`step ${step}: CRASH ${(e as Error).stack?.split("\n").slice(0, 6).join(" <- ")} | last=${lastAction}`); break; }
             }
