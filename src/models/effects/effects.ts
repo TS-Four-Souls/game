@@ -538,7 +538,7 @@ export class EffectInterface {
         return this.activeEffects.getTargetSelectors(index);
     }
     // Lifecycle methods for loot cards, events and curses - onPlay takes targets as parameter and returns a resolve function
-    onPlay(issuer: Player, targets: any[]): (() => void | Promise<void>) {
+    onPlay(issuer: Player, targets: any[], version?: number): (() => void | Promise<void>) {
         this._issuer = issuer;
         let effect:Effect;
         if(this.it instanceof LootCard === false || this.it.trinket === false)
@@ -558,7 +558,9 @@ export class EffectInterface {
                 {
                     // A cost was paid as the card was played: these are the effect's own targets (payPlayCost).
                     if (effect.targetStillValid(this._issuer!, targets, effect.effectTargetsSelector)) {
-                        await effect.effectFunction(new EffectData(this.it, () => this._issuer!, targets, effect.getVisualEffectBoxFromTargets(targets)));
+                        const data = new EffectData(this.it, () => this._issuer!, targets, effect.getVisualEffectBoxFromTargets(targets));
+                        if (version !== undefined) data.itVersion = version; // "this" is the card as played
+                        await effect.effectFunction(data);
                     }
                     await this.subscribeAll(() => this._issuer!);
                 }

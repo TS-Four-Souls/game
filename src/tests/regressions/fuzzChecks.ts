@@ -6,7 +6,7 @@ import { EffectInterface } from "@/models/effects/effects";
 import { GameEventEmitter } from "@/models/eventEmmitter";
 import { DiceRoll } from "@/models/stackElement";
 import * as helper from "@/utils/gameRequestHelpers";
-import { allZones, duplicates } from "./zones";
+import { allZones, duplicates, zoneMarkerProblems } from "./zones";
 
 /**
  * The random-play fuzzes' checks and extra requests (invariant_fuzz.test.ts, customSetBotGames.test.ts): what must hold
@@ -122,6 +122,7 @@ export function alwaysChecks(game: Game): string[] {
         const n = c.counters?.value("normal");
         if (typeof n === "number" && n < 0) out.push(`NEGATIVE counters ${c.slug} in ${zone}: ${n}`);
     }
+    out.push(...zoneMarkerProblems(game));
     return out;
 }
 

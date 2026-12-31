@@ -403,7 +403,7 @@ export class EntityHandler {
             // Soul or discard, then refill: with an empty monster deck, the refill can reshuffle it back.
             // Its card put in a deck or a discard pile meanwhile has left play: it isn't gained as a soul.
             const card = receiver.card;
-            const leftPlay = Object.values(this.game.decks).some((deck) => deck !== undefined && (deck.discard.includes(card) || deck.cards.includes(card)));
+            const leftPlay = card.isIn("deck") || card.isIn("discard");
             const slotIndex = this.game.encounters.takeKilled(receiver);
             if (leftPlay) card.resetAfterEffect();
             else if (card.entity === receiver) this.game.cardHandler.obtainMonsterSoulOrDiscard(receiver);

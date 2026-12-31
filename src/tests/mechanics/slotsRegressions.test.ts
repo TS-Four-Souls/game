@@ -76,7 +76,7 @@ describe("Slots regressions", () => {
         const forced = game.obtainCard("r-blood_money") as RoomCard;
         game.rooms!.forceRoomAtSlot(0, forced);
         expect(game.rooms!.roomIn(0)).toBe(forced);
-        expect(game.rooms!._slots[0]!).toEqual([champions, forced]);
+        expect([...game.rooms!._slots[0]!]).toEqual([champions, forced]);
         expect(game.decks.room.discard).toContain(cover);
     });
 
@@ -109,10 +109,10 @@ describe("Slots regressions", () => {
 
         expect(game.encounters.draw(0)).toBe(false);
 
-        expect(game.encounters._slots[0]).toEqual([top0]);
+        expect([...game.encounters._slots[0]!]).toEqual([top0]);
         expect(game.encounters.monsterIn(0)).toBe(monster0);
         expect(game.encounters._slots.length).toBe(3);
-        expect(game.encounters._slots[2]).toEqual([megaSatan]);
+        expect([...game.encounters._slots[2]!]).toEqual([megaSatan]);
         expect(game.encounters.monsterIn(2)!.card).toBe(megaSatan);
     });
 
@@ -123,7 +123,7 @@ describe("Slots regressions", () => {
         game.encounters.discardTop(1);
 
         expect(game.encounters._slots.length).toBe(3);
-        expect(game.encounters._slots[2]).toEqual([megaSatan]);
+        expect([...game.encounters._slots[2]!]).toEqual([megaSatan]);
         expect(game.encounters._slots[1]!.length).toBe(1);
         expect(game.encounters._slots[1]![0]!.indomitable).toBe(false);
         expect(game.encounters.monsterIn(1)!.card).toBe(game.encounters._slots[1]![0]! as MonsterCard);
@@ -138,10 +138,10 @@ describe("Slots regressions", () => {
         game.encounters.flushAndDraw();
 
         expect(game.decks.monster.discard).toContain(top0!);
-        expect(game.encounters._slots[0]).toEqual([covered!]);
+        expect([...game.encounters._slots[0]!]).toEqual([covered!]);
         expect(game.encounters.monsterIn(0)!.card).toBe(covered! as MonsterCard);
         expect(game.encounters._slots.length).toBe(3);
-        expect(game.encounters._slots[2]).toEqual([megaSatan]);
+        expect([...game.encounters._slots[2]!]).toEqual([megaSatan]);
         expect(game.encounters.monsterIn(2)!.card).toBe(megaSatan);
     });
 
@@ -160,7 +160,7 @@ describe("Slots regressions", () => {
     it("shop.purchase - empty slot throws without charging coins", async () => {
         game.gainCoins(player1, 20, "debug");
         const coins = player1.coins;
-        game.shop._slots[0] = [];
+        game.shop.setSlot(0, []);
         expect(() => game.shop.purchase(player1, 0, 10, game)).toThrow();
         expect(player1.coins).toBe(coins);
     });

@@ -48,7 +48,7 @@ describe("A replacement effect doesn't use the stack", () => {
         const glitch = player1.inPlay[0]! as ItemCard;
         const flush = game.obtainCard("b2-flush") as TreasureCard;
         await playUntilTurnOf(game, player2!);
-        game.shop._slots = [[flush]];
+        game.shop.setSlots([[flush]]);
         const stacked: string[] = [];
         await game.endTurn();
         for (let i = 0; i < 30 && (game.currentPlayer !== player1 || !game.stack.isEmpty()); i++) {

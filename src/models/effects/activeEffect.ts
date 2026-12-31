@@ -392,7 +392,7 @@ export function BecomesSoulEffect(game: Game): SyncEffectFunction {
             return false;
         // Only an item in play can become a soul: e.g. a second activation (paid while it had 10 counters) resolving
         // after the first one made it a soul would add it to the souls again.
-        const controller = game.players.find(p => p.inPlay.includes(item));
+        const controller = item.heldBy("inplay");
         if (controller === undefined) return false;
         item.setEternal(false);
         game.cardHandler.removeInPlay(controller, item);
@@ -805,7 +805,7 @@ export function cancelStackElementEffect(game: Game, selectors: TargetsSelector[
             ? data.next as StackElement 
             : (await data.selectAndRecord(game, data.issuer as Player, 1, 1, selectors[0]?.selector(data.issuer as Player, data.it)!, selectors[0]!.description, data.serializedCardAndBox, true, true)).selected[0] as StackElement;
             game.cancelStackElement(toRemove);
-            if(toRemove instanceof LootCardEffect && !game.decks.loot.discard.includes(toRemove.card)) // must handle the discard.
+            if(toRemove instanceof LootCardEffect && !toRemove.card.isIn("discard", game.decks.loot)) // must handle the discard.
                 game.cardHandler.discard(toRemove.card);
         return true;
     };
@@ -2408,6 +2408,8 @@ export function destroyThisEffect(game: Game): SyncEffectFunction {
         // resolved): nothing to destroy. It was put into discard, and stayed where it was too.
         const it = holderOf(data);
         if (!game.cardHandler.isInPlay(it)) return false;
+        // Back in play since (destroyed, then put into play again before this resolved): another card, not this one.
+        if (it === data.it && data.itMoved) return false;
         // A cost can't be paid with a room kept in play ("This room can't be put into discard till N goals are
         // completed"): it would stay, and the ability could be activated again and again.
         if (data.isPayment && it.type === "room" && !it.canBeDiscarded) return false;
@@ -2649,10 +2651,10 @@ export function becomesCopyOfEternalItemLosesEternalEffect(game: Game): SyncEffe
 export function passHandsLeftEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         // Only the loot cards move: free plays and the cards played this turn stay with each player.
-        const cards = game.players.map(p => p.hand._hand);
+        const cards = game.players.map(p => [...p.hand._hand]);
         game.players.forEach((p, i) => {
             const previous = game.players[(i - 1 + game.players.length) % game.players.length]!;
-            p.hand._hand = cards[game.players.indexOf(previous)]!;
+            p.hand.setCards(cards[game.players.indexOf(previous)]!);
             for (const card of p.hand._hand) card.owner = p;
         });
         // The hands are all given at once; then the hand events, as giving a card sends them (giveCard): abilities
@@ -3408,17 +3410,17 @@ export function putOnTopOfMonsterDeckOnRollEffect(game: Game, rolls: number[]): 
             if(!rolls.includes(n)) return false;
             const it = data.it;
             // An item or a curse now (e.g. "When this enters play, it becomes an item"): not a card of the monster deck.
-            if (game.players.some(p => (p.inPlay as Card[]).includes(it) || (p.curses as Card[]).includes(it))) return false;
+            if (it.heldBy("inplay", "curse")) return false;
             game.encounters.removeFromSlot(it);
             data.it.afterEffect = "handled"; // set once rolled: if the roll is cancelled, the card goes to the discard or a soul as usual
-            if(game.decks.monster.discard.includes(it)) {
+            if(it.isIn("discard", game.decks.monster)) {
                 game.encounters.obtainCardFromDiscard(it.slug, it.globalId);
             }
             // Taken from wherever else it is, so it is on top once: already in the monster deck ("Put this in the monster
             // deck 1 cards from the top. If you do, … rolls- 2 or 3: Put this on top", or put on top by the same ability
             // triggered twice), or a soul ("This becomes a soul. Gain it. If you do, roll- …: Put this on top …").
-            if (game.decks.monster.cards.includes(it)) game.decks.monster.remove(it); // (not getCard: an emptied deck would take its discard in)
-            const soulOwner = game.players.find(p => (p.souls as Card[]).includes(it));
+            if (it.isIn("deck", game.decks.monster)) game.decks.monster.remove(it); // (not getCard: an emptied deck would take its discard in)
+            const soulOwner = it.heldBy("soul");
             if (soulOwner !== undefined) game.cardHandler.removeSoul(soulOwner, it);
             game.decks.monster.addTopPosition(it);
             return true;
@@ -4351,7 +4353,7 @@ export function returnThisLootToHand(game: Game): SyncEffectFunction {
         }
         // Anywhere else (given to another player, or a copy of another card meanwhile, while this waited on the stack):
         // nothing to return. Not taken from the loot discard then: a card that is now a copy of an eternal item isn't a loot card there.
-        if(game.decks.loot.discard.includes(data.it) && game.decks.loot.getFromDiscard(data.it))
+        if(data.it.isIn("discard", game.decks.loot) && game.decks.loot.getFromDiscard(data.it))
         {
             game.cardHandler.addCardToHand(data.issuer, data.it);
             return true;
@@ -4448,11 +4450,11 @@ export function putThisOnBottomOfLootDeckEffect(game: Game): SyncEffectFunction 
         // Put into a hand or a soul since it was played, it is another card now ("Give this to the player to your left.
         // Put this on the bottom …", "This becomes a soul. Gain it, then put this on the bottom …", or looted again before
         // "At the end of the turn, put this on the bottom …"): "this" is gone.
-        if (game.players.some(p => p.hand.cards.includes(it) || p.souls.includes(it)))
+        if (it.heldBy("hand", "soul"))
             return false;
         data.it.afterEffect = "nothing"; // card placement is handled by the effect itself.
         // A trinket in play leaves play first: its abilities stop ("each time you would die, put this on the bottom …").
-        const holder = game.players.find(p => (p.inPlay as Card[]).includes(it));
+        const holder = it.heldBy("inplay");
         if (holder !== undefined)
             game.cardHandler.removeInPlay(holder, it);
         // Already moved, it is taken from there: discarded once resolved ("Roll-\n2-6: Put this on the bottom …" and
@@ -4521,17 +4523,15 @@ export function thisBecomeSoulGainItEffect(game: Game): SyncEffectFunction {
         // back into the treasure deck and gained again): "this" is gone. It was taken from wherever it was, even a soul.
         const it = data.it;
         // A hand too: a loot card given away first ("Give this to the player to your left. This becomes a soul. Gain it.").
-        if (game.players.some(p => p.souls.includes(it) || (p.inPlay as Card[]).includes(it) || (p.hand.cards as Card[]).includes(it))
-            || game.deckNames.some(name => (game.decks[name].cards as Card[]).includes(it))
-            || (game.shop.cardsOnTop as (Card | undefined)[]).includes(it))
+        if (it.heldBy("soul", "inplay", "hand") || it.isIn("deck")
+            || (it.isIn("slot", game.shop) && game.shop.cardsOnTop[it.zone.index!] === it))
             return false;
         if(data.it instanceof ItemCard === true || data.it instanceof MonsterCard === true)
             game.obtainCard(data.it.slug, data.it.globalId);
         // Or from a discard pile: destroyed as the cost (Pandora's Box), or a loot card discarded once played, before
         // the roll that says it (obtainCard doesn't look there).
-        for (const name of game.deckNames)
-            if ((game.decks[name].discard as Card[]).includes(it))
-                (game.decks[name] as unknown as { getFromDiscard(c: Card): boolean }).getFromDiscard(it);
+        if (it.isIn("discard"))
+            (it.zone.holder as unknown as { getFromDiscard(c: Card): boolean }).getFromDiscard(it);
         data.it.soul = 1;
         if(data.it instanceof MonsterCard)
             data.it.afterEffect = "handled";
@@ -4539,7 +4539,7 @@ export function thisBecomeSoulGainItEffect(game: Game): SyncEffectFunction {
         if(data.it instanceof LootCard)
             data.it.afterEffect = "nothing";
         // A curse becoming a soul (a custom curse's "each time …, this becomes a soul. Gain it.") leaves its player's curses.
-        const cursed = game.players.find(p => (p.curses as Card[]).includes(it));
+        const cursed = it.heldBy("curse");
         if (cursed !== undefined)
             game.cardHandler.removeCurse(cursed, it as MonsterCard);
         game.cardHandler.addSoul(data.issuer, data.it);

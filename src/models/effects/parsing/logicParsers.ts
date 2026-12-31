@@ -153,6 +153,17 @@ export function parseThisBecomesAnItemEffect(s: string, game: Game): ParsedEffec
             const card = data.it;
             const fromDiscard = game.decks.loot.getFromDiscard(card);
             if (!fromDiscard && game.cardHandler.movedSincePlayed(card)) return false; // from the discard, or still resolving
+            // Out of play again (destroyed, put into a hand or a deck), it is the loot card it was: played again, it does
+            // what the loot card says (not entering play at once, as Pills! with a roll of 1 the next time).
+            const lootOutcomes = card.effectOutcomes;
+            card.zoneMarker.onMoved = (zone) => {
+                if (zone.kind === "inplay" || zone.kind === "character") return;
+                card.zoneMarker.onMoved = undefined;
+                card.effectOutcomes = lootOutcomes;
+                card.swapEffectInterfaces();
+                card.trinket = false;
+                card.resetAfterEffect();
+            };
             data.it.effectOutcomes = [itemEffect];
             data.it.swapEffectInterfaces();
             data.it.trinket = true;

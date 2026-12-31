@@ -167,6 +167,20 @@ describe("A sentence naming a player read before it (#26, #27, #33, #35, #39)", 
         expect(player2.isDead).toBe(true);
         expect(player1.isDead).toBe(false);
     });
+
+    it("\"Give another player a loot card, then that player dies.\": the player chosen as it resolves (not a target) dies", async () => {
+        const { game, player1, player2 } = await setup();
+        const item = player1.inPlay[0]!;
+        game.cardHandler.addCardToHand(player1, game.decks.loot.draw());
+        const errors = await errorsDuring(async () => {
+            await effectParser("give another player a loot card, then that player dies.", game, true)
+                .effectFunction(new EffectData(item, () => player1, []));
+            await resolveAll(game);
+        });
+        expect(errors).toEqual([]);
+        expect(player2.isDead).toBe(true);
+        expect(player1.isDead).toBe(false);
+    });
 });
 
 describe("\"Before a dice is rolled, choose a number\" with targets chosen as it resolves (#38)", () => {

@@ -1,6 +1,7 @@
 import { toSerializedTranslation } from "@/utils/translation";
 import { GameError } from "@/models/GameError";
 import { type Card, type Deck } from "../cards";
+import { makeZone, ZoneArray } from "../zones";
 
 /**
  * Abstract class that generalize handling of slots of cards, such as shop, encounters and rooms.
@@ -11,14 +12,14 @@ import { type Card, type Deck } from "../cards";
  */
 export abstract class Slots<T extends Card> {
     /** @private 2D array of cards in each slot (stacks of cards) */
-    _slots: T[][];
+    _slots: ZoneArray<T>[];
     /** @private The deck to draw cards from */
     _deck: Deck<T>;
 
     constructor(nbSlots: number, deck: Deck<T>) {
         this._slots = new Array(nbSlots);
         for (let i = 0; i < nbSlots; i++) {
-            this._slots[i] = [];
+            this._slots[i] = this.newSlot(i);
         }
         this._deck = deck;
     }
@@ -258,11 +259,26 @@ export abstract class Slots<T extends Card> {
      * @param n - Number of new slots to add
      */
     expand(n: number, array: T[] = []): void {
-        this._slots.push(array);
+        this._slots.push(this.newSlot(this._slots.length, array));
         for (let i = 1; i < n; i++)
-            this._slots.push([]);
+            this._slots.push(this.newSlot(this._slots.length));
         this.fillEmptySpots();
     }
+
+    /** Puts these cards in slot index in place of its own (tests, debug): those leave it. */
+    setSlot(index: number, cards: readonly T[]): void {
+        const previous = this._slots[index];
+        if (previous !== undefined) previous.splice(0);
+        this._slots[index] = this.newSlot(index, cards);
+    }
+    /** Replaces all the slots (tests, debug). */
+    setSlots(slots: readonly (readonly T[])[]): void {
+        for (const slot of this._slots) slot.splice(0);
+        this._slots = slots.map((cards, i) => this.newSlot(i, cards));
+    }
+
+    /** The cards of slot index (see Zone), cards on top of each other. */
+    protected newSlot(index: number, cards: readonly T[] = []): ZoneArray<T> {
+        return ZoneArray.create(makeZone("slot", this, index), cards);
+    }
 }
-
-

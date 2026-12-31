@@ -622,12 +622,15 @@ export class LootCardEffect extends StackElement {
     private _card: LootCard;
     private _targets: any[];
     private _issuer: Player;
+    /** The card's zone version once played (see EffectData.itMoved). */
+    private _version: number;
 
     constructor(issuer: Player, card: LootCard, targets: any[]) {
         super();
         this._card = card;
         this._targets = targets;
         this._issuer = issuer;
+        this._version = card.zoneVersion;
     }
 
     get card(): LootCard {
@@ -639,7 +642,7 @@ export class LootCardEffect extends StackElement {
     }
 
     async onResolve(): Promise<void> {
-        await this._card.onPlay(this.issuer, this.targets)();
+        await this._card.onPlay(this.issuer, this.targets, this._version)();
     }
     override onCancel(game: Game): void {
       if (this._card.canBeDiscarded)

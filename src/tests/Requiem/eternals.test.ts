@@ -299,7 +299,7 @@ describe("Four Souls+2 Eternal Items", () => {
         player2 = setup.player2!;
         // As player 1's next turn starts, Glitch copies Flush (set once the item copied as the game started has expired).
         await playUntilTurnOf(game, player2);
-        game.shop._slots = [[game.obtainCard("b2-flush") as TreasureCard]];
+        game.shop.setSlots([[game.obtainCard("b2-flush") as TreasureCard]]);
         await playUntilTurnOf(game, player1);
         
         expect(player1.character!.slug).toBe("r-the_capricious");
@@ -326,7 +326,7 @@ describe("Four Souls+2 Eternal Items", () => {
         player2 = setup.player2!;
         const candle = game.obtainCard("fsp2-red_candle") as TreasureCard;
         await playUntilTurnOf(game, player2);
-        game.shop._slots = [[candle]];
+        game.shop.setSlots([[candle]]);
         await playUntilTurnOf(game, player1);
         const eternal = player1.inPlay[0]!;
         const copied = (eternal.tags.copiedCards as ItemCard[])[0]!;
@@ -345,7 +345,7 @@ describe("Four Souls+2 Eternal Items", () => {
         expect(game.shop.itemsInShop).toContain(candle);
 
         const breakfast = game.obtainCard("b2-breakfast") as TreasureCard;
-        game.shop._slots = [[breakfast]];
+        game.shop.setSlots([[breakfast]]);
         await game.endTurn();
         await game.resolveEntireStack();
         expect(eternal.tags.copiedCards.length).toBe(1);
@@ -368,7 +368,7 @@ describe("Four Souls+2 Eternal Items", () => {
         game.select = async (_issuer, min, _max, opts) => ({ selected: opts.slice(0, Math.max(min, 1)), remaining: opts.slice(Math.max(min, 1)) });
         // As player 1's next turn starts, Glitch copies Abaddon (set once the item copied as the game started has expired).
         await playUntilTurnOf(game, player2);
-        game.shop._slots = [[game.obtainCard("fsp2-abaddon") as TreasureCard]];
+        game.shop.setSlots([[game.obtainCard("fsp2-abaddon") as TreasureCard]]);
         await playUntilTurnOf(game, player1);
         expect(player1.character!.slug).toBe("r-the_capricious");
         const eternal = player1.inPlay[0]!;
@@ -401,7 +401,7 @@ describe("Four Souls+2 Eternal Items", () => {
         game.select = async (_issuer, min, _max, opts) => ({ selected: opts.slice(0, Math.max(min, 1)), remaining: opts.slice(Math.max(min, 1)) });
         // As player 1's next turn starts, Glitch copies Pandora's Box (set once the item copied as the game started has expired).
         await playUntilTurnOf(game, player2);
-        game.shop._slots = [[game.obtainCard("b2-pandoras_box") as TreasureCard]];
+        game.shop.setSlots([[game.obtainCard("b2-pandoras_box") as TreasureCard]]);
         await playUntilTurnOf(game, player1);
         expect(player1.character!.slug).toBe("r-the_capricious");
         const eternal = player1.inPlay[0]!;
@@ -441,13 +441,13 @@ describe("Four Souls+2 Eternal Items", () => {
         const map = game.obtainCard("b2-the_map") as TreasureCard;
         const darkBum = game.obtainCard("b2-dark_bum") as TreasureCard;
         // As the turn ends, Glitch copies The Map, whose end of turn ability must trigger.
-        game.shop._slots = [[map]];
+        game.shop.setSlots([[map]]);
         await game.endTurn();
         expect(await resolveUntilTurnOf(player2)).toContain("b2-the_map");
         expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug)).toEqual(["b2-the_map"]);
 
         // As the next turn starts, Glitch copies Dark Bum, whose start of turn ability must trigger.
-        game.shop._slots = [[darkBum]];
+        game.shop.setSlots([[darkBum]]);
         await game.endTurn();
         expect(await resolveUntilTurnOf(player1)).toContain("b2-dark_bum");
         expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug)).toEqual(["b2-dark_bum"]);
@@ -469,14 +469,14 @@ describe("Four Souls+2 Eternal Items", () => {
         const map = game.obtainCard("b2-the_map") as TreasureCard;
         const darkBum = game.obtainCard("b2-dark_bum") as TreasureCard;
         // Player 1's next turn: as it starts, Glitch copies The Map ("till end of turn").
-        game.shop._slots = [[map]];
+        game.shop.setSlots([[map]]);
         for (const next of [player2, player1]) {
             await game.endTurn();
             for (let i = 0; i < 40 && (game.currentPlayer !== next || !game.stack.isEmpty()); i++) await game.actions.resolveStack();
         }
         expect((eternal.tags.copiedCards as ItemCard[]).map((c) => c.slug)).toContain("b2-the_map");
         // As the turn ends, Glitch copies Dark Bum; The Map's "at the end of your turn" still triggers.
-        game.shop._slots = [[darkBum]];
+        game.shop.setSlots([[darkBum]]);
         await game.endTurn();
         const stacked: string[] = [];
         for (let i = 0; i < 20 && game.currentPlayer === player1; i++) {

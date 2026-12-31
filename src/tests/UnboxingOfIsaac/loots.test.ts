@@ -44,7 +44,8 @@ describe("Unboxing Loots ", () => {
         expect(game.entityHandler.getAttack(player1)).toBe(1);
         expect(player1.inPlay.length).toBe(1);
         expect(game.decks.loot.discard.length).toBe(1);
-        game.obtainCard("box-pills_3") as LootCard;
+        // Taken from the discard (put into the hand while still there, it would be in both).
+        expect(game.decks.loot.getFromDiscard(bs)).toBe(true);
         game.cardHandler.addCardToHand(player1, bs);
         game.random = () => 0.1;
         game.entityHandler.addLootPlay(player1, 1, bs);

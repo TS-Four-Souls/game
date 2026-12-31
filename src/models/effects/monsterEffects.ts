@@ -690,7 +690,7 @@ export function putAcounterAndInSlot(game: Game): AsyncEffectFunction
         // Put into discard (or a deck) while its death was finishing (e.g. "Put each other monster into discard"): it left
         // play, it is another card now; put in a slot too, it would be in two places.
         const it = data.it;
-        if (game.decks.monster.discard.includes(it) || game.decks.monster.cards.includes(it)) return false;
+        if (it.isIn("discard", game.decks.monster) || it.isIn("deck", game.decks.monster)) return false;
         const idx = data.it.cleaners.length;
         // Its dead copy leaves its slot as its death finishes, which then leaves the new one where it is.
         const slot = await game.encounters.selectValidIndexAndDraw(game, game.currentPlayer, data, false, [data.it], data.it);

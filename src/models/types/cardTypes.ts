@@ -31,6 +31,11 @@ export const END_OF_TARGETS: Readonly<{ endOfTargets: true }> = Object.freeze({ 
 /**
  * Data passed to effect functions during execution
  */
+/** A player (not imported here: cards and entities import this module). */
+function isPlayer(target: unknown): target is Player {
+    return typeof target === "object" && target !== null && "hand" in target && "inPlay" in target && "souls" in target;
+}
+
 export class EffectData {
     it: Card;
     private _issuerProvider: () => Entity;
@@ -43,9 +48,14 @@ export class EffectData {
     isPayment: boolean = false;
     /** Loot cards discarded to pay this effect, for effects that depend on them (e.g. Bomb Bum, Key Master). */
     discardedAsPayment: LootCard[] = [];
+    /** it's Card.zoneVersion when the ability was activated, played or triggered (see itMoved). */
+    itVersion: number;
+    /** The last player the ability read as a target or chose as it resolves: "that player", "they" (parseSequence). */
+    lastPlayer: Player | undefined;
 
     constructor(it: Card, issuerProvider: () => Entity, targets: any[], visualEffectBox: VisualEffectBox | undefined = undefined, dice: DiceRoll | undefined = undefined) {
         this.it = it;
+        this.itVersion = it?.zoneVersion;
         this._issuerProvider = issuerProvider;
         this._targets = targets;
         this._VisualEffectBoxes = visualEffectBox;
@@ -54,6 +64,13 @@ export class EffectData {
 
     get issuer(): Entity {
         return this._issuerProvider();
+    }
+    /**
+     * The card changed zones since the ability was activated, played or triggered: it is a new object (rules), "this"
+     * is gone. (Passed to another player's play area, souls or curses, it is the same: see Zone.)
+     */
+    get itMoved(): boolean {
+        return this.it.zoneVersion !== this.itVersion;
     }
     get visualEffectBox(): VisualEffectBox | undefined {
         return this._VisualEffectBoxes;
@@ -78,6 +95,8 @@ export class EffectData {
     withIssuer(issuerProvider: () => Entity): EffectData {
         const copy = new EffectData(this.it, issuerProvider, [...this._targets], this._VisualEffectBoxes, this._dice);
         copy._nextIndex = this._nextIndex;
+        copy.itVersion = this.itVersion;
+        copy.lastPlayer = this.lastPlayer;
         return copy;
     }
 
@@ -95,7 +114,13 @@ export class EffectData {
         if (this._nextIndex >= this._targets.length) {
             return undefined;
         }
-        return this._targets[this._nextIndex++];
+        return this.noted(this._targets[this._nextIndex++]);
+    }
+
+    /** Notes a player read or chosen (lastPlayer); returns target. */
+    private noted<T>(target: T): T {
+        if (isPlayer(target)) this.lastPlayer = target;
+        return target;
     }
 
     /** The next targets an "up to `max`" effect chose (`accept`ed ones, at most `max`), stopping where its selector
@@ -103,7 +128,7 @@ export class EffectData {
     takeUpTo<T>(max: number, accept: (target: any) => target is T): T[] {
         const taken: T[] = [];
         while (taken.length < max && this._nextIndex < this._targets.length && accept(this._targets[this._nextIndex]))
-            taken.push(this._targets[this._nextIndex++]);
+            taken.push(this.noted(this._targets[this._nextIndex++]));
         if (this._targets[this._nextIndex] === END_OF_TARGETS) this._nextIndex++;
         return taken;
     }
@@ -149,6 +174,7 @@ export class EffectData {
 
     recordSelection(selection: any[]): void {
         this._selectedOnResolve.push(...selection);
+        for (const t of selection) this.noted(t);
     }
 
     clearSelectionRecord(): void {

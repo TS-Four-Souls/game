@@ -37,6 +37,7 @@ import { type CounterType, type PendingSelectionReason, type SerializedTranslati
 import { toSerializedTranslation } from "@/utils/translation";
 import { bSoulEffectParser } from "../effects/bonusSoulEffects";
 import { TargetBuilder } from "../targetBuilder";
+import { makeZone, ZoneArray } from "../zones";
 import { CardType, MonsterCardSubtype, type GenericCardType, type MonsterCardType, type TreasureCardType } from "@/types/cardTypes";
 
 /**
@@ -49,7 +50,7 @@ export class CardHandler {
   private _game: Game;
 
   private _decks: DecksCollection;
-  private _outsideGameCards: Card[] = [];
+  private _outsideGameCards: ZoneArray<Card> = ZoneArray.create(makeZone("outside", this));
   private _bonusSouls: BsoulCard[] | undefined = undefined;
   private _cardMapping: Map<number, Card> = new Map();
   private _nextCardGlobalId: number = 0;
@@ -187,22 +188,12 @@ export class CardHandler {
    * Finds the owner of a soul or in-play item card.
    */
   getOwner(item: Card, type: "inplay" | "soul" | "any" = "any"): Player | null {
-    if(type === "inplay" || type === "any") {
-      if(item instanceof ItemCard)
-        for (const player of this.game.players) {
-          // A starting item enters play before every player has their character (a room changing it as it does).
-          if (player.inPlay.includes(item) || (player.hasCharacter && player.character === item)) {
-            return player;
-          }
-        }
-    }
-    if(type === "soul" || type === "any") {
-      for (const player of this.game.players) {
-        if (player.targetableSouls.includes(item)) {
-          return player;
-        }
-      }
-    }
+    // Who has it in play (an item, or their character) or as a soul they can lose (see Player.targetableSouls).
+    const zone = item.zone;
+    if ((type === "inplay" || type === "any") && (zone.kind === "inplay" || zone.kind === "character") && item instanceof ItemCard)
+      return zone.holder as Player;
+    if ((type === "soul" || type === "any") && zone.kind === "soul" && !item.eternal)
+      return zone.holder as Player;
     return null;
   }
 
@@ -420,11 +411,18 @@ export class CardHandler {
     card.runEnterPlayAbilities(() => this.game.currentPlayer);
   }
 
-  /** Whether a card is in play: a player's item, soul or curse, a monster in a slot, or an active room. */
+  /** Whether a card is in play: a player's item (not their character), soul or curse, a monster on top of its slot, or an active room. */
   isInPlay(card: Card): boolean {
-    return this.game.players.some(p => p.inPlay.includes(card as ItemCard) || p.souls.includes(card) || p.curses.includes(card as MonsterCard))
-      || this.game.encounters.visible.includes(card as MonsterCard)
-      || (this.game.rooms?.activeRooms.includes(card as RoomCard) ?? false);
+    const zone = card.zone;
+    switch (zone.kind) {
+      case "inplay": case "soul": case "curse": return true;
+      case "slot": {
+        if (zone.holder !== this.game.encounters && (zone.holder === undefined || zone.holder !== this.game.rooms)) return false;
+        const slot = (zone.holder as { _slots: Card[][] })._slots[zone.index!];
+        return slot !== undefined && slot[slot.length - 1] === card;
+      }
+      default: return false;
+    }
   }
 
   /**
@@ -435,7 +433,7 @@ export class CardHandler {
   discardCancelledEvent(card: Card, encounter: unknown): void {
     if(card instanceof MonsterCard && (card.isEvent || card.isCurse) && this.game.encounters.visible.includes(card)
       && encounter !== undefined && card.tags.eventEncounter === encounter
-      && !this.game.players.some(p => p.curses.includes(card)))
+      && !card.heldBy("curse"))
       this.discard(card);
   }
 
@@ -477,7 +475,7 @@ export class CardHandler {
     // A card in a deck or a discard can't have cards under it (e.g. a ? Card that copied Rusty Spoons' ability, already
     // discarded as the copy resolves): X is outside the game, under nothing; a later object of that card doesn't see it.
     const deck: Deck<Card> | undefined = isDeckType(Y.type) ? this.decks[Y.type] : undefined;
-    if (deck !== undefined && (deck.discard.includes(Y) || deck.cards.includes(Y)))
+    if (deck !== undefined && (Y.isIn("discard", deck) || Y.isIn("deck", deck)))
       return;
     if(Y.tags.underThis === undefined)
       Y.tags.underThis = [];
@@ -678,7 +676,7 @@ export class CardHandler {
       return null;
     // You can not destroy a card that is already destroyed, or dying (e.g. Punching Bag: its death is on the stack).
     for(const card of cards)
-      if(this.decks[card.type].discard.includes(card as any)
+      if(card.isIn("discard", this.decks[card.type])
         || this.game.stack.elements.some((e) => e instanceof DeathOnStack && e.receiver === card.entity))
         return null;
     // console.log("Destroying cards:", cards.map(c => c.name));
@@ -1018,7 +1016,9 @@ export class CardHandler {
   initializeBonusSouls(): void {
     if(this.decks["bsoul"]._order!.length !== 0 && this.game.gameParameters.playWithBonusSouls.value) {
       this._bonusSouls = this.decks["bsoul"]!.drawSeveral(Math.min(3, this.decks["bsoul"]._order!.length));
+      const bonusSoulZone = makeZone("bsoul", this);
       for (const soul of this._bonusSouls) {
+        soul.zoneMarker.enter(bonusSoulZone);
         soul.cleanup = bSoulEffectParser(soul, this.game);
       }
     }
@@ -1073,8 +1073,8 @@ export class CardHandler {
 
   /** A played loot card put into the loot deck, a hand, play or souls while its effect resolves: it is another card now. */
   movedSincePlayed(card: LootCard): boolean {
-    return this.game.decks.loot.cards.includes(card)
-      || this.game.players.some(p => p.hand.cards.includes(card) || p.inPlay.includes(card) || p.souls.includes(card));
+    const kind = card.zone.kind;
+    return (kind === "deck" && card.zone.holder === this.game.decks.loot) || kind === "hand" || kind === "inplay" || kind === "soul";
   }
 
   /**
@@ -1206,7 +1206,7 @@ export class CardHandler {
   }
 
   handleLootCardEffectResolution(elem: LootCardEffect): void {
-    if(this.decks["loot"].discard.includes(elem.card))
+    if(elem.card.isIn("discard", this.decks.loot))
       return;
     if(elem.card.afterEffect === "discard")
     {

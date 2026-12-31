@@ -9,6 +9,7 @@ import { toSerializedTranslation } from "@/utils/translation";
 import { PlayerStats } from "@/models/gameStats";
 import type { CardAndBox } from "../handlers/entityHandler";
 import { NamedPileHandler } from "../handlers/pileHandler";
+import { makeZone, ZoneArray } from "../zones";
 class AttackRequirement {
   readonly targets: Entity[] | "topDeck" | "any";
   readonly source: Card;
@@ -50,13 +51,13 @@ export class Player extends Entity {
   private _hand: Hand;
   
   /** @private Cards currently in play for this player (items, trinkets, etc.) */
-  private _inPlay: ItemCard[];
+  private _inPlay: ZoneArray<ItemCard>;
 
   /** The item the player started with (or got with their character), replaced along with the character (The Clicker). */
   startingItem: ItemCard | undefined;
   
   /** @private Soul cards collected by the player */
-  private _souls: Card[];
+  private _souls: ZoneArray<Card>;
   
   /** @private Number of loot cards the player can play this turn */
   private _remainingLootPlay: number;
@@ -105,7 +106,7 @@ export class Player extends Entity {
 
   private _attackedIdsThisTurn: (string | "topDeck")[] = [];
 
-  private _curses: MonsterCard[] = [];
+  private _curses: ZoneArray<MonsterCard> = ZoneArray.create(makeZone("curse", this));
 
   private _priceModifier: number = 0;
 
@@ -143,9 +144,9 @@ export class Player extends Entity {
     super(id, 0, 0);
     this._color = "#E6E420"; // Default player color
     this._team = team;
-    this._hand = new Hand();
-    this._inPlay = [];
-    this._souls = [];
+    this._hand = new Hand(this);
+    this._inPlay = ZoneArray.create(makeZone("inplay", this));
+    this._souls = ZoneArray.create(makeZone("soul", this));
     this._remainingLootPlay = 0;
     this.user = user;
     this._nameHandler = new NamedPileHandler(toSerializedTranslation("common.content", {content: id})); // Default name is the player ID
@@ -771,8 +772,12 @@ export class Player extends Entity {
     return this._character;
   }
 
+  private readonly _characterZone = makeZone("character", this);
   set character(card: CharacterCard){
+    if (this._character === card) return;
+    this._character?.zoneMarker?.leave(this._characterZone);
     this._character = card;
+    card?.zoneMarker?.enter(this._characterZone);
   }
 
   get hasCharacter(): boolean {
@@ -900,6 +905,7 @@ export class Player extends Entity {
   setHand(hand: Hand): Hand {
     const previousHand = this._hand;
     this._hand = hand;
+    hand.setOwner(this);
     return previousHand;
   }
 

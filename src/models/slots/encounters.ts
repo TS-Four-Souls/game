@@ -107,7 +107,7 @@ export class Encounters extends Slots<MonsterCard> {
      */
     private placeInSlot(index: number, card: MonsterCard): boolean {
         if (card.indomitable) {
-            this._slots.push([card]);
+            this._slots.push(this.newSlot(this._slots.length, [card]));
             this.createMonsterAtSlot(this._slots.length - 1);
             return false;
         }
@@ -418,7 +418,7 @@ export class Encounters extends Slots<MonsterCard> {
             return;
         }
         const previousCard = this._slots[index]![0]!;
-        this._slots[index] = [monsterCard];
+        this._slots[index] = this.newSlot(index, [monsterCard]);
         this.createMonsterAtSlot(index);
         this._deck.addBottomPosition(previousCard);
     }

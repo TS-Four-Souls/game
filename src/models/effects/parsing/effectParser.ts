@@ -2463,9 +2463,10 @@ function parseSequence(first: string, second: string, afterPeriod: boolean, runS
     // "Flip an eternal item you control if able, then recharge it": "it" is the target A read, read again. Every other B
     // reads on from A's targets ("…if able, then subtract 3 from a roll").
     const rereadsFirst = /^recharge it\.?$/.test(second.trim());
-    // "…, then that player dies", "…. Swap a non-eternal item you control with one they control": B names a player A
-    // read, or else the one the ability is about (a trigger's: "each time a player rolls a 4, destroy a curse. That
-    // player takes 4 damage"), when A left nothing for it to read and it chooses no target of its own.
+    // "…, then that player dies", "…. Swap a non-eternal item you control with one they control": B names the last player
+    // the ability read or chose (EffectData.lastPlayer), or else the one it is about (a trigger's: "each time a player
+    // rolls a 4, destroy a curse. That player takes 4 damage"), when A left nothing for it to read and it chooses no
+    // target of its own.
     const namesAPlayer = secondParsed.targetSelectors.length === 0 && namesAPlayerAlreadyRead(second);
     return {
         effectFunction: async (data: EffectData): Promise<boolean> => {
@@ -2474,8 +2475,7 @@ function parseSequence(first: string, second: string, afterPeriod: boolean, runS
             if (runSecond(Boolean(await firstParsed.effectFunction(data)))) {
                 if (rereadsFirst) data.readFrom(firstStart);
                 else if (namesAPlayer && data.remaining.length === 0) {
-                    const playerRead = data.targets.slice(firstStart).filter(t => t instanceof Player).pop();
-                    const named = playerRead ?? (subject instanceof DiceRoll || subject instanceof Player || subject instanceof Monster ? subject : undefined);
+                    const named = data.lastPlayer ?? (subject instanceof DiceRoll || subject instanceof Monster ? subject : undefined);
                     if (named !== undefined) data.addTarget(named);
                 }
                 await secondFunction(data);

@@ -12,6 +12,7 @@ import { type CardSetsCollection, type DecksCollection, type DeckType, type Deck
 import type { Game } from './game';
 import { isCustomSlug } from '@/shared/customCards';
 import { cardTextRegions, textRegionCount } from '@/shared/cardTextRegions';
+import { makeZone, ZoneArray, ZoneMarker, type PlayerZoneKind, type Zone, type ZoneKind } from './zones';
 
 export type EffectRange = DescriptiveVisualEffectBox[];
 export type CardEffectsRanges = EffectRange[];
@@ -37,6 +38,8 @@ class Card {
     protected _effectInterface: EffectInterface;
     protected _flippedEffectInterface: EffectInterface;
     protected _outsideGame: boolean = false;
+    /** Where the card is (see Zone): set by the zone that holds it. */
+    readonly zoneMarker = new ZoneMarker();
     protected _souls: number = 0;
     protected _charged: boolean = true;
     /** "shop": a treasure in a shop slot, in play but no player's (its "enters play" abilities applied when revealed). */
@@ -189,6 +192,24 @@ class Card {
         if(this instanceof MonsterCard && this.isCurse)
             return [];
         return this._effectInterface.activeEffectList;
+    }
+    get zone(): Zone {
+        return this.zoneMarker.zone;
+    }
+    /** Goes up each time the card changes zones (a new object, rules): see EffectData.itMoved. */
+    get zoneVersion(): number {
+        return this.zoneMarker.version;
+    }
+    /** Whether the card is in a zone of this kind, of this holder if given (a Deck, a Player, a Slots). */
+    isIn(kind: ZoneKind, holder?: object): boolean {
+        const zone = this.zoneMarker.zone;
+        return zone.kind === kind && (holder === undefined || zone.holder === holder);
+    }
+    /** The player whose hand, items, character, souls or curses the card is in (of these kinds only, if given). */
+    heldBy(...kinds: PlayerZoneKind[]): Player | undefined {
+        const zone = this.zoneMarker.zone;
+        const playerZone = zone.kind === "hand" || zone.kind === "inplay" || zone.kind === "character" || zone.kind === "soul" || zone.kind === "curse";
+        return playerZone && (kinds.length === 0 || kinds.includes(zone.kind)) ? zone.holder as Player : undefined;
     }
     get outsideGame(): boolean {
         return this._outsideGame;
@@ -905,10 +926,11 @@ class LootCard extends ItemCard {
         this._trinket = value;
     }
 
-    onPlay(issuer: Player, targets: any[] = []): (() => void | Promise<void>) {
+    /** version: the card's zone version once played (see EffectData.itMoved). */
+    onPlay(issuer: Player, targets: any[] = [], version?: number): (() => void | Promise<void>) {
         this._owner = issuer;
         // Return a resolve function that captures trinket state
-        const resolveFunction = this._effectInterface.onPlay(issuer, targets);
+        const resolveFunction = this._effectInterface.onPlay(issuer, targets, version);
         return async () => {
             return resolveFunction();
         };
@@ -1270,6 +1292,8 @@ class Deck<T extends Card> {
     _order: number[];
     _discard: number[];
     _game: Game;
+    readonly zone: Zone = makeZone("deck", this);
+    readonly discardZone: Zone = makeZone("discard", this);
 
     constructor(set: CardSet<T>, type: DeckType, order: number[], game: Game) {
         // Type of cards in the deck.
@@ -1284,7 +1308,7 @@ class Deck<T extends Card> {
         this._game = game;
 
         order.forEach((id) => {
-            const card = this._set.get(id);
+            this._set.get(id).zoneMarker.enter(this.zone);
         });
     }
 
@@ -1319,12 +1343,14 @@ class Deck<T extends Card> {
         if(index >= 0)
         {
             this._order.splice(index, 1);
+            card.zoneMarker.leave(this.zone);
         }
         else{
             const discardIndex = this._discard.indexOf(cardId);
             if(discardIndex >= 0)
             {
                 this._discard.splice(discardIndex, 1);
+                card.zoneMarker.leave(this.discardZone);
             }
             else{
                 throw new GameError("Card to remove not found in deck or discard pile.",
@@ -1398,6 +1424,7 @@ class Deck<T extends Card> {
         // console.log(`Drawing card id ${id} from deck of type ${this._type} at position from top ${positionFromTop}.`);
         const result = this._set.get(id);
         this._order.splice(posFromEnd, 1);
+        result.zoneMarker.leave(this.zone);
         // "If a deck ever runs out of cards, you immediately shuffle the appropriate discard pile and make
         // that the new deck" (rules, Decks).
         if (this._order.length === 0) this.resetDiscard();
@@ -1424,6 +1451,7 @@ class Deck<T extends Card> {
             this.resetDiscard();
         const posFromEnd = Math.max(this._order.length - positionFromTop, 0);
         this._order.splice(posFromEnd, 0, card.id);
+        card.zoneMarker.enter(this.zone);
     }
     addRandomPosition(card: T): void {
         assertCardMatchesDeck(this._type, card);
@@ -1441,6 +1469,7 @@ class Deck<T extends Card> {
         // A card is in one place only: discarding a card already in the discard doesn't copy it.
         if (this._discard.includes(card.id)) return;
         this._discard.push(card.id);
+        card.zoneMarker.enter(this.discardZone);
     }
 
     getFromDiscard(card: T): boolean {
@@ -1457,6 +1486,7 @@ class Deck<T extends Card> {
         if(index >= 0)
         {
             this._discard.splice(index, 1);
+            card.zoneMarker.leave(this.discardZone);
             return true;
         }
         return false;
@@ -1473,6 +1503,7 @@ class Deck<T extends Card> {
             );
         }
         const result = this._set.get(id);
+        result.zoneMarker.leave(this.discardZone);
         this._game.cardHandler.ensureEffectsAttached(result);
         return result;
     }
@@ -1495,6 +1526,7 @@ class Deck<T extends Card> {
 
     resetDiscard(): void {
         this.shuffleDiscard();
+        for (const id of this._discard) this._set.get(id).zoneMarker.enter(this.zone);
         this._order = this._discard.concat(this._order);
         this._discard = [];
     }
@@ -1559,11 +1591,20 @@ export type FreeLootCard = { card: LootCard; source: Card };
 
 class Hand {
     _cardPlayedThisTurn: LootCard[] = [];
-    _hand: LootCard[];
+    _hand: ZoneArray<LootCard>;
     // Cards outside the hand that can be played without using a loot play (e.g. Rusty Spoons).
     _freeCards: FreeLootCard[] = [];
-    constructor() {
-        this._hand = []
+    /** owner: whose hand it is (see Zone). */
+    constructor(owner?: object) {
+        this._hand = ZoneArray.create(makeZone("hand", owner));
+    }
+    /** These cards are now this hand's (e.g. hands passed around): each one changed zones. */
+    setCards(cards: readonly LootCard[]): void {
+        this._hand = ZoneArray.create(this._hand.zone, cards);
+    }
+    /** Whose hand it is now: its cards changed zones. */
+    setOwner(owner: object): void {
+        this._hand = ZoneArray.create(makeZone("hand", owner), this._hand);
     }
     get length(): number {
         return this._hand.length;
@@ -1605,9 +1646,7 @@ class Hand {
         this._hand.push(card);
     }
     moveCardToPos(from: number, to: number): void {
-        const card: LootCard = this._hand[from]!;
-        this._hand.splice(from, 1);
-        this._hand.splice(to, 0, card);
+        this._hand.move(from, to);
     }
     removeFromHandByPos(pos: number) : LootCard {
         const card: LootCard = this._hand[pos]!;

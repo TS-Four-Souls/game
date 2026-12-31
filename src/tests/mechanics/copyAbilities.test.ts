@@ -17,7 +17,7 @@ describe("Copy abilities", () => {
         const birthright = game.obtainCard("r-birthright") as ItemCard; // before overwriting the shop, where it may be
         game.select = async (_issuer, min, _max, opts) => ({ selected: opts.slice(0, Math.max(min, 1)), remaining: [] });
         await playUntilTurnOf(game, player2);
-        game.shop._slots = [[brimstone]];
+        game.shop.setSlots([[brimstone]]);
         await playUntilTurnOf(game, player1); // as it starts, glitch gains brimstone
         const glitch = player1.inPlay[0]!;
         expect(glitch.slug).toBe("r-glitch");

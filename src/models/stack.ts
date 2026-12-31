@@ -224,7 +224,7 @@ export class Stack {
     controllerOf(effect: EffectOnStack): Player | "game" {
         const card = effect.data.it;
         const owner = this._game.getOwner(card)
-            ?? (card instanceof MonsterCard ? this._game.players.find(p => p.curses.includes(card)) : undefined);
+            ?? card.heldBy("curse");
         if (owner)
             return owner;
         if (card instanceof MonsterCard || card instanceof RoomCard || card instanceof BsoulCard)

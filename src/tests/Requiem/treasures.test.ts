@@ -743,7 +743,7 @@ describe("Requiem Loots ", () => {
 
         it("keepers_penny - purchasing it gives 9¢, stealing it does not", async () => {
             let item = game.obtainCard("r-keepers_penny") as TreasureCard;
-            game.shop._slots = [[item]];
+            game.shop.setSlots([[item]]);
             game.gainCoins(player1, game.shop.priceAt(0, player1), ("debug"));
             game.actions.declarePurchase(player1);
             game.actions.purchase(player1, 0);
