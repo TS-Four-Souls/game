@@ -1,6 +1,5 @@
 import { expect, it } from "bun:test";
 import fs from "fs";
-import { GameStateSerializer } from "@/models/gameStateSerializer";
 import { customFuzzSet, DEFAULT_OPTIONS, playCustomSetGame, replayCustomSetGame } from "./customSetFuzz";
 import { problemSignature } from "./fuzzSignature";
 import { CARD_IDS } from "./randomCustomSet";
@@ -18,8 +17,6 @@ import { CARD_IDS } from "./randomCustomSet";
  * game's cards and problems (to replay one).
  */
 const mode = process.env.FUZZ_WORKER;
-// As on the server: the games check states against the schema themselves, every 10 steps (customSetFuzz.ts).
-if (mode !== undefined) GameStateSerializer.validateRate = 0;
 
 function seeds(): number[] {
     const spec = process.env.FUZZ_SEEDS ?? "";

@@ -215,7 +215,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
             // What the server sends each player must build and serialize (a throw there stops every update).
             // Over, the game is no longer sent (a game over broadcast is): detailedStateJSON refuses it.
             // Each player's state is built (it must not throw), and every 10 steps checked against the API's schema (the
-            // costly part: the server doesn't, see GameStateSerializer.validate).
+            // costly part: the server doesn't check it, see GameStateSerializer).
             if ((options.serializeEach || step % 10 === 0) && !game.isGameOver)
                 for (const p of game.players) {
                     try {
@@ -306,7 +306,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
 /**
  * What the state sent has that its schema doesn't keep (zod leaves it out), paths with indices as N: a field ("extra"),
  * or an object that isn't plain data ("object", e.g. a card or a player: the server sends the state as built, see
- * GameStateSerializer.validate).
+ * GameStateSerializer).
  */
 export function beyondSchema(state: unknown, kept: unknown, path = "", out = new Set<string>()): Set<string> {
     if (state === null || typeof state !== "object") return out;
