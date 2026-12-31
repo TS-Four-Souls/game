@@ -30,8 +30,11 @@ function option(name: string, fallback: string): string {
 const GAMES = option("games", "") === "" ? undefined : Number(option("games", ""));
 const HOURS = Number(option("hours", "15"));
 const JOBS = Number(option("jobs", String(Math.max(1, Math.min(16, os.cpus().length, Math.floor(os.totalmem() / 600e6))))));
-/** Games a worker plays before it is started again: few enough to end soon after the time is up, and to keep its memory low. */
-const BATCH = 20;
+/**
+ * Games a worker plays before it is started again: few enough to end soon after the time is up, and to keep its memory low
+ * (60 games: under a minute, 400 MB at most); enough that starting it (reading the cards) is a small part of its time.
+ */
+const BATCH = 60;
 const DIR = option("dir", path.join(os.homedir(), ".fos-fuzz"));
 const SHRINKS = Number(option("shrink", "6"));
 const SLOW_MS = Number(option("slow", "30000"));

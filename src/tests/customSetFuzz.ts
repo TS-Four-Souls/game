@@ -13,7 +13,7 @@ import { strictEnglish } from "@/utils/englishMessages";
 import * as helper from "@/utils/gameRequestHelpers";
 import { loadGameFromLogs } from "@/utils/loadGameFromLogs";
 import { jsonLosses, throughJson } from "./loadGame/jsonLoss";
-import { idle, sendRandomRequest } from "./loadGame/simulationHelpers";
+import { sendRandomRequest } from "./loadGame/simulationHelpers";
 import { CARD_IDS, randomCustomSet } from "./randomCustomSet";
 import { random } from "./randomAbilities";
 import {
@@ -22,6 +22,12 @@ import {
 } from "./regressions/fuzzChecks";
 import { allZones } from "./regressions/zones";
 import { randomSelect, randomSelectMultiple, setupTestGame } from "./testHelpers";
+
+/**
+ * Lets what a request left running go on (simulationHelpers' idle, with setImmediate: the engine waits with it, see
+ * Game.waitUntilSettled, and a timer of 0 ms takes 1 ms in Bun, which made most of a replay's time).
+ */
+const idle = async () => { for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
 /**
  * Games with a random custom set (randomCustomSet.ts), for the custom set bot games (customSetBotGames.test.ts,
@@ -214,14 +220,15 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
             found.push(...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`));
             // What the server sends each player must build and serialize (a throw there stops every update).
             // Over, the game is no longer sent (a game over broadcast is): detailedStateJSON refuses it.
-            // Each player's state is built (it must not throw), and every 10 steps checked against the API's schema (the
-            // costly part: the server doesn't check it, see GameStateSerializer).
+            // Each player's state is built (it must not throw), and every 10 steps one player's, in turn, serialized and
+            // checked against the API's schema (the costly part, most of a game's time for every player: the server doesn't
+            // check it, see GameStateSerializer).
             if ((options.serializeEach || step % 10 === 0) && !game.isGameOver)
-                for (const p of game.players) {
+                for (const [n, p] of game.players.entries()) {
                     try {
                         const state = game.detailedStateJSON(p);
-                        JSON.stringify(state);
-                        if (step % 10 === 0) {
+                        if (step % 10 === 0 && (step / 10) % game.players.length === n) {
+                            JSON.stringify(state);
                             const checked = detailedStateSchema.safeParse(state);
                             if (!checked.success)
                                 found.push(`SCHEMA for ${p.id}: ${checked.error.issues.slice(0, 3).map(i => `${i.path.join(".")} ${i.code}`).join("; ")}`);

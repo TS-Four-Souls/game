@@ -898,8 +898,8 @@ night's (state in `~/.fos-fuzz/state.json`), played in parallel by `src/tests/fu
 reported and the worker goes on after it), problems grouped by `fuzzSignature.ts` (no card text, ids, numbers or line
 numbers), known false positives in `scripts/fuzzKnown.json`, and each new signature shrunk: the set's cards are left out
 one by one while one of 4 games of the smaller set still shows it. It plays for `--hours` (15 by default, the last 45 min
-for shrinking) on 16 workers, about 3.9 games a second here. Each game checks every player's state at each step (it
-must build) and against the API's schema every 10 steps, with nothing beyond it (no extra field, only plain data: the
+for shrinking) on 16 workers (60 games a worker), about 6.6 games a second here. Each game checks every player's state at
+each step (it must build) and one player's, in turn, against the API's schema every 10 steps, with nothing beyond it (no extra field, only plain data: the
 server sends the state as built and no longer checks it: 42 360 games of a 3 h run never found a mismatch);
 every 5th set also plays a game as the server does, loaded from its log now and then and with requests rolled back (0.5% of requests, at most 4 a game, 40 steps apart, and always its last one)
 (`replayCustomSetGame`, problems prefixed `REPLAY`; such a problem isn't shrunk). The report (`~/.fos-fuzz/latest.md`) has one entry per
