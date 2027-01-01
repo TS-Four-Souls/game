@@ -1216,6 +1216,23 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(second.isCopyOfAnotherCard).toBe(false); // its own ability again
     });
 
+    it("four items with \"Each character is named isaac, and each item has \" ↷ : … rerolls it\" and eternal and loses all other abilities.\": one destroyed, the others make each other D6s one at a time (they overflowed the call stack)", async () => {
+        const isaac = "Each character is named isaac, and each item has \" ↷ : Choose a dice roll. Its controller rerolls it\" and eternal and loses all other abilities.";
+        const ids = ["a", "b", "c", "d"];
+        const card = (id: string) => ({ id, type: "treasure", subtype: "ptreasure", effectOutcome: [isaac], boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1 }) as unknown as CustomCard;
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: ids.map(id => customCardToEngineJson("isaac4", card(id))) });
+        await game.resolveEntireStack();
+        const items = ids.map(id => game.obtainCard(`custom-isaac4-${id}`) as ItemCard);
+        items.forEach((item, i) => game.cardHandler.addInPlay(i % 2 === 0 ? player1 : player2, item));
+        expect(items.filter(i => !i.isCopyOfAnotherCard)).toHaveLength(1); // the first: it made the others D6s
+        expect(() => game.cardHandler.destroyCardsOrSouls([items[0]!])).not.toThrow();
+        const left = items.slice(1);
+        expect(left.filter(i => !i.isCopyOfAnotherCard)).toHaveLength(1); // one of the others is itself again, and makes the rest D6s
+        await game.endTurn();
+        await game.resolveEntireStack();
+        expect(left.filter(i => !i.isCopyOfAnotherCard)).toHaveLength(1);
+    });
+
     it("a player killed during setup (an eternal's \"When this enters play, … deal 2 damage to the player to your left.\") is alive as the first turn starts", async () => {
         const { game } = await gameWithEternal(["When this enters play, this levels up, then deal 2 damage to the player to your left."]);
         await game.resolveEntireStack();

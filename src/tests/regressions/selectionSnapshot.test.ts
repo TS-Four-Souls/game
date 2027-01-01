@@ -14,8 +14,9 @@ describe("a selection of every option", () => {
         game.select = Game.prototype.select.bind(game); // the game's own selection, not the tests' answers
         for (const card of [...player1.hand.cards]) game.cardHandler.discard(card);
         for (let i = 0; i < 3; i++) game.cardHandler.addCardToHand(player1, game.decks.loot.draw() as LootCard);
-        for (const soul of game.decks.monster.cards.filter(c => { const s = c.json.rewards?.soul; return typeof s === "number" && s > 0; }).slice(0, 3))
+        for (const soul of game.decks.monster.cards.filter(c => c.soul > 0).slice(0, 3))
             game.cardHandler.addSoul(player1, soul);
+        expect(player1.souls.length).toBe(3);
         expect(player1.hand.length).toBe(3);
 
         await discardLootAndLoseCoinsBasedOnSoulsEffect(game)(new EffectData(player1.character, () => player1, []));

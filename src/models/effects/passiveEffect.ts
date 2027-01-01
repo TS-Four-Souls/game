@@ -1178,6 +1178,28 @@ function activeIsaacEffects(game: Game): Set<() => void> {
     return set;
 }
 
+/**
+ * Makes one of those effects' D6s (again), one at a time. Making an item a D6 ends its own abilities: one saying it too
+ * gives back the abilities of the items it made D6s, and those saying it want their D6s again. What is wanted meanwhile
+ * is made after it, for a few rounds: cards saying it make each other D6s, which could go on forever (four of them
+ * overflowed the call stack).
+ */
+const isaacWanted = new WeakMap<Game, Set<() => void>>();
+function makeIsaacD6s(game: Game, make: () => void): void {
+    const wanted = isaacWanted.get(game);
+    if (wanted !== undefined) { wanted.add(make); return; }
+    const asked = new Set<() => void>();
+    isaacWanted.set(game, asked);
+    try {
+        make();
+        for (let round = 0; round < 8 && asked.size > 0; round++) {
+            const now = [...asked];
+            asked.clear();
+            for (const other of now) other();
+        }
+    } finally { isaacWanted.delete(game); }
+}
+
 export function isaacEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         // A change of control isn't leaving play (rules): the D6s it made stay D6s. Undoing them meanwhile would give
@@ -1227,17 +1249,23 @@ export function isaacEffect(game: Game): SyncEffectFunction {
             restores.push(entry);
         };
 
-        for (const player of game.players) {
+        for (const player of game.players)
             player.changeName(toSerializedTranslation( "common.content", { content: "Isaac" }), data.it);
-            for(const item of player.inPlay)
-            {
-                if (!affected(item)) continue;
-                // Unsubscribe the item's own abilities, like loseAllAbilities does. It may stay a copy (e.g. Modeling Clay) under the D6.
-                item.unsubscribeOwnAbilities(); // a loss of all abilities (Cow on a Trash Farm) goes on
-                transform(item);
-                item.resubscribe(() => player);
-            }
-        }
+        // Made now, or after the D6s being made (see makeIsaacD6s), if this is still in play then.
+        let ended = false;
+        makeIsaacD6s(game, () => {
+            if (ended) return;
+            for (const player of game.players)
+                for(const item of [...player.inPlay])
+                {
+                    if (!player.inPlay.includes(item) || !affected(item)) continue;
+                    if (restores.some(entry => entry.item === item && !entry.done)) continue;
+                    // Unsubscribe the item's own abilities, like loseAllAbilities does. It may stay a copy (e.g. Modeling Clay) under the D6.
+                    item.unsubscribeOwnAbilities(); // a loss of all abilities (Cow on a Trash Farm) goes on
+                    transform(item);
+                    item.resubscribe(() => player);
+                }
+        });
 
         // Entering items are subscribed by addInPlay right after this event.
         offAddInPlay = game.emitter.on("on:enter:play", ({ card }) => {
@@ -1246,7 +1274,8 @@ export function isaacEffect(game: Game): SyncEffectFunction {
         });
         // A copy the item was before the D6 ending also ends the D6 made on top of it (Is You's gained abilities ending
         // as its controller's turn starts): it becomes a D6 again.
-        const reapply = (): void => {
+        const reapplyNow = (): void => {
+            if (ended) return;
             for (const player of game.players)
                 for (const item of [...player.inPlay]) {
                     if (!player.inPlay.includes(item)) continue;
@@ -1256,6 +1285,7 @@ export function isaacEffect(game: Game): SyncEffectFunction {
                     item.resubscribe(() => player);
                 }
         };
+        const reapply = (): void => makeIsaacD6s(game, reapplyNow);
         let offTurnStart: (() => void) | null = game.emitter.on("on:turn:start", reapply);
         activeIsaacEffects(game).add(reapply);
 
@@ -1275,6 +1305,7 @@ export function isaacEffect(game: Game): SyncEffectFunction {
                 };
                 return;
             }
+            ended = true;
             for (const player of game.players)
                 player.removeName(data.it);
             offAddInPlay?.();
