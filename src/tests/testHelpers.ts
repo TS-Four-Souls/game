@@ -465,7 +465,7 @@ export function mockGameSelections(game: Game): void {
         player: Player;
         min: number;
         max: number;
-        options: any[];
+        options: readonly any[];
         asMany?: boolean;
     }[]): Promise<{ playerId: string; selected: any[]; remaining: any[] }[]> => {
         return selections.map(sel => ({

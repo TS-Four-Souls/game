@@ -1683,7 +1683,7 @@ class Hand {
     get length(): number {
         return this._hand.length;
     }
-    get cards(): LootCard[] {
+    get cards(): readonly LootCard[] {
         return this._hand;
     }
     get freeCards(): FreeLootCard[] {

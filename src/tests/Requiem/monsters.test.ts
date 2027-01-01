@@ -287,7 +287,7 @@ describe("Requiem Monsters ", () => {
         player: Player;
         min: number;
         max: number;
-        options: any[];
+        options: readonly any[];
         asMany?: boolean;
             }>) => {
                 return selections.map(sel => ({

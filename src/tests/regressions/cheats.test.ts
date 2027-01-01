@@ -76,7 +76,7 @@ describe("A starting item that became a soul", () => {
         const { game, player1 } = await setupTestGame({ characters: ["b2-isaac", "b2-cain"], playerCount: 2 });
         const item = player1.startingItem!;
         game.cardHandler.removeInPlay(player1, item);
-        if (player1.inPlay.includes(item)) player1.inPlay.splice(player1.inPlay.indexOf(item), 1);
+        player1.removeInPlay(item);
         item.soul = 1; // as when it has The Bone's abilities ("... this becomes a soul")
         game.cardHandler.addSoul(player1, item);
         expect(player1.souls).toContain(item);

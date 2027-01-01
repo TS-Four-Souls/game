@@ -689,7 +689,7 @@ describe("Loot Card", () => {
         const item1 = game.shop.obtainCard("b2-blank_card") as ItemCard;
         const item2 = game.shop.obtainCard("b2-crystal_ball") as ItemCard;
         const item3 = game.shop.obtainCard("b2-the_shovel") as ItemCard;
-        player2.inPlay.push(item1, item2, item3);
+        for (const item of [item1, item2, item3]) player2.addInPlay(item);
         item1.charged = false;
         item2.charged = false;
         item3.charged = false;
@@ -711,8 +711,8 @@ describe("Loot Card", () => {
         // Give both players items and tap them
         const player1Item = game.shop.obtainCard("b2-blank_card") as ItemCard;
         const player2Item = game.shop.obtainCard("b2-the_shovel") as ItemCard;
-        player1.inPlay.push(player1Item);
-        player2.inPlay.push(player2Item);
+        player1.addInPlay(player1Item);
+        player2.addInPlay(player2Item);
         player1Item.charged = false;
         player2Item.charged = false;
 
@@ -993,7 +993,7 @@ describe("Loot Card", () => {
 
         // Stub select to choose all three tops
         const originalSelect = game.select;
-        game.select = async (_issuer, _min, _max, opts) => ({ selected: opts, remaining: [] });
+        game.select = async (_issuer, _min, _max, opts) => ({ selected: [...opts], remaining: [] });
 
         const initialHand = player1.hand.cards.length;
 
@@ -1180,11 +1180,11 @@ describe("Loot Card", () => {
 
         // Give player1 an item to destroy
         const itemToDestroy = game.shop.obtainCard("b2-blank_card") as ItemCard;
-        player1.inPlay.push(itemToDestroy);
+        player1.addInPlay(itemToDestroy);
 
         // Give player2 an item to steal
         const itemToSteal = game.shop.obtainCard("b2-the_shovel") as ItemCard;
-        player2.inPlay.push(itemToSteal);
+        player2.addInPlay(itemToSteal);
 
         const originalSelect = game.select;
         
@@ -1215,7 +1215,7 @@ describe("Loot Card", () => {
 
         // Give player1 an item to destroy
         const itemToDestroy = game.shop.obtainCard("b2-blank_card") as ItemCard;
-        player1.inPlay.push(itemToDestroy);
+        player1.addInPlay(itemToDestroy);
 
         // Get item from shop
         const shopItem = game.shop.itemsInShop[0] as ItemCard;

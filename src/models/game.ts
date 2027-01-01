@@ -376,7 +376,7 @@ export class Game {
       player: Player,
       min: number,
       max: number,
-      Options: T[],
+      Options: readonly T[],
       description: SerializedTranslation,
       reason: PendingSelectionReason,
       skippable: boolean = true,
@@ -408,7 +408,7 @@ export class Game {
       player: Player;
       min: number;
       max: number;
-      options: T[];
+      options: readonly T[];
       description: SerializedTranslation;
       reason: PendingSelectionReason;
       skippable?: boolean;

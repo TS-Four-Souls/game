@@ -60,7 +60,7 @@ describe("Four Souls+2 Eternal Items", () => {
             player: Player;
             min: number;
             max: number;
-            options: any[];
+            options: readonly any[];
             asMany?: boolean;
         }[]): Promise<{ playerId: string; selected: any[]; remaining: any[] }[]> => {
             selections.forEach(sel => {

@@ -719,7 +719,7 @@ export class Player extends Entity {
     return this._hand;
   }
 
-  get souls(): Card[]{
+  get souls(): readonly Card[]{
     return this._souls;
   }
 
@@ -788,7 +788,7 @@ export class Player extends Entity {
     return this.character;
   }
  
-  get curses(): MonsterCard[] {
+  get curses(): readonly MonsterCard[] {
     return this._curses;
   }
 
@@ -826,7 +826,7 @@ export class Player extends Entity {
    * Adds a card to the player's in-play area.
    * @param card - The card to add to play
    */
-  addInPlay(card: ItemCard): void {
+  addInPlay(card: ItemCard, first: boolean = false): void {
     if(card instanceof CharacterCard)
     {
       // if(this.character !== undefined)
@@ -839,6 +839,8 @@ export class Player extends Entity {
     //   idx = idx < 0 ? this._inPlay.length : idx;
     //   this._inPlay.splice(idx ,0, card);
     // }
+    else if (first)
+      this._inPlay.unshift(card); // a starting item
     else
       this._inPlay.push(card);
   }
@@ -847,7 +849,7 @@ export class Player extends Entity {
    * Gets all cards currently in the player's play area.
    * @returns Array of cards in play
    */
-  get inPlay(): ItemCard[] {
+  get inPlay(): readonly ItemCard[] {
     return this._inPlay;
   }
   
@@ -878,7 +880,7 @@ export class Player extends Entity {
     if (card.type !== "loot") {
       throw new GameError("Card at index is not a loot card", toSerializedTranslation("error.cardAtIndexNotLootCard"));
     }
-    this._hand.cards.splice(index, 1);
+    this._hand.removeFromHandByPos(index);
     this._remainingLootPlay -= 1;
     this._inPlay.push(card);
     return card;
@@ -926,7 +928,7 @@ export class Player extends Entity {
     for (let i = 0; i < this._hand.cards.length; i++) {
       const card = this._hand.cards[i];
       if (card === target) {
-        this._hand.cards.splice(i, 1);
+        this._hand.removeFromHandByPos(i);
         return true;
       }
     }

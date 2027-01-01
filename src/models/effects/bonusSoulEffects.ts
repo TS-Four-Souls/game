@@ -121,7 +121,7 @@ function soulOfGuppyEffect(game: Game, card: Card): OffEffectFunction {
     offEffect = game.emitter.on("on:enter:play:after", (eventData: OnEnterPlayAfterData) => {
         const { eventIssuer, card: item } = eventData;
         // A guppy character counts too (a custom card can be one): it is in play, and isn't in inPlay.
-        const cards: Card[] = eventIssuer.hasCharacter ? [eventIssuer.character, ...eventIssuer.inPlay] : eventIssuer.inPlay;
+        const cards: readonly Card[] = eventIssuer.hasCharacter ? [eventIssuer.character, ...eventIssuer.inPlay] : eventIssuer.inPlay;
         if (cards.filter((c: Card) => c instanceof ItemCard && c.isGuppy()).length < 2)
             return;
         grantOnce(game, eventIssuer, card, cleanup);

@@ -162,7 +162,7 @@ export const selectRollAddOrSubtract = (game: Game, x: number): TargetsSelector[
 ];
 export const selectLootInYourHand = (game: Game, min: number = 1, max: number = min, selectionOnResolve: boolean = false): TargetsSelector[] =>
     selectionOnResolve ? noTargets :
-        [createSelector(toSerializedTranslation("selector.lootCardInHand"), (issuer: Player) => issuer.hand.cards, min, max)];
+        [createSelector(toSerializedTranslation("selector.lootCardInHand"), (issuer: Player) => [...issuer.hand.cards], min, max)];
 export const selectUsableAbilityStackElement = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.itemAbility"), stackElementSelector((element) => element instanceof EffectOnStack && element.data.it instanceof ItemCard && (element.type === "active" || element.type === "paid"), game), min, max)];
 export const selectStackElementOrLoot = (game: Game, min: number = 1, max: number = min, accepetPaidEffect: boolean = true): TargetsSelector[] =>

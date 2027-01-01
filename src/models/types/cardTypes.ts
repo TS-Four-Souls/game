@@ -194,7 +194,7 @@ export class EffectData {
         player: Player,
         min: number,
         max: number,
-        options: T[],
+        options: readonly T[],
         description: SerializedTranslation,
         reason: PendingSelectionReason,
         skippable: boolean = true,
@@ -214,7 +214,7 @@ export class EffectData {
             player: Player;
             min: number;
             max: number;
-            options: T[];
+            options: readonly T[];
             reason: PendingSelectionReason;
             description: SerializedTranslation;
             canUseOnBoardSelection: boolean;

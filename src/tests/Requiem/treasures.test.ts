@@ -69,7 +69,7 @@ describe("Requiem Loots ", () => {
         const setup = await setupTestGame({ characters: ["b2-isaac", "b2-samson"], monsters: ["b2-fly", "b2-fatty"] });
         const { game, player1 } = setup;
         const d6 = player1.inPlay[0]!;
-        player1.inPlay.splice(0, 1); // the starting item is gone (e.g. given away)
+        player1.removeInPlayByIndex(0); // the starting item is gone (e.g. given away)
         const idolCard = game.obtainCard("rwz-golden_idol") as MonsterCard;
         const idol = game.cardHandler.turnMonsterIntoItem(player1, idolCard, idolCard.effectOutcomes.slice(1));
         const clicker = game.obtainCard("r-the_clicker") as ItemCard;
@@ -1647,11 +1647,11 @@ describe("Requiem Loots ", () => {
             game.cardHandler.addInPlay(player2, item);
             item.deactivate();
         }
-        expect(player2.inPlay.splice(2).every(card => !card.charged)).toBe(true);
+        expect(player2.inPlay.slice(2).every(card => !card.charged)).toBe(true);
 
         await game.activateItem(player1, item, [player2], 0);
         await game.actions.resolveStack();
-        expect(player2.inPlay.splice(2).every(card => card.charged)).toBe(true);
+        expect(player2.inPlay.slice(2).every(card => card.charged)).toBe(true);
     });
 
     it("alabaster_box", async () => {

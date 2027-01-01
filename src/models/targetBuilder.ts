@@ -456,7 +456,7 @@ export class TargetBuilder {
      * @param possibleTargets The array of possible targets from the selector
      * @returns The matched target object, or undefined if not found
      */
-    static resolveIdentifier(identifier: SelectionItem, possibleTargets: any[]): any {
+    static resolveIdentifier(identifier: SelectionItem, possibleTargets: readonly any[]): any {
         if (possibleTargets.length === 0) 
             throw new GameError("No possible targets available.", toSerializedTranslation("error.noPossibleTargets"));
         switch(identifier.type) {

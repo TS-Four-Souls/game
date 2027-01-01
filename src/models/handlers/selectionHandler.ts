@@ -67,7 +67,7 @@ export class SelectionHandler {
       player: Player,
       min: number,
       max: number,
-      Options: T[],
+      given: readonly T[],
       description: SerializedTranslation,
       reason: PendingSelectionReason,
       skippable: boolean = true,
@@ -77,6 +77,9 @@ export class SelectionHandler {
       throw new GameError(`Invalid selection bounds: min (${min}) must be between 0 and max (${max}).`,
         toSerializedTranslation("error.invalidSelectionBounds", { min: min, max: max })); 
     }
+    // The options as they are now, not the array given: it may change meanwhile (a player's hand, as the cards chosen
+    // are discarded one after the other).
+    const Options = [...given];
 
     if ((min === max && Options.length === max && skippable) || Options.length < min) {
       return {
@@ -165,7 +168,7 @@ export class SelectionHandler {
       player: Player;
       min: number;
       max: number;
-      options: T[];
+      options: readonly T[];
       description: SerializedTranslation;
       reason: PendingSelectionReason;
       skippable?: boolean;
@@ -176,6 +179,7 @@ export class SelectionHandler {
     this.game.commitDeferredHistoryEntries();
     // In multiplayer mode: create promises for all players
     const promises = selections.map(async (sel) => {
+      const options = [...sel.options]; // as they are now (see select)
       return new Promise<{
         playerId: string;
         selected: T[];
@@ -185,7 +189,7 @@ export class SelectionHandler {
         const requestId = this.nextId;
         this._pendingMultipleSelections.set(requestId, {
           playerId: sel.player.id,
-          options: sel.options,
+          options,
           min: sel.min,
           max: sel.max,
           description: sel.description,
@@ -193,7 +197,7 @@ export class SelectionHandler {
           requestId,
           canUseOnBoardSelection: sel.canUseOnBoardSelection,
           resolve: (selection: any[]) => {
-            const remaining = sel.options.filter(
+            const remaining = options.filter(
               (opt) => !selection.includes(opt)
             );
             resolve({

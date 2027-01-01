@@ -123,7 +123,7 @@ export class CardHandler {
    * The promises must be awaited, but the caller may do other things first (e.g. let the issuer choose while the others look at the cards).
    */
   reveal(
-    cards: Card[],
+    cards: readonly Card[],
     reason: PendingSelectionReason,
     players: Player[] = this.game.players,
     description: SerializedTranslation = toSerializedTranslation("pending.cardsRevealed"),
@@ -1560,7 +1560,7 @@ export class CardHandler {
     this.setCharacter(player, this.copyCard(newCharacter) as CharacterCard);
     if(oldStartingItem !== undefined && player.inPlay.includes(oldStartingItem))
     {
-      player.inPlay.splice(player.inPlay.indexOf(oldStartingItem), 1);
+      player.removeInPlay(oldStartingItem);
       oldStartingItem.cleanup();
       // It goes outside the game, like starting items not in play (rules, Outside the Game). Starting items are
       // copies made at setup (canBeDiscarded is false), so that flag must not decide it: the item would vanish.
@@ -1582,7 +1582,7 @@ export class CardHandler {
     }
     else{
       newStartingItem.onAddInPlay(() => player);
-      player.inPlay.unshift(newStartingItem);
+      player.addInPlay(newStartingItem, true);
       player.startingItem = newStartingItem;
     }
   }
