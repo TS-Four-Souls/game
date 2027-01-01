@@ -363,15 +363,23 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
  * GameStateSerializer).
  */
 export function beyondSchema(state: unknown, kept: unknown, path = "", out = new Set<string>()): Set<string> {
-    if (state === null || typeof state !== "object") return out;
-    const proto = Object.getPrototypeOf(state);
-    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) { out.add(`object ${path} (${proto?.constructor?.name})`); return out; }
-    for (const [k, v] of Object.entries(state)) {
-        if (v === undefined) continue;
-        const at = `${path}.${/^\d+$/.test(k) ? "N" : k}`;
-        if (kept === null || typeof kept !== "object" || !(k in kept)) out.add(`extra ${at}`);
-        else beyondSchema(v, (kept as Record<string, unknown>)[k], at, out);
-    }
+    // The keys down to where the walk is; their path is only written for what is reported (most states have nothing).
+    const keys: string[] = [];
+    const at = () => path + keys.map(k => `.${/^\d+$/.test(k) ? "N" : k}`).join("");
+    const walk = (state: unknown, kept: unknown): void => {
+        if (state === null || typeof state !== "object") return;
+        const proto = Object.getPrototypeOf(state);
+        if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) { out.add(`object ${at()} (${proto?.constructor?.name})`); return; }
+        for (const k of Object.keys(state)) {
+            const v = (state as Record<string, unknown>)[k];
+            if (v === undefined) continue;
+            keys.push(k);
+            if (kept === null || typeof kept !== "object" || !(k in kept)) out.add(`extra ${at()}`);
+            else walk(v, (kept as Record<string, unknown>)[k]);
+            keys.pop();
+        }
+    };
+    walk(state, kept);
     return out;
 }
 

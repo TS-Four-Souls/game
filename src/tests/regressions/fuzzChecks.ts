@@ -71,9 +71,10 @@ export function findPaths(root: unknown, target: unknown, maxPaths = 3): string[
 /** Checks that hold whenever nothing is pending (empty stack, no selection, no callback). */
 export function quiescentChecks(game: Game, initialCards: Set<Card>): string[] {
     // A dying monster may briefly be in its old slot and a new one (e.g. Ballos): only check once nothing is pending.
-    const out: string[] = duplicates(game).map(d => `DUPLICATE ${d}`);
+    const zones = allZones(game);
+    const out: string[] = duplicates(game, zones).map(d => `DUPLICATE ${d}`);
     const now = new Set<Card>();
-    for (const [, c] of allZones(game))
+    for (const [, c] of zones)
         for (let x: Card | undefined = c; x !== undefined && !now.has(x); x = x.standsFor) now.add(x); // a stand-in holds the card it stands for
     const missing = [...initialCards].filter(c => !now.has(c));
     if (missing.length > 0) out.push(`LOST cards: ${missing.map(c => `${c.slug}#${c.globalId} at ${findPaths(game, c).join(" / ") || "nowhere"}`).join(", ")}`);
@@ -128,11 +129,12 @@ export function alwaysChecks(game: Game): string[] {
     for (const m of game.encounters.monsters)
         if (m.currentHealthPoints < 0 || m.currentHealthPoints > Math.max(m.healthPoints, 0))
             out.push(`HP out of range monster ${m.card.slug}: ${m.currentHealthPoints}/${m.healthPoints}`);
-    for (const [zone, c] of allZones(game)) {
+    const zones = allZones(game);
+    for (const [zone, c] of zones) {
         const n = c.counters?.value("normal");
         if (typeof n === "number" && n < 0) out.push(`NEGATIVE counters ${c.slug} in ${zone}: ${n}`);
     }
-    out.push(...zoneMarkerProblems(game));
+    out.push(...zoneMarkerProblems(game, zones));
     out.push(...zoneConflicts.splice(0)); // a card put into a zone while still in another (see ZoneMarker.enter)
     return out;
 }
