@@ -2284,7 +2284,12 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
                 });
             game.gainCoins(data.issuer as Player, 15, data.it);
             targetCard.removeEffectTextNumber(newEffectNumber);
-            cleanTarget();
+            // The change didn't happen (becomesCopyOf put the card back as it was): its old text, and its abilities,
+            // taken off above, again if it is in play (a loot being played has them as it resolves).
+            targetCard.effectOutcomes = oldOutcomes;
+            const owner = game.getOwner(targetCard, "inplay");
+            if (owner !== null)
+                targetCard.resubscribe(() => owner);
             return true;
         }
         // A loot being played isn't in play: its abilities are subscribed as it enters play (a trinket), with the new
@@ -2729,11 +2734,18 @@ export function getAttackRollEffect(dice: DiceRoll, game: Game): SyncEffectFunct
     return effects;
 }
 
+/** "That player" of a roll's result: the player chosen before the roll. A cost's targets come first ("Destroy a soul
+ *  you control: Choose another player. Roll- That player gains ¢ equal to the result."): the soul isn't that player. */
+function rollReceiver(data: EffectData): Player | undefined {
+    const players = data.remaining.filter((t): t is Player => t instanceof Player);
+    return players[players.length - 1];
+}
+
 export function targetGetCoinRollEffect(game: Game, half: boolean = false): SyncEffectFunction[] {
     const effects: SyncEffectFunction[] = [];
     for (let i = 0; i < 6; i++) {
         effects.push((data: EffectData) => {
-            const target = data.next as Player;
+            const target = rollReceiver(data);
             if(!target) throw new GameError("No target for targetGetCoinRollEffect", toSerializedTranslation("error.behaviorError", { error: "No target for targetGetCoinRollEffect"}));
             game.gainCoins(target, half ? Math.floor((i + 1) / 2) : i + 1, data.it);
             return true;
@@ -2773,7 +2785,7 @@ export function targetGetLootRollEffect(game: Game, half: boolean = false): Sync
     const effects: SyncEffectFunction[] = [];
     for (let i = 0; i < 6; i++) {
         effects.push((data: EffectData) => {
-            const target = data.next as Player;
+            const target = rollReceiver(data);
             if(!target) throw new GameError("No target for targetGetCoinRollEffect", toSerializedTranslation("error.behaviorError", { error: "No target for targetGetCoinRollEffect"}));
             game.loot(target, half ? Math.floor((i + 1) / 2) : i + 1);
             return true;
@@ -2786,7 +2798,7 @@ export function targetGetTreasureRollEffect(game: Game, half: boolean = false): 
     const effects: SyncEffectFunction[] = [];
     for (let i = 0; i < 6; i++) {
         effects.push((data: EffectData) => {
-            const target = data.next as Player;
+            const target = rollReceiver(data);
             if(!target) throw new GameError("No target for targetGetCoinRollEffect", toSerializedTranslation("error.behaviorError", { error: "No target for targetGetCoinRollEffect"}));
             game.gainTreasure(target, half ? Math.floor((i + 1) / 2) : i + 1);
             return true;

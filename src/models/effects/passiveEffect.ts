@@ -886,7 +886,9 @@ export function permanentStatModifierEffect(
         const target = chosenEntityOrIssuer(data);
         // A monster that left its slot before this resolved ("Each time this kills a player, … This gains +1 [atk]", on the
         // stack as it is put into discard): it gains nothing, as its cleaners already ran and none would undo the gain.
-        if (target instanceof Monster && target === data.it.entity && !game.monsters.includes(target))
+        // By its card: put in the monster deck meanwhile ("When this dies, repeat 3 times: This gains +3 [atk]. … put this
+        // in the monster deck …"), the card no longer names that monster as its entity.
+        if (target instanceof Monster && (target === data.it.entity || target.card === data.it) && !game.monsters.includes(target))
             return false;
         for (const adder of adders)
             adder(target, amount, data.it);
@@ -3056,8 +3058,9 @@ export function putCounterInsteadOfDestructionEffect(game: Game): SyncEffectFunc
         // Listen for the next destroy event on this card
         offDestroy = game.emitter.on("on:item:destroyed", (eventData: OnItemDestroyedData) => {
             if (!eventData.cards.includes(data.it)) return;
-            if(!(data.issuer instanceof Player))
-                throw new GameError("putCounterInsteadOfDestructionEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "putCounterInsteadOfDestructionEffect can only be applied to Players."}));
+            // A monster's too (a custom monster's "If this would be destroyed, if it has no counters on it, …").
+            if(!(data.issuer instanceof Entity))
+                throw new GameError("putCounterInsteadOfDestructionEffect can only be applied to entities.", toSerializedTranslation("error.behaviorError", {error: "putCounterInsteadOfDestructionEffect can only be applied to entities."}));
             const item = data.it as ItemCard;
             if(item.counters.value("normal") === 0) 
                 game.cardHandler.addToCounter(data.issuer, item, "normal", 1);

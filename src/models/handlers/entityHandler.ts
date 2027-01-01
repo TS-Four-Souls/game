@@ -808,9 +808,10 @@ export class EntityHandler {
 
   /** Grants extra loot plays this.game turn. */
   addLootPlay(e: Entity, value: number, source: Card | "flip" | "other" = "other"): void {
+    // A monster plays no loot cards: nothing happens (a loot card that ambushed first, its "play 1 additional loot
+    // card this turn" then said by the monster it became).
     if(!(e instanceof Player))
-      throw new GameError("Loot play modifier can only be added to players.",
-        toSerializedTranslation("error.lootPlayModifierOnlyForPlayers"));
+      return;
     e.addLootPlay(value);
   }
 

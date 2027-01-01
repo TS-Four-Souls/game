@@ -653,6 +653,7 @@ class Card {
         this._flipData = originalFlipData;
         if (otherCard !== this)
             this._copyOf = otherCard;
+        const previousParent = this instanceof ItemCard ? this.parentCard : null;
         if(this instanceof ItemCard)
             this.parentCard = originalState.slug;
         // Create a new effect interface
@@ -662,7 +663,29 @@ class Card {
         // Attach effects if callback provided
         if (attachEffects) {
             this._onFlip = []; // attaching the effects adds the flip ones again
-            attachEffects(this);
+            try {
+                attachEffects(this);
+            } catch (e) {
+                // Not a copy after all (a text that doesn't parse: Magic Marker making two results of a roll overlap):
+                // the card is as it was, with its abilities.
+                this._json = originalState.json;
+                this._slug = originalState.slug;
+                this._name = originalState.name;
+                this._separatorIds = originalState.separatorIds;
+                this._canBeActivated = originalState.canBeActivated;
+                this._type = originalState.type;
+                this._subtype = originalState.subtype;
+                this._effectOutcomes = originalState.effectOutcomes;
+                this._copyOf = originalState.copyOf;
+                this._flipData = originalState.flipData;
+                this._onFlip = originalState.onFlip;
+                this.startingCountersGiven = originalState.startingCountersGiven;
+                restoreSubclassState();
+                this._effectInterface = currentEffectInterface;
+                if (this instanceof ItemCard)
+                    this.parentCard = previousParent ?? null;
+                throw e;
+            }
         }
         // The card has lost all its abilities: it gets the copied ones when it regains them.
         if (this._lostAbilities !== null) {
@@ -736,7 +759,10 @@ class Card {
             // Call all cleanup functions to restore original state
             const ran = this._cleanup.slice(originalState.cleanup.length);
             for (let i = this._cleanup.length - 1; i >= originalState.cleanup.length; i--) {
-                const cleaner = this._cleanup[i]!;
+                const cleaner = this._cleanup[i];
+                // Gone: a cleaner that ran ended the copy itself (an Isaac-like ability restoring its D6s), which ran
+                // the ones left and shortened the list.
+                if (cleaner === undefined) continue;
                 // Emptied before it runs: a cleaner that removes another one (removeCleaner) and runs it
                 // must not run one that already ran (e.g. a conditional stat modifier would be removed twice).
                 this._cleanup[i] = () => {};

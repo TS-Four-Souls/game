@@ -1292,8 +1292,9 @@ export function bossRushEffect(game: Game, bossCount: number): AsyncEffectFuncti
             placedIndices.add(game.encounters.drawAndGetSlot(slotIndex)); // an indomitable boss goes to a new slot
         }
         const monsters = [...placedIndices].map(idx => game.encounters.monsterIn(idx)!);
-        game.encounters.removeCard(data.it);
-        game.encounters._deck.addDiscardTop(data.it); 
+        // Only from its slot: an event that became a soul first ("This becomes a soul. Gain it.") stays one.
+        if (game.encounters.removeCard(data.it))
+            game.encounters._deck.addDiscardTop(data.it);
         game.entityHandler.playerMustAttack(game.currentPlayer, monsters, data.it, false);
         await Promise.all(revealPromises);
         return true;

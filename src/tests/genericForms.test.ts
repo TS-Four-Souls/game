@@ -9,6 +9,7 @@ import { makeWorld, type World } from "../../scripts/effectAuditWorld";
 import { TargetBuilder } from "@/models/targetBuilder";
 import { EffectData } from "@/models/cards";
 import { whileConditionEffect } from "@/models/effects/passiveEffect";
+import { targetGetCoinRollEffect } from "@/models/effects/activeEffect";
 
 // The generic forms of the catalogue (CUSTOM_CARDS_PLAN.md §4): "each other player …", "if you have 5¢ or more, …
 // otherwise, …", "while …, <static>", "repeat N times: …", the triggers on events the engine fires, and the costs.
@@ -225,6 +226,17 @@ describe("\"Destroy a soul you control\" as a cost", () => {
         expect(TargetBuilder.validTargetExists(w.game, w.p1, loot as never, "tap")).not.toBe(true);
         w.game.cardHandler.addSoul(w.p1, w.game.decks.monster.getCard((c: MonsterCard) => !c.isEvent && c.soul > 0)!);
         expect(TargetBuilder.validTargetExists(w.game, w.p1, loot as never, "tap")).toBe(true);
+    });
+
+    // Fuzz run of 2027-01-01: used through "? Card", the soul chosen to pay is still among the targets, first, and "that
+    // player" of the roll read it.
+    it("\"Choose another player. Roll- That player gains ¢ equal to the result.\" gives the ¢ to that player", async () => {
+        const w = await makeWorld();
+        const item = makeCard(w.game, "item", ["Gain 1¢."]) as ItemCard;
+        const soul = w.game.decks.monster.getCard((c: MonsterCard) => !c.isEvent && c.soul > 0)!;
+        const before = coins(w);
+        expect(targetGetCoinRollEffect(w.game)[3]!(new EffectData(item, () => w.p1, [soul, w.p2]))).toBe(true);
+        expect(coins(w)).toEqual([before[0]!, before[1]! + 4, before[2]!]);
     });
 });
 

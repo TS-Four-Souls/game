@@ -1,6 +1,6 @@
 import type { Card } from "@/models/cards";
 import type { Player } from "@/models/entities/player";
-import type { Game } from "@/models/game";
+import { Game } from "@/models/game";
 import { TargetBuilder } from "@/models/targetBuilder";
 import { EffectInterface } from "@/models/effects/effects";
 import { GameEventEmitter } from "@/models/eventEmmitter";
@@ -24,7 +24,16 @@ let listenerCard: WeakMap<object, Card> | undefined;
 export function tagListenerCards(): WeakMap<object, Card> {
     if (listenerCard !== undefined) return listenerCard;
     const tags = (listenerCard = new WeakMap<object, Card>());
-    const subscribing: Card[] = [];
+    const subscribing: (Card | undefined)[] = [];
+    // A "while …" ability turned on as the state is checked is its own card's, not the one being subscribed (that card
+    // setting up dispatched the state: "… must attack an additional time this turn" turning on another card's "while
+    // you control this soul, …").
+    const proto = Game.prototype as unknown as { checkState: () => void };
+    const checkState = proto.checkState;
+    proto.checkState = function (this: Game) {
+        subscribing.push(undefined);
+        try { return checkState.call(this); } finally { subscribing.pop(); }
+    };
     const subscribeAll = EffectInterface.prototype.subscribeAll;
     EffectInterface.prototype.subscribeAll = function (this: EffectInterface, ...args: Parameters<typeof subscribeAll>) {
         subscribing.push((this as unknown as { it: Card }).it);
