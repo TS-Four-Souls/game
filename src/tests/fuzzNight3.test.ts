@@ -71,6 +71,20 @@ describe("fuzz nights 2027-01-01 (evening)", () => {
         expect(player1.inPlay).toContain(treasure);
     });
 
+    // The same check order in "give this to the player to your left" (not reached by the fuzz): a copy has no card to give.
+    it("\"give this to the player to your left\" by a treasure that is a copy does nothing", async () => {
+        const { game, player1, player2 } = await twoPlayers();
+        const loot = game.decks.loot.draw() as LootCard;
+        const treasure = game.decks.treasure.draw() as ItemCard;
+        game.cardHandler.addInPlay(player1, treasure);
+        treasure.becomesCopyOf(loot);
+        const hand = [...player2.hand.cards];
+        const data = new EffectData(treasure, () => player1, []);
+        expect(await effectParser("give this to the player to your left", game).effectFunction(data)).toBe(false);
+        expect(player1.inPlay).toContain(treasure);
+        expect(player2.hand.cards).toEqual(hand);
+    });
+
     // Set 803610: "[Paid Effect] Destroy an item you control:" could be given a dying Punching Bag (its death on the stack),
     // which can't be destroyed: refused once the card had left the hand, after a "while you have 1 or more loot cards in
     // your hand" ability had ended (its HP lost) — a refused play must change nothing.

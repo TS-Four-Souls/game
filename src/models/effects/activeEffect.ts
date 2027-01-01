@@ -4488,6 +4488,10 @@ export function giveThisToPlayerOnLeftEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
         const targetPlayer = game.turnHandler.getPlayerTo(data.issuer, "left")!;
+        // A copy (a treasure that became a copy of a loot card turned into an item: not a loot card object) is no card to
+        // give, as in putThisOnBottomOfLootDeckEffect.
+        if(data.it instanceof ItemCard && data.it.parentCard)
+            return false;
         if(data.it instanceof LootCard === false)
             throw GameError.behavior("Card is not a loot card for giveThisToPlayerOnLeftEffect");
         if(!targetPlayer || !(targetPlayer instanceof Player))
