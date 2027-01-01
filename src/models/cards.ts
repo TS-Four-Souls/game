@@ -1054,9 +1054,6 @@ class CharacterCard extends ItemCard {
             this._statsGiven = false;
         });
     }
-    onRemoveFromPlay(): void {
-
-    }
     get eternalCard(): string | null {
         return this._eternalCard;
     }
@@ -1265,11 +1262,6 @@ class CardSet<T extends Card> {
     get cards() : T[] { 
         return this._set; 
     }
-    showAllCards() : void {
-        this._set.forEach((card) => {
-            console.log(card);
-        });
-    }
 }
 /*
 * Loads card sets from an array of json cards.
@@ -1336,7 +1328,6 @@ function LoadsCardSets(cards: readonly GenericCardType[]) : {nextGlobalId: numbe
 
 class Deck<T extends Card> {
     _type: DeckType;
-    _nextId: number;
     _set: CardSet<T>
     _order: number[];
     _discard: number[];
@@ -1351,7 +1342,6 @@ class Deck<T extends Card> {
         this._set = set;
         // reverse order of the cards ids remaining in the deck.
         this._order = order.reverse();
-        this._nextId = order.length - 1;
         // Set of discarded cards of the deck.
         this._discard = [];
         this._game = game;
@@ -1374,10 +1364,6 @@ class Deck<T extends Card> {
             this._discard.splice(index, 1);
             card.zoneMarker.leave(this.discardZone);
         });
-    }
-
-    get nextId(): number {
-        return ++this._nextId;
     }
 
     get length(): number {
@@ -1627,33 +1613,6 @@ class Deck<T extends Card> {
         }
         return undefined;
     }
-
-    getCards(filter: (card: T) => boolean) : T[] {
-        const result: T[] = [];
-        for (let i = 0; i < this._order.length; i++) {
-            const id = this._order[i];
-            if (typeof id !== "undefined" && id !== null) {
-                const card = this._set.get(id);
-                if (filter(card)) {
-                    const positionFromTop = this._order.length - 1 - i;
-                    // console.log(`Found card ${card.slug} at position from top ${positionFromTop}.`);
-                    result.push(this.drawCardAt(positionFromTop)!);
-                }
-            }
-        }
-        return result;
-    }
-    ////// debug //////
-    displayAllCards(): void {
-        this._order.forEach((id) => {
-            const card = this._set.get(id);
-            console.log(card?.slug);
-        });
-    }
-    displayOrder(): void {
-        console.log(this._order.reverse());
-        this._order.reverse();
-    }
 }
 
 export type FreeLootCard = { card: LootCard; source: Card };
@@ -1885,16 +1844,6 @@ function isSameSlug(slug: string, card: Card) : boolean
     return card.slug === slug;
 }
 
-function randomCardFromSet<T extends Card>(set: CardSet<T>, random: () => number) : T {
-    const randomIndex = Math.floor(random() * set.length);
-    const card = set.get(randomIndex);
-    if (card === undefined) {
-    throw new GameError(`Card id ${randomIndex} is out of bounds for card set of length ${set.length}`,
-        toSerializedTranslation("error.cardIdOutOfBoundsForCardSet", {id: randomIndex, value: set.length})
-    );
-    }
-    return card;
-}
 export class Counter
 {
     private _type: CounterType;
@@ -1983,5 +1932,5 @@ export class CounterHandler{
 
 export { EffectData } from './types/cardTypes';
 export type { CardSetsCollection, DecksCollection, DeckType, DeckTypeToCardType, EffectFunction, EffectType, TargetsSelector } from './types/cardTypes';
-export { BsoulCard, Card, CardSet, CharacterCard, createCardFromJson, createEmptyDecksCollection, Deck, EternalCard, Hand, InplayType, isSameSlug, LoadDecks, LoadsCardSets, LootCard, MonsterCard, MonsterType, randomCardFromSet, TreasureCard as TreasureCard };
+export { BsoulCard, Card, CardSet, CharacterCard, createCardFromJson, createEmptyDecksCollection, Deck, EternalCard, Hand, InplayType, isSameSlug, LoadDecks, LoadsCardSets, LootCard, MonsterCard, MonsterType, TreasureCard as TreasureCard };
 

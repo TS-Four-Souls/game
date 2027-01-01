@@ -16,10 +16,6 @@ export function generateUserId(): string {
   return crypto.randomUUID();
 }
 
-export function generateHistoryId(): string {
-  return crypto.randomUUID();
-}
-
 export function generateAnimationId(): string {
   return crypto.randomUUID();
 }

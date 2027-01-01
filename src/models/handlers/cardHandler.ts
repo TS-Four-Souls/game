@@ -85,14 +85,6 @@ export class CardHandler {
     return souls;
   }
 
-  get inPlayItems(): { player: Player; card: ItemCard }[] {
-    return this.game.players.flatMap(p => p.inPlay.map(c => ({player: p, card: c})));
-  }
-
-  get inPlayCurses(): { player: Player; card: MonsterCard }[] {this.game.players.flatMap(p => p.curses.map(c => ({player: p, card: c})));
-    return this.game.players.flatMap(p => p.curses.map(c => ({player: p, card: c})));
-  }
-
   /**
    * this.game function returns all visible treasure and trinkets: each players inPlay and the shop items.
    */

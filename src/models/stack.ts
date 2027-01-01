@@ -162,7 +162,7 @@ export class Stack {
     cancelPreviousDeath(entity: Entity): boolean {
         for (let i = this._stack.length - 1; i >= 0; i--) {
             const element = this._stack[i];
-            if (element?.json.type === "death" && (element as DeathOnStack).receiver === entity) {
+            if (element instanceof DeathOnStack && element.receiver === entity) {
                 this._stack.splice(i, 1);
                 return true;
             }
@@ -196,15 +196,6 @@ export class Stack {
 
     peek(): StackElement | undefined {
         return this._stack[this._stack.length - 1];
-    }
-
-    clearEffectsFromEntity(entity: Entity): void {
-        this._stack = this._stack.filter(element => {
-            if (element instanceof EffectOnStack && element.data.it === entity.card) {
-                return false; // Remove this element
-            }
-            return true; // Keep this element
-        });
     }
 
     clearCombatEffects(): void {

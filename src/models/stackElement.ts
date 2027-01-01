@@ -519,7 +519,6 @@ export class DeathOnStack extends StackElement {
   override get json(): DeathOnStackJson {
     const sourceName = this.source instanceof DiceRoll ? this.source.json : this.source.card.jsonAPI;
     const box = this.source instanceof DiceRoll ? undefined : apiBox(this.source.visualEffectBox);
-    this.receiver.json;
     return {
       type: "death",
       receiver: this.receiver.json,

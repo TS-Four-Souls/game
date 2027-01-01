@@ -35,20 +35,6 @@ import { makeAnAttackRollAfterEachAttackRollEffect } from './roomEffects';
 import { Animated } from '../entities/animated';
 import { toSerializedTranslation } from '@/utils/translation';
 
-export function thisHealsEffect(game: Game, amount: number): SyncEffectFunction {
-    return (data: EffectData) => {
-        let target = data.issuer;
-        if(!(data.issuer instanceof Monster))
-            target = game.monsters.find((m) => m.json.globalId === data.it.globalId)!;
-        if(!target)
-            throw new GameError("thisHealsEffect effect could not find the monster to heal.",
-                toSerializedTranslation("error.behaviorError", { error: "thisHealsEffect effect could not find the monster to heal." })
-            );
-        game.entityHandler.heal(target, amount);
-        return true;
-    };
-}
-
 export function activePlayerMayAttackMonsterDeckEffect(game: Game, numberOfTimes: number): SyncEffectFunction {
     return (data: EffectData) => {
         const player = game.currentPlayer as Player;

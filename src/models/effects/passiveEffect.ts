@@ -259,10 +259,6 @@ export function preventNextDamageUpToEffect(amount: number, game: Game, type: "c
         // Listen for the next damage event on this player
         offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, damageArray, source } = eventData;
-            // let target = data.peek();
-            // if(data.targets.length == 0)
-            //     target = data.issuer;
-            // const target = data.targets.length > 0 ? data.peek() : data.issuer;
             if (target !== eventIssuer) return;
             if(type === "combat" && source instanceof DiceRoll === false)
                     return;
@@ -1731,14 +1727,10 @@ TRIGGERED EFFECT: Uses the stack.
 Each time you take damage, [do something].
 */
 export function onDamageTakenEffect(
-    // callbacks: ((player: Player, dmg: number) => void)[],
     effectFunctions: EffectFunction[],
-    // amount: number,
     game: Game
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        // if (amount < 0)
-        //     throw new GameError("permanentStatModifierEffect amount must be non-negative.", toSerializedTranslation("error.behaviorError", {error: "permanentStatModifierEffect amount must be non-negative."}));
         let offDamage: (() => void) | null = null;
 
         offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
@@ -1774,14 +1766,10 @@ export function onDamageTakenEffect(
 // TRIGGERED EFFECT: Uses the stack.
 // Executes effects before death penalty is applied.
 export function beforeDeathPenaltyEffect(
-    // callbacks: ((player: Player, dmg: number) => void)[],
     effectFunctions: EffectFunction[],
-    // amount: number,
     game: Game
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        // if (amount < 0)
-        //     throw new GameError("permanentStatModifierEffect amount must be non-negative.", toSerializedTranslation("error.behaviorError", {error: "permanentStatModifierEffect amount must be non-negative."}));
         let offDamage: (() => void) | null = null;
 
         offDamage = game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
@@ -1928,7 +1916,7 @@ export function preventNonCombatDamageEffect(game: Game): SyncEffectFunction {
         
         offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             if (data.issuer !== eventData.eventIssuer) return;
-            if (eventData.source !instanceof DiceRoll ) return;
+            if (eventData.source instanceof DiceRoll) return; // combat damage (an attack roll's) isn't prevented
             const effect:EffectFunction = () => 
                 {
                     eventData.damageArray[0] = 0;

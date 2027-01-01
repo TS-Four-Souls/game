@@ -2063,16 +2063,6 @@ export function chooseAnotherPlayerAndLootXEffect(game: Game, lootAmount: number
     };
 }
 
-export function removeCountersFromThisEffect(game: Game, amount: number): SyncEffectFunction {
-    return (data: EffectData) => {
-        if ((data.it as ItemCard).counters.value("normal") as number >= amount) {
-            game.cardHandler.addToCounter(data.issuer, data.it, "normal", -amount);
-            return true;
-        }
-        return false;
-    };
-}
-
 export type cardDestination =
     | "just_watch"
     | "bottom"
@@ -2713,10 +2703,6 @@ export function youMayRechargeAnItemEffect(game: Game): AsyncEffectFunction {
     };
 }
 
-export function failDiceRollEffect(game: Game, target: Entity, data: EffectData, diceRoll: DiceRoll, damageReceivedMultiplier: number, damageReceivedAdditional: number): void {
-
-}
-
 export function getAttackRollEffect(dice: DiceRoll, game: Game): SyncEffectFunction[] {
     if(dice.attackData === null || dice.attackData === undefined)
         throw new GameError("No attack data for attack roll", toSerializedTranslation("error.behaviorError", { error: "No attack data for attack roll"}));
@@ -3092,12 +3078,12 @@ export function forceAttackMonsterDeckEffect(game: Game, times: number, type: "t
         return true;
     };
 }
-export function forceAttackThisEffect(game: Game, times: number, type: "total" | "additional"): SyncEffectFunction {
+/** The active player must attack this `times` more times. */
+export function forceAttackThisEffect(game: Game, times: number): SyncEffectFunction {
     return (data: EffectData) => {
         if(data.it.entity instanceof Entity === false) return false;
         const player = game.currentPlayer
-        const additionalTimes = type === "additional" ? times : times - player.attackedIdsThisTurn.filter((id) => id === "topDeck").length;
-        for (let i = 0; i < additionalTimes; i++) {
+        for (let i = 0; i < times; i++) {
             game.entityHandler.playerMustAttack(player as Player, [data.it.entity], data.it, false);
         }
         return true;
@@ -4518,14 +4504,6 @@ export function giveThisToPlayerOnLeftEffect(game: Game): SyncEffectFunction {
             data.it.afterEffect = "discardNextTime"; // still resolving: it goes to the hand instead of the discard
         }
         game.cardHandler.addCardToHand(targetPlayer, data.it);
-        return true;
-    };
-}
-
-export function rerollDiceByControllerEffect(game: Game): SyncEffectFunction {
-    return (data: EffectData) => {
-        const chosenDiceRoll: DiceRoll = data.next as DiceRoll;
-        chosenDiceRoll.roll();
         return true;
     };
 }

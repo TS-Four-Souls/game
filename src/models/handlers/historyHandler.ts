@@ -1,5 +1,3 @@
-import { generateHistoryId } from "@/utils/random";
-import fs from "fs";
 import {
   Team,
   type DetailedState,
@@ -161,12 +159,8 @@ export const isStackElementJson = (
 
 export type HistoricEntry = UserRequest | StackElementJson | PrivateData;
 export class HistoricHandler {
-  private historyId = generateHistoryId();
   private _history: HistoricEntry[] = [];
   private _game: Game;
-  private _rollbackDetailedState?: DetailedState;
-  private _currentDetailedState?: DetailedState;
-  private _lastUserRequestIndex: number = -1;
   private _deferredEntries: HistoricEntry[] = [];
   /** History length right before the last user action recorded while no selection was pending. */
   private _lastSettledLength: number = -1;
@@ -222,26 +216,9 @@ export class HistoricHandler {
     }
   }
 
-  saveDetailedState(): void {
-    this._rollbackDetailedState = this._currentDetailedState;
-    this._currentDetailedState = this._game.detailedStateJSON(this._game.players[0]!);
-    this._lastUserRequestIndex = this._history.length - 1;
-  }
-
-  shouldSaveDetailedState(entry: HistoricEntry): boolean {
-    return isGameAction(entry) && (entry.type !== "SubmitSelection" || this._lastUserRequestIndex === -1);
-  }
-
   get lastEntry(): HistoricEntry | null {
     if (this._history.length === 0) return null;
     return this._history[this._history.length - 1]!;
-  }
-
-  /** Drops a trailing "randomSeed" entry, e.g. one left over from a replay reseed. */
-  removeTrailingRandomSeed(): void {
-    if (this._history.at(-1)?.type === "randomSeed") {
-      this._history.pop();
-    }
   }
 
   get history(): StackElementJson[] {
@@ -294,13 +271,5 @@ export class HistoricHandler {
 
   loadHistory(entries: HistoricEntry[]): void {
     this._history = entries;
-  }
-
-  appendToFile(filename: string, entry: HistoricEntry): void {
-    fs.appendFileSync(
-      filename,
-      `${new Date().toISOString()} - ${this.historyId} - ${JSON.stringify(entry)}\n`,
-      "utf8",
-    );
   }
 }

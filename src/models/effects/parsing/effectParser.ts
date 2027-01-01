@@ -859,8 +859,6 @@ export function parseTheActivePlayerSyncEffect(s: string, game: Game, nr: Number
             return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addAttackThisTurn.bind(game.entityHandler)], 1, game, "current"));
         case "the active player must attack this once each turn if able":
             return logic.noTargetSyncEffect(monster.forceAttackThisEachTurnEffect(game));
-        case "the active player takes an extra turn after this one":
-            return logic.noTargetSyncEffect(active.takeExtraTurnEffect(game, false, "current"));
         case "the active player must attack the monster deck once each turn if able":
             return logic.noTargetSyncEffect(room.activePlayerMustAttackTopDeck(game));
         case "the active player must attack each turn if able":
@@ -1067,8 +1065,6 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
             return logic.noTargetEffect(active.putXCardFromYourHandOnTopOfLootDeck(game, nr.nextNumber()));
         case "reveal cards from the top of the monster deck till you reveal x boss cards. put them in one or more monster slots not being attacked and the rest into discard. the active player must make an additional attack on one of them this turn":
             return logic.noTargetEffect(monster.bossRushEffect(game, nr.nextNumber()));
-        case "look at the top x cards of a deck and put them back in any order":
-            return logic.noTargetEffect(active.lookAndReorderTopCardsEffect(game, nr.nextNumber(), "selectOnResolve", "dataIssuer"));
         case "put each shop item or each monster not being attacked into discard":
             return logic.noTargetEffect(active.flushShopOrUnattackedMonstersEffect(game));
         case "choose a monster. it gains -x [dc] , till end of turn":
@@ -1085,8 +1081,6 @@ function parseStandardASyncEffect(s: string, game: Game, nr: NumberRobustString,
             return logic.noTargetEffect(active.removeHalfCountersEffect(game));
         case "if the active player played a loot card this turn, this deals x damage to them":
             return logic.noTargetEffect(active.ifActivePlayedLootCardDealDmg(game, nr.nextNumber()));
-        case "deal x damage to them":
-            return logic.noTargetEffect(active.dealDamageToTargetEffect(game, nr.nextNumber(), false, [], "issuer"));
         case "each other player may choose to gain x¢. gain x¢ + x¢ for each player who did":
             return logic.noTargetEffect(active.eachOtherPlayerMayGainCoinEffect(game, nr.nextNumber(), nr.nextNumber(), nr.nextNumber()));
         case "choose up to x non-event monster cards in discard. put them in one or more monster slots not being attacked":
@@ -1401,9 +1395,6 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(active.loseCoinsEffect(game, nr.nextNumber()));
         case "loot x":
             return logic.noTargetSyncEffect(active.lootCardsEffect(game, nr.nextNumber()));
-        case "remove x counter from this":
-        case "remove x counters from this":
-            return logic.noTargetSyncEffect(active.removeCountersFromThisEffect(game, nr.nextNumber()));
         case "pay x [hp]":
             return logic.noTargetSyncEffect(active.payHealthEffect(game, nr.nextNumber()));
         case "pay x¢":
@@ -1459,8 +1450,6 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "other players may attack you. you have x+ [dc] for the attack":
         case "you have x+ [dc] and can be attacked":
             return logic.noTargetSyncEffect(room.IssuerIsAttackableEffect(game, nr.nextNumber()));
-        case "this heals x [hp]":
-            return logic.noTargetSyncEffect(monster.thisHealsEffect(game, nr.nextNumber()));
         case "destroy an item you control":
             return targetsOnActivation({ effectFunction: active.destroyOneEffect(game, selectNonEternalItemYouControl(game)[0]!, "next"), targetSelectors: selectNonEternalItemYouControl(game) });
         case "each player loses x¢":
@@ -1623,7 +1612,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "you must make an additional attack on the monster deck":
             return logic.noTargetSyncEffect(active.forceAttackMonsterDeckEffect(game, 1, "additional")); 
         case "you must make an additional attack against this":
-            return logic.noTargetSyncEffect(active.forceAttackThisEffect(game, 1, "additional")); 
+            return logic.noTargetSyncEffect(active.forceAttackThisEffect(game, 1)); 
         case "you gain x [atk] till the end of turn":
             return logic.noTargetSyncEffect(passive.temporaryStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], nr.nextNumber(), game, "issuer"));
         case "skip your next turn":
@@ -2221,8 +2210,6 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
             return logic.noTargetSyncEffect(active.takeExtraTurnEffect(game, false));
         case "take an extra turn after this one if it's your turn":
             return logic.noTargetSyncEffect(active.takeExtraTurnEffect(game));
-        case "choose a dice roll. its controller rerolls it":
-            return targetsOnActivation({ effectFunction: active.rerollDiceByControllerEffect(game), targetSelectors: selectRoll(game) });
         case "give this to the player to your left":
             return logic.noTargetSyncEffect(active.giveThisToPlayerOnLeftEffect(game));
         case "change the result of a dice roll to a number of your choosing":

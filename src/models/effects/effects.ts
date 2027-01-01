@@ -260,16 +260,6 @@ function combineEffects(effect1: Effect, effect2: Effect): Effect {
 class EffectHandler {
     protected _effects: Effect[] = [];
     protected _effectNames: string[] = [];
-    protected cleaners: (() => void)[] = [];
-
-    cleanupAll(): void {
-        for (const cleaner of this.cleaners) {
-            cleaner();
-        }
-        this.cleaners = [];
-        this._effects = [];
-    }
-
     get effectNames(): string[] {
         if(this._effectNames.length !== this._effects.length)
             this._effectNames = this._effects.map(e => e.description);
@@ -277,7 +267,6 @@ class EffectHandler {
     }
 }
 class PassiveEffectHandler extends EffectHandler {
-    protected _type: "passive" = "passive";
     override _effects: PassiveEffect[] = [];
     addEffect(effect: PassiveEffect): void {
         if (effect.type === "passive")
@@ -306,7 +295,6 @@ class PassiveEffectHandler extends EffectHandler {
     }
 }
 class ActiveEffectHandler extends EffectHandler {
-    protected _type: "active" = "active";
     protected _activeEffect: Effect | null = null;
     private _requiresDiceWillRoll: boolean = false;
 
@@ -348,20 +336,6 @@ class ActiveEffectHandler extends EffectHandler {
         return this._effects.length;
     }
 
-    async activate(issuer: Entity, it: Card, targets: any[]): Promise<boolean> {
-        if (this._activeEffect === null) {
-            throw new GameError("No active effect found in ActiveEffectHandler.",
-                toSerializedTranslation("error.behaviorError", { error: "No active effect found in ActiveEffectHandler." })
-            );
-        }
-        return this._activeEffect.effectFunction(new EffectData(it, () => issuer as Player, targets, this._activeEffect!.getVisualEffectBoxFromTargets(targets)));
-    }
-
-    async pay(issuer: Entity, it: Card, targets: any[], effectId: number): Promise<boolean> {
-        const effect = this.getPaidEffect(effectId);
-        return effect.effectFunction(new EffectData(it, () => issuer as Player, targets, effect.getVisualEffectBoxFromTargets(targets)));
-    }
-
     hasTapEffect(): boolean {
         return this._activeEffect !== null;
     }
@@ -381,16 +355,6 @@ class ActiveEffectHandler extends EffectHandler {
             return this.getActiveEffect().targetsSelector || [];
         else
             return this._effects[index]?.targetsSelector || [];
-    }
-
-    getPaidEffectId(description: string): number {
-        const idx = this._effects.findIndex((effect) => effect.description === description);
-        if (idx === -1) {
-            throw new GameError(`Effect with description "${description}" not found in effect list ${this._effects.map(e => e.description).join(", ")}.`,
-                toSerializedTranslation("error.behaviorError", { error: `Effect with description "${description}" not found in effect list ${this._effects.map(e => e.description).join(", ")}.` })
-            );
-        }
-        return idx;
     }
 }
 export class EffectInterface {
@@ -530,7 +494,7 @@ export class EffectInterface {
 
 
     // Get the first active effect (for cards that have a single effect)
-    getActiveEffect(index: number = 0): Effect {
+    getActiveEffect(): Effect {
         return this.activeEffects.getActiveEffect();
     }
 
@@ -575,9 +539,5 @@ export class EffectInterface {
     ): boolean {
         const effect = effectId === "tap" ? this.activeEffects.getActiveEffect() : this.activeEffects.getPaidEffect(effectId);
         return effect.targetStillValid(player, targets);
-    }
-    debugSetTargets(targets: any[]): void {
-        // This method is deprecated - targets should be passed to onPlay instead
-        console.warn("debugSetTargets is deprecated. Pass targets to onPlay instead.");
     }
 }

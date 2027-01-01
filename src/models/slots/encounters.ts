@@ -325,7 +325,6 @@ export class Encounters extends Slots<MonsterCard> {
         const toClean = this._monstersInPlay[index];
         if (toClean !== undefined) {
             toClean.card.cleanup();
-            // this._game.stack.clearEffectsFromEntity(toClean);
         }
         // The card enters play as a new object: counters it had when it left play (e.g. covered, flushed) are gone.
         card.counters.clear();

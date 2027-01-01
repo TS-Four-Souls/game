@@ -296,7 +296,7 @@ export class Game {
     return this.players.flatMap(p => p.inPlay.map(c => ({player: p, card: c})));
   }
 
-  get inPlayCurses(): { player: Player; card: MonsterCard }[] {this.players.flatMap(p => p.curses.map(c => ({player: p, card: c})));
+  get inPlayCurses(): { player: Player; card: MonsterCard }[] {
     return this.players.flatMap(p => p.curses.map(c => ({player: p, card: c})));
   }
   /**
@@ -702,7 +702,6 @@ export class Game {
         }
       await this.startTurn();
     });
-    // this.DEBUG_startOfGameSetup();
   }
 
   /** Setup: deals each player their starting treasures, loot cards and ¢. Dealing loot is not looting. */
@@ -712,23 +711,6 @@ export class Game {
       this.cardHandler.dealLoot(player, this.gameParameters.lootOnStart.value);
       this.gainCoins(player, this.gameParameters.coinsOnStart.value, "gift");
     }
-  }
-
-  DEBUG_startOfGameSetup() {
-    if(false)
-      return;
-    
-    const card0 = this.obtainCard("r-golden_trinket") as LootCard;
-    this.cardHandler.addCardToHand(this.currentPlayer, card0);
-    for( const slug of ["fsp2-abaddon", "b2-bum_friend", "b2-pandoras_box"])
-    {   
-        const card1 = this.obtainCard(slug) as ItemCard;
-        this.cardHandler.addInPlay(this.currentPlayer, card1);
-    }
-    // // this.cardHandler.addInPlay(this.currentPlayer, card);
-    const card = this.obtainCard("r-peeping_fatty") as MonsterCard;
-    this.encounters.forceSetMonsterAtSlot(0, card);
-    this.entityHandler.kill(this.currentPlayer, this.monsters[0]!, {card: card, visualEffectBox: {startIndex: 0, endIndex:0}}) 
   }
 
   initializeWinningCondition(): void {
@@ -771,30 +753,6 @@ export class Game {
     // for(const p of this.players)
     //   console.log(`player: ${p.id}, stats: ${JSON.stringify(p.stats)}`);
     // getTitles(this.players);
-  }
-
-  /**
-   * Resets the full game state to a fresh pre-start state.
-   */
-  reset(newSeed: boolean = true): void {
-    this._historicHandler = new HistoricHandler(this);
-    this._turnHandler = new TurnHandler(this);
-    this._loopHandler = new LoopHandler(this);
-    this._entityHandler = new EntityHandler(this);
-    this._cardHandler = new CardHandler(this);
-    this.seed = (newSeed ? "" : this.seed); // If newSeed is true, set to a random value in the setter.
-    this._shop = undefined!;
-    this._encounters = undefined!;
-    this._rooms = undefined!;
-    this.resetStack();
-    this._promises = [];
-    this._emitter = new GameEventEmitter();
-    this._selectionHandler.resetPendingSelections();
-    this._stackSubsetCallbacks = [];
-    this._isWon = false;
-    this._settingUpStart = false;
-    this._turnStep = "settingUp";
-    this._turnStructureTurnId = -1;
   }
 
 ////////////////////////////////////// Turn Structure //////////////////////////////////////
