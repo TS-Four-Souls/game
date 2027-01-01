@@ -905,6 +905,16 @@ every 5th set also plays a game as the server does, loaded from its log now and 
 (`replayCustomSetGame`, problems prefixed `REPLAY`; such a problem isn't shrunk). The report (`~/.fos-fuzz/latest.md`) has one entry per
 new bug, with its cards and the command that replays it; a bug already reported is only counted.
 
+**The fuzz corpus** (`src/tests/fuzzCorpus.ts`): each game with a problem keeps its set, as it was (a change to the
+catalogue or the generator changes every seed's set), in `~/.fos-fuzz/corpus/`; once fixed, the entry moves to
+`src/tests/fuzzCorpus/` (committed; `fuzzCorpus.test.ts` plays one short focus game of each). A night starts with 12
+focus games of every entry: each player has a copy of every custom item in play from the start (eternal in one game out of
+two, so that nothing takes it away) and its custom loot cards in hand. The report's first section lists the committed
+entries with a problem again (regressions), the open ones still failing, and the open ones whose games all passed.
+`scripts/fuzzForever.sh` runs nights one after the other (3 h each, 8 workers, `nice -n 19`) from a git worktree of the
+last commit of `custom` (`~/fos-snap/fuzz`, refreshed before each night: work in progress never changes a night), until
+`~/.fos-fuzz/stop` exists; a file `~/.fos-fuzz/pause…` holds new batches (a test run can pause it).
+
 Done since: "up to X" targets followed by ", then" or "and" (§4.1, `END_OF_CHOICE`); a character in the card maker
 refuses what moves "this" (`validateCard`'s `character`, `customIssues.abilities.characterStays`); the unused custom
 keys removed from en.json.

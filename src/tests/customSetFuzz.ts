@@ -60,6 +60,13 @@ export interface CustomFuzzOptions {
     without?: readonly string[];
     /** Another game of the same set (fuzzNight's shrinking): 0, the default, is the seed's own game. */
     variant?: number;
+    /** This set instead of the seed's (a corpus entry, fuzzCorpus.ts): the seed still gives the players and the game. */
+    manifest?: CustomSetManifest;
+    /**
+     * The set's cards in play from the start, as much as possible (a corpus entry's focus games): each player has a copy of
+     * every custom item in play (eternal with `eternal`: nothing takes it away) and its custom loot cards in hand.
+     */
+    focus?: { eternal: boolean };
 }
 
 export const DEFAULT_OPTIONS: CustomFuzzOptions = { steps: 1500, rounds: 12, extra: 0.05, cheats: 0.02, serializeEach: true, roundTrips: true, trace: false };
@@ -77,11 +84,21 @@ export interface CustomFuzzResult {
 
 const OFFICIAL_CHARACTERS = ["b2-isaac", "b2-maggy", "b2-cain", "b2-judas", "b2-blue_baby", "b2-eve", "b2-samson", "b2-lazarus", "b2-lilith", "b2-the_forgotten"];
 
-/** The set of that seed, checked as an upload is: its engine cards, or why it is refused. */
-export function customFuzzSet(seed: number, without: readonly string[] = []): { manifest: CustomSetManifest; cards: ReturnType<typeof validateCustomSet> } {
-    const full = randomCustomSet(seed);
-    const manifest = without.length === 0 ? full : { ...full, cards: full.cards.filter(c => !without.includes(c.id)) };
+/** The set of that seed (or the one given), checked as an upload is: its engine cards, or why it is refused. */
+export function customFuzzSet(seed: number, without: readonly string[] = [], given?: CustomSetManifest, focus?: CustomFuzzOptions["focus"]): { manifest: CustomSetManifest; cards: ReturnType<typeof validateCustomSet> } {
+    const full = given ?? randomCustomSet(seed);
+    let manifest = without.length === 0 ? full : { ...full, cards: full.cards.filter(c => !without.includes(c.id)) };
+    if (focus) manifest = focusManifest(manifest, playerCountOf(seed), focus.eternal);
     return { manifest, cards: validateCustomSet(manifest) };
+}
+
+/** A copy of every treasure item for each player (eternal with `eternal`), and 2 of every loot card. */
+export function focusManifest(manifest: CustomSetManifest, players: number, eternal: boolean): CustomSetManifest {
+    return {
+        ...manifest,
+        cards: manifest.cards.map(c => c.type === "treasure" ? { ...c, count: Math.max(c.count, players), ...(eternal ? { eternal: true } : {}) }
+            : c.type === "loot" ? { ...c, count: Math.max(c.count, 2) } : c) as CustomSetManifest["cards"],
+    };
 }
 
 export const playerCountOf = (seed: number) => 2 + (seed % 3);
@@ -123,7 +140,7 @@ async function isolated<T>(game: { random: () => number }, logged: string[], f: 
 }
 
 export async function playCustomSetGame(seed: number, options: CustomFuzzOptions = DEFAULT_OPTIONS): Promise<CustomFuzzResult> {
-    const { manifest, cards: result } = customFuzzSet(seed, options.without);
+    const { manifest, cards: result } = customFuzzSet(seed, options.without, options.manifest, options.focus);
     const empty = { steps: 0, round: 0, used: 0, total: 0, won: false, trace: [] };
     // What the catalogue accepts, an upload accepts.
     if (!result.success) return { ...empty, problems: result.issues.map(i => `INVALID SET ${i.cardId} ${i.path}: ${strictEnglish(i.message)}`) };
@@ -186,8 +203,12 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     const decks = game.decks as unknown as Record<string, AnyDeck | undefined>;
     for (const player of game.players) {
         for (let i = 0; i < 2; i++) { const c = decks.loot!.getCard(isCustom); if (c) game.cardHandler.addCardToHand(player, c as never); }
-        const item = decks.treasure!.getCard(isCustom);
-        if (item) game.cardHandler.addInPlay(player, item as never);
+        // Focused: a copy of each custom item (focusManifest gives one to each player).
+        const slugs = new Set<string>();
+        for (let item = decks.treasure!.getCard(isCustom); item; item = options.focus ? decks.treasure!.getCard((c: Card) => isCustom(c) && !slugs.has(c.slug)) : undefined) {
+            slugs.add(item.slug);
+            game.cardHandler.addInPlay(player, item as never);
+        }
     }
     for (const deck of [decks.loot, decks.treasure, decks.monster, decks.room]) {
         if (deck === undefined) continue;
@@ -364,8 +385,8 @@ function diff(a: unknown, b: unknown, path = "", out: string[] = [], max = 5): s
  */
 export const replayCounts = { loads: 0, rollbacks: 0, finals: 0 };
 export const ROLLBACKS = { max: 4, gap: 40, finalSteps: 60 };
-export async function replayCustomSetGame(seed: number, steps = 400, every = 40, rollbacks = 0.005): Promise<string[]> {
-    const { manifest, cards: result } = customFuzzSet(seed);
+export async function replayCustomSetGame(seed: number, steps = 400, every = 40, rollbacks = 0.005, given?: CustomSetManifest): Promise<string[]> {
+    const { manifest, cards: result } = customFuzzSet(seed, [], given);
     if (!result.success) return [`INVALID SET ${result.issues.map(i => `${i.cardId} ${i.path}`).join(", ")}`];
     const rng = random(seed * 13 + 5);
     const rollbackRng = random(seed * 7 + 3); // its own: the games stay those of the seed

@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import fs from "fs";
 import { customFuzzSet, DEFAULT_OPTIONS, playCustomSetGame, replayCustomSetGame } from "./customSetFuzz";
+import { playCorpusEntry, readCorpus } from "./fuzzCorpus";
 import { problemSignature } from "./fuzzSignature";
 import { CARD_IDS } from "./randomCustomSet";
 
@@ -13,6 +14,9 @@ import { CARD_IDS } from "./randomCustomSet";
  *   out changes the game, and the bug may need another one to show again.
  * Every FUZZ_REPLAYS-th set (5 by default, 0: none) also plays a game as the server does, saved and loaded from its log
  * now and then and with requests rolled back (replayCustomSetGame); its problems are prefixed "REPLAY ".
+ * - FUZZ_WORKER=corpus FUZZ_CORPUS=dir1:dir2 FUZZ_ENTRIES=name1,name2 FUZZ_VARIANTS=n FUZZ_OUT=file: plays n games of each of
+ *   those corpus entries (fuzzCorpus.ts: variant 0, then focus games), one JSON line per game.
+ * A game with a problem has its set in its line (`manifest`, the cards left out in `without`): the corpus entry.
  * FUZZ_WITHOUT=c1,c2 leaves those cards out, FUZZ_VARIANT=n plays another game of the set; FUZZ_PRINT=1 prints each
  * game's cards and problems (to replay one).
  */
@@ -34,7 +38,8 @@ async function play(seed: number, without: readonly string[], variant = 0) {
         // (Not with cards left out: the replay plays the whole set.)
         const replayed = replays > 0 && seed % replays === 0 && without.length === 0 && variant === 0
             ? (await replayCustomSetGame(seed)).map(p => `REPLAY ${p}`) : [];
-        return { seed, problems: [...r.problems, ...replayed], steps: r.steps, ms };
+        const problems = [...r.problems, ...replayed];
+        return { seed, problems, steps: r.steps, ms, ...(problems.length > 0 ? { manifest: customFuzzSet(seed).manifest, without } : {}) };
     } catch (e) {
         return { seed, problems: [`TEST THREW ${(e as Error).message} <- ${(e as Error).stack?.split("\n").filter(l => /^\s+at /.test(l)).slice(0, 5).join(" <- ")}`], steps: 0, ms: Date.now() - started };
     }
@@ -79,6 +84,19 @@ it.skipIf(mode === undefined)("fuzz night worker", async () => {
         const result = { seed, signature, reproduced, without: leftOut, variant: shown, cards: cardsOf(seed, leftOut) };
         if (out) fs.writeFileSync(out, JSON.stringify(result));
         else console.log(JSON.stringify(result, null, 2));
-    } else throw new Error(`FUZZ_WORKER is play or shrink, not ${mode}`);
+    } else if (mode === "corpus") {
+        const names = new Set((process.env.FUZZ_ENTRIES ?? "").split(",").filter(Boolean));
+        const entries = readCorpus((process.env.FUZZ_CORPUS ?? "").split(":").filter(Boolean)).filter(e => names.size === 0 || names.has(e.name));
+        if (out) fs.writeFileSync(out, "");
+        for (const entry of entries)
+            for (let variant = 0; variant < Number(process.env.FUZZ_VARIANTS ?? 10); variant++) {
+                const started = Date.now();
+                let line;
+                try { line = { corpus: entry.name, seed: entry.seed, variant, ...await playCorpusEntry(entry, variant), ms: Date.now() - started }; }
+                catch (e) { line = { corpus: entry.name, seed: entry.seed, variant, problems: [`TEST THREW ${(e as Error).message}`], steps: 0, ms: Date.now() - started }; }
+                if (out) fs.appendFileSync(out, JSON.stringify(line) + "\n");
+                if (process.env.FUZZ_PRINT) console.log(entry.name, variant, line.problems);
+            }
+    } else throw new Error(`FUZZ_WORKER is play, shrink or corpus, not ${mode}`);
     expect(true).toBe(true);
 }, 24 * 3600_000);
