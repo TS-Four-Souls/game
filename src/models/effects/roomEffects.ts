@@ -203,7 +203,7 @@ export function giveDeathPenaltyItemToActivePlayerEffect(game: Game): SyncEffect
             }
             if(game.currentPlayer.attackedIdsThisTurn.includes(eventIssuer.id)) {
                 for(const item of itemsLost)
-                    game.cardHandler.moveCard(item, { kind: "inplay", player: game.currentPlayer }); // a change of control
+                    game.cardHandler.give(eventIssuer, game.currentPlayer, item); // a change of control
                 eventData.itemsLost = []; // Clear the items lost as they are now given to the active player instead of being lost
             }
         });

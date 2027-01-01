@@ -4363,12 +4363,13 @@ export function returnThisLootToHand(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if(data.issuer instanceof Player === false) return false;
         if(data.it instanceof LootCard === false) return false;
-        // A trinket in play leaves play first, so its cleaners (end-of-turn listeners...) run; or it is in the loot discard.
-        // Anywhere else (given to another player, or a copy of another card meanwhile, while this waited on the stack):
-        // nothing to return. Not from another discard then: a card that is now a copy of an eternal item isn't a loot card there.
-        if (data.it.isIn("inplay", data.issuer) || data.it.isIn("discard", game.decks.loot))
-            return game.cardHandler.moveCard(data.it, { kind: "hand", player: data.issuer });
-        return false;
+        // Returned from the issuer's play area (a trinket: its cleaners, end-of-turn listeners..., run as it leaves play) or
+        // from the loot discard. Anywhere else (given to another player, or a copy of another card meanwhile, while this waited
+        // on the stack): nothing to return. Not from another discard: a card that is now a copy of an eternal item isn't a loot card there.
+        if (!data.it.isIn("inplay", data.issuer) && !data.it.isIn("discard", game.decks.loot)) return false;
+        game.cardHandler.takeFromZone(data.it);
+        game.cardHandler.addCardToHand(data.issuer, data.it);
+        return true;
     };
 }
 
@@ -4473,7 +4474,8 @@ export function putThisOnBottomOfLootDeckEffect(game: Game): SyncEffectFunction 
         // Taken from where it is: a trinket in play leaves play first, its abilities stop ("each time you would die, put
         // this on the bottom …"); already moved, it is taken from there: discarded once resolved ("Roll-\n2-6: Put this on
         // the bottom …" and "At the end of the turn this was played, …" resolve after it), or put there by a roll made 3 times.
-        game.cardHandler.moveCard(it, { kind: "bottom" });
+        game.cardHandler.takeFromZone(it);
+        game.cardHandler.addBottomPosition("loot", it);
         
         return true;
     };

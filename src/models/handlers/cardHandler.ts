@@ -46,15 +46,6 @@ import { CardType, MonsterCardSubtype, type GenericCardType, type MonsterCardTyp
  */
 export const BASE_CARDS: readonly GenericCardType[] = Object.freeze(await loadCards(process.cwd() + "/data/cards"));
 export const {cardSets: BASE_CARD_SETS} = LoadsCardSets(BASE_CARDS);
-
-/**
- * Where moveCard puts a card: a player's hand, play area or souls, the discard or the top or bottom of its deck (the
- * deck of what it is once out of its zone), or outside the game.
- */
-export type CardDestination =
-  | { kind: "hand" | "inplay" | "soul"; player: Player }
-  | { kind: "discard" | "top" | "bottom" | "outside" };
-
 export class CardHandler {
   private _game: Game;
 
@@ -457,37 +448,6 @@ export class CardHandler {
         return false;
     }
     return card.zone === NOWHERE;
-  }
-
-  /**
-   * Moves a card, as the game does: taken out of the zone it is in (takeFromZone), then put where `to` says by the method
-   * that puts a card there (addCardToHand, addInPlay, addSoul, discard, the top or bottom of its deck, putOutsideGame),
-   * with their effects. Put into another player's play area or souls, a card in a player's play area or souls changes
-   * control instead (give). (A curse is added with addCurse, which is async.)
-   * @returns whether the card was moved: a player's character stays where it is, and so does a card already there.
-   */
-  moveCard(card: Card, to: CardDestination): boolean {
-    if (to.kind === "discard") {
-      if (card.isIn("discard")) return false;
-      this.discard(card);
-      return card.isIn("discard");
-    }
-    if (to.kind === "inplay" || to.kind === "soul") {
-      const from = card.heldBy(to.kind);
-      if (from === to.player) return false;
-      if (from !== undefined) return this.give(from, to.player, card);
-    }
-    if (to.kind === "hand" && card.isIn("hand", to.player)) return false;
-    if (card.zone !== NOWHERE && !this.takeFromZone(card)) return false;
-    switch (to.kind) {
-      case "hand": this.addCardToHand(to.player, card as LootCard); break;
-      case "inplay": this.addInPlay(to.player, card as ItemCard); break;
-      case "soul": this.addSoul(to.player, card); break;
-      case "top": this.addTopPosition(card.type, card); break;
-      case "bottom": this.addBottomPosition(card.type, card); break;
-      case "outside": this.putOutsideGame(card); break;
-    }
-    return true;
   }
 
 

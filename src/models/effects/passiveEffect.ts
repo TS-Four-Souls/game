@@ -3070,8 +3070,10 @@ export function replaceDeathPenaltyEffect(game: Game): SyncEffectFunction {
             eventData.coinsLost = 0; // already redirected: another copy of this must not gain them again
             if(lootCardsLost === undefined)
                 console.warn("replaceDeathPenaltyEffect: lootCardsLost is undefined. This should not happen.");
-            for (const loot of lootCardsLost)
-                game.cardHandler.moveCard(loot, { kind: "hand", player: issuer });
+            for (const loot of lootCardsLost) {
+                game.cardHandler.takeFromZone(loot);
+                game.cardHandler.addCardToHand(issuer, loot);
+            }
             eventData.lootCardsLost = [];
         });
 
