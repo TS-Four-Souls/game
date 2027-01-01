@@ -924,6 +924,10 @@ game or the bonus souls has no effect of its own: that is a plain move. Leaving 
 character has effects the game must run (`cardHandler.takeFromZone`, which `discard` uses): the card is taken out all the
 same, and the mistake is a "ZONE CONFLICT" with its stack (a fuzz problem; a failing test, `setupEnv.ts`; a server log).
 A duplicate is found as it is made, not steps later.
+A loot card being played is in a "stack" zone, whose holder is its `LootCardEffect` (a copy too). It leaves that zone
+as it resolves (to the discard, into play as a trinket, or nowhere when its effect placed it) or is cancelled. Put
+elsewhere meanwhile, it is a plain move: its effect stays on the stack, and knows the card moved (`EffectData.itMoved`).
+The fuzz check also fails a card still marked "stack" once nothing is pending.
 
 Done since: "up to X" targets followed by ", then" or "and" (§4.1, `END_OF_CHOICE`); a character in the card maker
 refuses what moves "this" (`validateCard`'s `character`, `customIssues.abilities.characterStays`); the unused custom

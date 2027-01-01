@@ -11,6 +11,7 @@ import { apiBox } from "@/utils/apiBox";
 import type { DamageSource } from "./handlers/entityHandler";
 import type { Effect } from "./effects/effects";
 import type { Replacement } from "./types/eventTypes";
+import { makeZone, type Zone } from "./zones";
 
 interface StackElementJsonBase {
   id: number;
@@ -626,12 +627,16 @@ export class LootCardEffect extends StackElement {
     private _issuer: Player;
     /** The card's zone version once played (see EffectData.itMoved). */
     private _version: number;
+    /** Where the card is while it is being played (see Zone): put elsewhere meanwhile, it is no longer there. */
+    readonly zone: Zone = makeZone("stack", this);
 
+    /** The card, taken out of the zone it was in (a hand, the loot deck), is put on the stack. */
     constructor(issuer: Player, card: LootCard, targets: any[]) {
         super();
         this._card = card;
         this._targets = targets;
         this._issuer = issuer;
+        card.zoneMarker.enter(this.zone);
         this._version = card.zoneVersion;
     }
 
@@ -649,6 +654,11 @@ export class LootCardEffect extends StackElement {
     override onCancel(game: Game): void {
       if (this._card.canBeDiscarded)
         game.decks.loot.addDiscardTop(this._card);
+      this.leaveStack(); // a copy (not discarded) is in no zone
+    }
+    /** Resolved or cancelled: the card leaves the stack, if it is still there (nowhere, unless put somewhere since). */
+    leaveStack(): void {
+      this._card.zoneMarker.leave(this.zone);
     }
     get visualEffectBox(): VisualEffectBox | undefined{
       if(typeof this.targets[0] === "string")

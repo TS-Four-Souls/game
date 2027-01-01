@@ -10,7 +10,7 @@
  * souls or curses to another's is a change of control only: the version stays.
  */
 export type ZoneKind =
-    | "nowhere"   // on the stack, being moved, a copy, or not in the game
+    | "nowhere"   // being moved, a copy, or not in the game
     | "deck"      // holder: the Deck
     | "discard"   // holder: the Deck
     | "hand"      // holder: the Player
@@ -20,7 +20,8 @@ export type ZoneKind =
     | "curse"     // holder: the Player
     | "slot"      // holder: the Slots (shop, encounters, rooms), index: the slot (only its top card is in play)
     | "outside"   // outside the game (Card.outsideGame cards, set aside)
-    | "bsoul";    // a bonus soul not gained yet
+    | "bsoul"     // a bonus soul not gained yet
+    | "stack";    // a loot card being played (a copy too), holder: its LootCardEffect
 
 /** The zones of a player. */
 export type PlayerZoneKind = "hand" | "inplay" | "character" | "soul" | "curse";
@@ -42,9 +43,10 @@ const CONTROL_KINDS: ReadonlySet<ZoneKind> = new Set(["inplay", "soul", "curse"]
 
 /**
  * Zones a card leaves with no effect of its own (drawn from a deck, taken from a discard or from outside the game, a bonus
- * soul gained): put elsewhere, it is simply taken out of them.
+ * soul gained, a loot card being played put into the discard, into play or among souls): put elsewhere, it is simply
+ * taken out of them. (Its effect stays on the stack, and resolves knowing its card moved: see EffectData.itMoved.)
  */
-const PASSIVE_KINDS: ReadonlySet<ZoneKind> = new Set(["deck", "discard", "outside", "bsoul"]);
+const PASSIVE_KINDS: ReadonlySet<ZoneKind> = new Set(["deck", "discard", "outside", "bsoul", "stack"]);
 
 /** Takes a card out of the container holding a zone, with no other game effect. */
 type Take = (card: Zoned) => void;

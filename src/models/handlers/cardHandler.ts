@@ -441,6 +441,7 @@ export class CardHandler {
         this.obtainCardFromOutsideGame(card.slug, card.globalId);
         break;
       case "bsoul":
+      case "stack": // its effect stays on the stack (see EffectData.itMoved)
         card.zoneMarker.leave(zone);
         break;
       default:
@@ -1262,21 +1263,25 @@ export class CardHandler {
   }
 
   handleLootCardEffectResolution(elem: LootCardEffect): void {
-    if(elem.card.isIn("discard", this.decks.loot))
-      return;
-    if(elem.card.afterEffect === "discard")
-    {
-      this.discard(elem.card);
-    }
-    if(elem.card.afterEffect === "addInPlay")
+    try {
+      if(elem.card.isIn("discard", this.decks.loot))
+        return;
+      if(elem.card.afterEffect === "discard")
+      {
+        this.discard(elem.card);
+      }
+      if(elem.card.afterEffect === "addInPlay")
       {
         if(!(elem.card.owner instanceof Player))
           throw new GameError("Trinket can only be owned by a player", toSerializedTranslation("error.trinketOwnerByPlayer"));
         this.addInPlay(elem.card.owner, elem.card);
       }
-    if(elem.card.afterEffect === "discardNextTime")
-      elem.card.afterEffect = "discard";
+      if(elem.card.afterEffect === "discardNextTime")
+        elem.card.afterEffect = "discard";
+    } finally {
+      elem.leaveStack(); // put nowhere ("nothing": its effect moves it, or a copy), it is no longer on the stack
     }
+  }
 
   /**
    * Returns all player hands paired with their owner.

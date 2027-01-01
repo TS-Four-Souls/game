@@ -1,5 +1,6 @@
 import type { Card } from "@/models/cards";
 import type { Game } from "@/models/game";
+import { LootCardEffect } from "@/models/stackElement";
 
 /** Every place a card object can be: returns a list of [zone, card] pairs. */
 export function allZones(game: Game): [string, Card][] {
@@ -35,7 +36,10 @@ export function duplicates(game: Game): string[] {
     return dups;
 }
 
-/** The zone each card knows (Card.zone) is where it is: each card found in allZones (or as a character) says so. */
+/**
+ * The zone each card knows (Card.zone) is where it is: each card found in allZones (or as a character) says so. A loot
+ * card on the stack (being played) is there as its effect is: on the stack, or resolving while something is pending.
+ */
 export function zoneMarkerProblems(game: Game): string[] {
     const where = new Map<Card, string[]>();
     const add = (zone: string, c: Card) => { const l = where.get(c); if (l) l.push(zone); else where.set(c, [zone]); };
@@ -55,6 +59,7 @@ export function zoneMarkerProblems(game: Game): string[] {
             case "curse": return `curses:${holder?.id}`;
             case "character": return `character:${holder?.id}`;
             case "slot": return `${slotNames.get(z.holder!) ?? "slots?"}[${z.index}]`;
+            case "stack": return `stack:${(z.holder as LootCardEffect).stackId}`;
             default: return z.kind;
         }
     };
@@ -67,8 +72,13 @@ export function zoneMarkerProblems(game: Game): string[] {
         if (!zones.includes(marked) && !known)
             problems.push(`ZONE MARKER ${c.slug}#${c.globalId} marked ${marked} but in ${zones.join(", ")}`);
     }
-    for (const c of game.cardHandler.cardMapping.values())
-        if (!where.has(c) && c.zone.kind !== "nowhere")
-            problems.push(`ZONE MARKER ${c.slug}#${c.globalId} marked ${name(c)} but in no zone`);
+    const onStack = new Set(game.stack.elements);
+    const resolving = !game.stack.isEmpty() || game.hasPendingSelections || game.hasCallbacks();
+    for (const c of game.cardHandler.cardMapping.values()) {
+        if (where.has(c) || c.zone.kind === "nowhere") continue;
+        if (c.zone.kind !== "stack") problems.push(`ZONE MARKER ${c.slug}#${c.globalId} marked ${name(c)} but in no zone`);
+        else if (!onStack.has(c.zone.holder as LootCardEffect) && !resolving)
+            problems.push(`ZONE MARKER ${c.slug}#${c.globalId} marked ${name(c)} but its effect is no longer on the stack`);
+    }
     return problems;
 }

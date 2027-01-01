@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { ItemCard, LootCard } from "@/models/cards";
 import { destroyThisEffect } from "@/models/effects/activeEffect";
 import type { Game } from "@/models/game";
+import { LootCardEffect } from "@/models/stackElement";
 import { EffectData } from "@/models/types/cardTypes";
 import { makeZone, NOWHERE, ZoneArray, ZoneMarker, zoneConflicts } from "@/models/zones";
 import { zoneMarkerProblems } from "./regressions/zones";
@@ -120,7 +121,7 @@ describe("Card.zone in a game", () => {
 
     it("discarding a card takes it out of the zone it is in, as the game does", async () => {
         const { game, player1, player2 } = await setup();
-        const soul = game.decks.monster.cards.find(c => { const s = c.json.rewards?.soul; return typeof s === "number" && s > 0; })!;
+        const soul = game.decks.monster.cards.find(c => c.soul > 0)!;
         game.cardHandler.addSoul(player2, soul);
         game.cardHandler.discard(soul);
         expect(player2.souls).not.toContain(soul);
@@ -155,5 +156,70 @@ describe("Card.zone in a game", () => {
         expect(data.itMoved).toBe(true);
         expect(destroyThisEffect(game)(data)).toBe(false);
         expect(player1.inPlay).toContain(item);
+    });
+
+    describe("a loot card being played is on the stack, with its effect", () => {
+        async function play(slug: string) {
+            const { game, player1, player2 } = await setup();
+            const loot = game.decks.loot.getCardFromSlug(slug) as LootCard;
+            game.cardHandler.addCardToHand(player1, loot);
+            game.actions.playCard(player1, player1.hand.cards.indexOf(loot));
+            const effect = game.stack.peek() as LootCardEffect;
+            expect(effect).toBeInstanceOf(LootCardEffect);
+            expect(loot.isIn("stack", effect)).toBe(true);
+            expect(loot.heldBy()).toBeUndefined();
+            expect(player1.hand.cards).not.toContain(loot);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+            return { game, player1, player2, loot, effect };
+        }
+
+        it("then in the discard once it resolves", async () => {
+            const { game, loot } = await play("b2-a_nickel");
+            await game.actions.resolveStack();
+            expect(loot.isIn("discard", game.decks.loot)).toBe(true);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
+
+        it("in the discard if it is cancelled", async () => {
+            const { game, loot } = await play("b2-a_nickel");
+            game.cancelStack();
+            expect(loot.isIn("discard", game.decks.loot)).toBe(true);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
+
+        it("a trinket enters play from it", async () => {
+            const { game, player1, loot } = await play("b2-bloody_penny");
+            await game.actions.resolveStack();
+            expect(loot.isIn("inplay", player1)).toBe(true);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
+
+        it("a copy is on it too, and in no zone once it resolves or is cancelled", async () => {
+            const { game, player1, loot, effect } = await play("b2-a_nickel");
+            const [resolved, cancelled] = [0, 1].map(() => {
+                const copy = game.cardHandler.copyCard(loot, player1) as LootCard;
+                copy.afterEffect = "nothing";
+                const copyEffect = new LootCardEffect(player1, copy, []);
+                game.addToStack(copyEffect);
+                expect(copy.isIn("stack", copyEffect)).toBe(true);
+                return copy;
+            });
+            game.cancelStack(); // the second copy
+            expect(cancelled!.zone).toBe(NOWHERE);
+            await game.actions.resolveStack(); // the first copy
+            expect(resolved!.zone).toBe(NOWHERE);
+            expect(loot.isIn("stack", effect)).toBe(true); // the card itself, under them
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
+
+        it("put elsewhere meanwhile (given to another player), it is taken off it, and its effect knows it moved", async () => {
+            const { game, player2, loot, effect } = await play("b2-a_nickel");
+            const played = loot.zoneVersion;
+            game.cardHandler.addCardToHand(player2, loot); // no zone conflict (the suite fails on one)
+            expect(loot.isIn("hand", player2)).toBe(true);
+            expect(loot.zoneVersion).not.toBe(played);
+            expect(game.stack.elements).toContain(effect);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
     });
 });
