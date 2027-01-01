@@ -30,7 +30,7 @@ import * as active from "./activeEffect";
 import * as passive from "./passiveEffect";
 import { addInPlayEffect } from "./activeEffect";
 import { effectParser } from "./parsing/effectParser";
-import { addPassiveEffectToStack, addReplacement } from "./passiveEffect";
+import { addPassiveEffectToStack, addReplacement, inSequence, listen, triggered } from "./passiveEffect";
 import { makeAnAttackRollAfterEachAttackRollEffect } from './roomEffects';
 import { Animated } from '../entities/animated';
 import { toSerializedTranslation } from '@/utils/translation';
@@ -87,19 +87,13 @@ export function attackRollsAgainstEachOtherPlayerEffect(game: Game): SyncEffectF
 
 export function killerGainsRewardsEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDeath: (() => void) | null = null;
-
-        offDeath = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
+        listen(game, data.it, "on:death:monster", (eventData: OnDeathMonsterData) => {
             const { eventIssuer, target, source } = eventData;
             if (data.issuer !== eventIssuer) return;
             const player = target instanceof Player ? target : eventIssuer;
             if(player instanceof Player === false)
                 return false;
             eventData.rewardGainer = player;
-        });
-        data.it.cleaners.push(() => {
-            offDeath?.();
-            offDeath = null;
         });
         return true;
     };
@@ -131,15 +125,10 @@ export function putHarbingersIntoMonsterSlotEffect(game: Game): SyncEffectFuncti
 
 export function flipIfXCountersEffect(game: Game, x: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offCounterAdded: (() => void) | null = null;
-        offCounterAdded = game.emitter.on("on:counter:modified", (eventData) => {
+        listen(game, data.it, "on:counter:modified", (eventData) => {
             if (data.it !== eventData.receiver) return;
             if (eventData.newValue < x) return;
             game.cardHandler.flip(data.it.owner as Player, data.it);
-        });
-        data.it.cleaners.push(() => {
-            offCounterAdded?.();
-            offCounterAdded = null;
         });
         return true;
     };
@@ -154,8 +143,7 @@ export function dieIfXCountersEffect(game: Game, x: number): SyncEffectFunction 
 
 export function preventDeathGainTreasureCancelAttackAndHealEffect(game: Game, x: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offWouldDeath: (() => void) | null = null;
-        offWouldDeath = game.emitter.on("on:death:would-death", (eventData: OnDeathWouldDeathData) => {
+        listen(game, data.it, "on:death:would-death", (eventData: OnDeathWouldDeathData) => {
             if(eventData.eventIssuer.card !== data.it) return;
             addReplacement(game, eventData, data, () => {
                 game.entityHandler.preventDeath(eventData.eventIssuer);
@@ -167,10 +155,6 @@ export function preventDeathGainTreasureCancelAttackAndHealEffect(game: Game, x:
             });
         });
 
-        data.it.cleaners.push(() => {
-            offWouldDeath?.();
-            offWouldDeath = null;
-        });
         return true;
     };
 }
@@ -286,28 +270,8 @@ export function activePlayerSelectTargetEffect(game: Game, effectFunction: Effec
 
 export function whenThisReachesXHP(game: Game, x: number, effectFunctions: EffectFunction[], description: string): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
-            const { eventIssuer, target, source, damage } = eventData;
-            if (data.it.entity !== eventIssuer) return;
-            const currentHP = eventIssuer.currentHealthPoints;
-            if (currentHP === x) {
-
-               const effect = async (effectData: EffectData): Promise<boolean> => {
-                    for (const func of effectFunctions) {
-                        await func(effectData);
-                    }
-                    return true;
-                };
-                addPassiveEffectToStack(game, effect, data, description);
-            }
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:damage:taken", ({ eventIssuer }) => data.it.entity === eventIssuer && eventIssuer.currentHealthPoints === x,
+            inSequence(effectFunctions), description);
         return true;
     };   
 }
@@ -330,8 +294,7 @@ export function OnDamageByActivePlayerRollDealDamageEffect(game: Game, numbers: 
     const ranges = [[numbers[0], numbers[1]], [numbers[3], numbers[4]], [numbers[6], numbers[7]]];
     const dmgs = [numbers[2], numbers[5], numbers[8]];
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
+        listen(game, data.it, "on:damage:taken", (eventData: OnDamageTakenData) => {
             const { eventIssuer, target, source, damage } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(!(eventIssuer instanceof Monster)) return;
@@ -359,20 +322,13 @@ export function OnDamageByActivePlayerRollDealDamageEffect(game: Game, numbers: 
 
         }
         );
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
 
 export function dealDamageToKillerOnDeathEffect(game: Game, damage: number = 1): SyncEffectFunction {
 return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
+        listen(game, data.it, "on:death:monster", (eventData: OnDeathMonsterData) => {
             const { eventIssuer, target, source } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(!(target instanceof Player)) return;
@@ -385,19 +341,13 @@ return (data: EffectData) => {
             addPassiveEffectToStack(game, effect, data, `When ${data.it.name} dies, it deals ${damage} damage to the player who killed it.`);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
 
 export function dealDamageOnAttackDeclarationEffect(game: Game, minRoll: number, maxRoll: number, damage: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offAttackDeclared: (() => void) | null = null;
-        offAttackDeclared = game.emitter.on("on:attack:declared", (eventData: OnAttackDeclaredData) => {
+        listen(game, data.it, "on:attack:declared", (eventData: OnAttackDeclaredData) => {
             const { eventIssuer } = eventData;
             const effect = (effectData: EffectData): boolean => {
                 const roll = game.rollDice(game.currentPlayer, data.it);
@@ -410,10 +360,6 @@ export function dealDamageOnAttackDeclarationEffect(game: Game, minRoll: number,
                 return true;
             };
             addPassiveEffectToStack(game, effect, data, `Each time a player declares an attack, the active player rolls-\n${minRoll}-${maxRoll}: This deals ${damage} damage to that player.`);
-        });
-        data.it.cleaners.push(() => {
-            offAttackDeclared?.();
-            offAttackDeclared = null;
         });
         return true;
     };
@@ -451,9 +397,7 @@ export function searchForAnyNumberBloatEffect(game: Game, onlyOne: boolean): Asy
 
 export function killerDiscardsHandOnDeathEffect(game: Game, damage: number = 1): SyncEffectFunction {
 return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
+        listen(game, data.it, "on:death:monster", (eventData: OnDeathMonsterData) => {
             const { eventIssuer, target, ability } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(!(target instanceof Player)) return;
@@ -471,11 +415,6 @@ return (data: EffectData) => {
             addPassiveEffectToStack(game, effect, data, `When ${data.it.name} dies, the player who killed it discards their hand.`);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
@@ -489,9 +428,7 @@ export function doubleRewardsOnDeathRollEffect(game: Game): AsyncEffectFunction 
 
 export function noCombatDamageOnAttackRollEffect(game: Game, rollValues: number[]): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, target, source, damageArray } = eventData;
             if(source instanceof Card) return;
             if (data.issuer !== eventIssuer) return;
@@ -519,11 +456,6 @@ export function noCombatDamageOnAttackRollEffect(game: Game, rollValues: number[
             addReplacement(game, eventData, data, effect);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
@@ -556,9 +488,7 @@ export function monstersGainHPEffect(game: Game, amount: number): SyncEffectFunc
 
 export function dieWhenAnotherMonsterDiesEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDeath: (() => void) | null = null;
-        
-        offDeath = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
+        listen(game, data.it, "on:death:monster", (eventData: OnDeathMonsterData) => {
             const { eventIssuer, target, source } = eventData;
             if (data.issuer === eventIssuer) return;
             
@@ -570,11 +500,6 @@ export function dieWhenAnotherMonsterDiesEffect(game: Game): SyncEffectFunction 
             addPassiveEffectToStack(game, effect, data, `When another monster dies, ${data.it.name} dies.`);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDeath?.();
-            offDeath = null;
-        });
         return true;
     };
 }
@@ -589,9 +514,7 @@ export function cantBeAttackedEffect(game: Game): SyncEffectFunction {
 
 export function damageAlsoPlayerToTheEffect(game: Game, direction: "left" | "right"): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
+        listen(game, data.it, "on:damage:taken", (eventData: OnDamageTakenData) => {
             const { eventIssuer, target, source, damage } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(eventIssuer !== data.issuer) return;
@@ -606,20 +529,13 @@ export function damageAlsoPlayerToTheEffect(game: Game, direction: "left" | "rig
             addPassiveEffectToStack(game, effect, data, `Damage dealt to ${data.it.name} is also dealt to the player to their ${direction}.`);
         });
         
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
-
         return true;
     };
 }
 
 export function damageDealtToActivePlayerAlsoToTheEffect(game: Game, direction: "left" | "right"): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
+        listen(game, data.it, "on:damage:taken", (eventData: OnDamageTakenData) => {
             const { eventIssuer, target, source, damage } = eventData;
             if (data.issuer !== target) return;
             if(game.currentPlayer !== eventIssuer) return;
@@ -634,12 +550,6 @@ export function damageDealtToActivePlayerAlsoToTheEffect(game: Game, direction: 
             addPassiveEffectToStack(game, effect, data, `Damage dealt to ${data.it.name} is also dealt to the player to the active player's ${direction}.`);
         });
         
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
-
         return true;
     };
 }
@@ -707,10 +617,9 @@ export function statModifierWhileAtHealthEffect(game: Game, s: string): SyncEffe
         throw GameError.behavior("statModifierWhileAtHealthEffect could not determine stat to modify from string: " + s);
 
     return (data: EffectData) => {
-        let offGetStat: (() => void) | null = null;
         const statApplied = false;
 
-        offGetStat = game.emitter.on(event, (eventData: OnGetMonsterAttackPointsData | OnGetMonsterEvasionData) => {
+        listen(game, data.it, event, (eventData: OnGetMonsterAttackPointsData | OnGetMonsterEvasionData) => {
             const { eventIssuer, stat } = eventData;
             if (data.issuer !== eventIssuer) return;
             const currentHP = (data.issuer as Entity).currentHealthPoints;
@@ -720,11 +629,6 @@ export function statModifierWhileAtHealthEffect(game: Game, s: string): SyncEffe
                 }
             }
         });
-        // It stops when the monster leaves play or loses its abilities.
-        data.it.cleaners.push(() => {
-            offGetStat?.();
-            offGetStat = null;
-        });
         return true;
     };
 }
@@ -733,22 +637,10 @@ export function OnDealsCombatDamageEffect(game: Game, s: string): SyncEffectFunc
     const rest = s.substring("each time this deals combat damage to a player, they ".length).trim();
     const effect = effectParser(rest, game, true);
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
-            const { eventIssuer, target, source, damage } = eventData;
-            if (data.issuer !== target) return;
-            if (!(eventIssuer instanceof Player)) return;
-            if (!(source instanceof DiceRoll)) return;
-            const newData = new EffectData(data.it, () => eventIssuer as Player, [], data.visualEffectBox);
-            addPassiveEffectToStack(game, effect.effectFunction, newData, `Each time ${data.it.name} deals combat damage to a player, they ${rest}`);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:damage:taken",
+            ({ eventIssuer, target, source }) => data.issuer === target && eventIssuer instanceof Player && source instanceof DiceRoll,
+            effect.effectFunction, () => `Each time ${data.it.name} deals combat damage to a player, they ${rest}`,
+            ({ eventIssuer }) => new EffectData(data.it, () => eventIssuer as Player, [], data.visualEffectBox));
         return true;
     };
 }
@@ -758,22 +650,10 @@ export function OnDealsDamageEffect(game: Game, s: string): SyncEffectFunction {
     const effect = effectParser(rest, game, true); // a triggered ability: targets chosen as it resolves
     const combatOnly = s.startsWith("each time this deals combat damage");
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
-            const { eventIssuer, target, source, damage } = eventData;
-            if (data.issuer !== target) return;
-            if(!(eventIssuer instanceof Player)) return;
-            if(combatOnly && !(source instanceof DiceRoll)) return;
-            const newData = new EffectData(data.it, () => target as Player, [], data.visualEffectBox);
-            addPassiveEffectToStack(game, effect.effectFunction, newData, `Each time ${data.it.name} deals ${combatOnly ? "combat " : ""}damage, ${rest}`);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:damage:taken",
+            ({ eventIssuer, target, source }) => data.issuer === target && eventIssuer instanceof Player && (!combatOnly || source instanceof DiceRoll),
+            effect.effectFunction, () => `Each time ${data.it.name} deals ${combatOnly ? "combat " : ""}damage, ${rest}`,
+            ({ target }) => new EffectData(data.it, () => target as Player, [], data.visualEffectBox));
         return true;
     };
 }
@@ -786,9 +666,7 @@ export function combatDamageIsEffect(game: Game, s: string): SyncEffectFunction 
     if(numbers.length > 1)
         throw GameError.behavior("combatDamageIsEffect found too many numbers in string: " + s + " it is unexpected so far.");
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, target, source, damageArray } = eventData;
             if (data.issuer !== target) return;
             if(!(source instanceof DiceRoll)) return;
@@ -805,11 +683,6 @@ export function combatDamageIsEffect(game: Game, s: string): SyncEffectFunction 
             addReplacement(game, eventData, data, effect);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
@@ -818,21 +691,11 @@ export function onAttackingPlayerActivatesItemEffect(game: Game, s: string): Syn
     const rest = s.substring("each time the attacking player activates an item, they ".length).trim();
     const effect = effectParser(rest, game, true);
     return (data: EffectData) => {
-        let offActivate: (() => void) | null = null;
-        
-        offActivate = game.emitter.on("on:item:activated", (eventData: OnItemActivatedData) => {
-            const { eventIssuer, item } = eventData;
-            if (!(eventIssuer instanceof Player)) return;
-            if (!(eventIssuer.isEngagedInCombat)) return;
-            if (!data.issuer.isEngagedInCombat) return; // only the player attacking this monster
-            const newData = new EffectData(data.it, () => eventIssuer as Player, [], data.visualEffectBox);
-            addPassiveEffectToStack(game, effect.effectFunction, newData, `Each time the attacking player activates an item, they ${rest}`);
-        });
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offActivate?.();
-            offActivate = null;
-        });
+        // Only the player attacking this monster.
+        triggered(game, data, "on:item:activated",
+            ({ eventIssuer }) => eventIssuer instanceof Player && eventIssuer.isEngagedInCombat && data.issuer.isEngagedInCombat,
+            effect.effectFunction, `Each time the attacking player activates an item, they ${rest}`,
+            ({ eventIssuer }) => new EffectData(data.it, () => eventIssuer as Player, [], data.visualEffectBox));
         return true;
     };
 }
@@ -856,31 +719,21 @@ export function onAttackingPlayerRollsEffect(game: Game, s: string): SyncEffectF
     const rest = s.substring("when the attacking player rolls an attack roll of ".length +2).trim();
     const effect = effectParser(rest, game, true);
     return (data: EffectData) => {
-        let offRoll: (() => void) | null = null;
-        
-        offRoll = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
-            const { eventIssuer, dice: attackRoll } = eventData;
-            if (!(eventIssuer instanceof Player)) return;
-            if (!(eventIssuer.isEngagedInCombat)) return;
-            if(attackRoll.attackRoll !== true) return;
-            if(data.issuer.isEngagedInCombat === false) return;
-            if(attackRoll?.value !== roll) return;
-            const newData = new EffectData(data.it, () => eventIssuer as Player, [], data.visualEffectBox);
-            addPassiveEffectToStack(game, effect.effectFunction, newData, `When the attacking player rolls an attack roll of ${roll} ${rest}`);
-        });
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offRoll?.();
-            offRoll = null;
-        });
+        triggered(game, data, "on:dice:resolved", ({ eventIssuer, dice: attackRoll }) => {
+            if (!(eventIssuer instanceof Player)) return false;
+            if (!(eventIssuer.isEngagedInCombat)) return false;
+            if(attackRoll.attackRoll !== true) return false;
+            if(data.issuer.isEngagedInCombat === false) return false;
+            return attackRoll?.value === roll;
+        }, effect.effectFunction, `When the attacking player rolls an attack roll of ${roll} ${rest}`,
+            ({ eventIssuer }) => new EffectData(data.it, () => eventIssuer as Player, [], data.visualEffectBox));
         return true;
     };
 }
 
 export function onlyTakesCombatDamageOnAttackRollEffect(game: Game, values: number[]): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, target, source, damageArray } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(!(source instanceof DiceRoll)) return;
@@ -904,21 +757,14 @@ export function onlyTakesCombatDamageOnAttackRollEffect(game: Game, values: numb
             }
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
 
 export function cancelAttackAfterSecondAttackRollEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        let offTurnEnd: (() => void) | null = null;
         let atkCount = 0;
-        offDamage = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
+        listen(game, data.it, "on:dice:resolved", (eventData: OnRollData) => {
             const { dice, eventIssuer } = eventData;
             if (data.issuer.isEngagedInCombat !== true) return;
             if(dice.attackRoll !== true) return;
@@ -944,15 +790,8 @@ export function cancelAttackAfterSecondAttackRollEffect(game: Game): SyncEffectF
             }
         });
 
-        offTurnEnd = game.emitter.on("on:turn:end", (eventData: OnTurnEndData) => {
+        listen(game, data.it, "on:turn:end", (eventData: OnTurnEndData) => {
             atkCount = 0;
-        });
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-            offTurnEnd?.();
-            offTurnEnd = null;
         });
         return true;
     };
@@ -1029,9 +868,7 @@ export function onDeathChoosePlayerToDieEffect(game: Game): SyncEffectFunction {
 export function preventDamageOnRollEffect(game: Game, rolls: number[]): SyncEffectFunction {
     return (data: EffectData) => {
 
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, target, source, damageArray } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(!(eventIssuer instanceof Monster)) return;
@@ -1049,11 +886,6 @@ export function preventDamageOnRollEffect(game: Game, rolls: number[]): SyncEffe
             addReplacement(game, eventData, data, effect);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
@@ -1306,22 +1138,10 @@ export function onYouTakeCombatDamageEffect(game: Game, s: string, rolls: number
     const rest = s.substring(s.indexOf(",")+1).trim();
     const effect = effectParser(rest, game, true); // a triggered ability: targets chosen as it resolves
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
-            const { eventIssuer, target, source, damage } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            if(!(source instanceof DiceRoll)) return;
-            if(rolls.length > 0 && !rolls.includes(source.value)) return;
-            const newData = new EffectData(data.it, () => data.issuer, [target], data.visualEffectBox);
-            addPassiveEffectToStack(game, effect.effectFunction, newData, `Each time ${data.it.name} takes combat damage, it ${rest}`);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:damage:taken",
+            ({ eventIssuer, source }) => data.issuer === eventIssuer && source instanceof DiceRoll && (rolls.length === 0 || rolls.includes(source.value)),
+            effect.effectFunction, () => `Each time ${data.it.name} takes combat damage, it ${rest}`,
+            ({ target }) => new EffectData(data.it, () => data.issuer, [target], data.visualEffectBox));
         return true;
     };
 }
@@ -1330,37 +1150,22 @@ export function onThisTakesCombatDamageEffect(game: Game, s: string, rolls: numb
     const rest = s.substring(s.indexOf(",")+1).trim();
     const effect = effectParser(rest, game, true); // a triggered ability: targets chosen as it resolves
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
-            const { eventIssuer, target, source, damage } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            if(!(eventIssuer instanceof Monster)) return;
-            if(!(source instanceof DiceRoll)) return;
-            if(rolls.length > 0 && !rolls.includes((source as DiceRoll).value)) return;
-            const newData = new EffectData(data.it, () => data.issuer, [], data.visualEffectBox);
-            addPassiveEffectToStack(game, effect.effectFunction, newData, `Each time ${data.it.name} takes combat damage, it ${rest}`);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:damage:taken", ({ eventIssuer, source }) => data.issuer === eventIssuer && eventIssuer instanceof Monster
+                && source instanceof DiceRoll && (rolls.length === 0 || rolls.includes(source.value)),
+            effect.effectFunction, () => `Each time ${data.it.name} takes combat damage, it ${rest}`,
+            () => new EffectData(data.it, () => data.issuer, [], data.visualEffectBox));
         return true;
     };
 }
 
 export function onEveryOtherDamageEffect(game: Game, effect: EffectFunction): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
         let damageCount = 0;
 
-        offEndTurn = game.emitter.on("till:turn:end", () => {
+        listen(game, data.it, "till:turn:end", () => {
             damageCount = 0; // counted each turn
         });
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
+        listen(game, data.it, "on:damage:taken", (eventData: OnDamageTakenData) => {
             const { eventIssuer, target, source, damage } = eventData;
             if (data.issuer !== eventIssuer) return;
             // Add all effects as a single stack element
@@ -1371,13 +1176,6 @@ export function onEveryOtherDamageEffect(game: Game, effect: EffectFunction): Sy
             return true;
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        });
         return true;
     };
 }
@@ -1412,18 +1210,15 @@ export function playersWithMostItemsDieEffect(game: Game): SyncEffectFunction {
 
 export function noCombatDamageEveryOtherAttackRollEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offAttackRoll: (() => void) | null = null;
-        let offDamageWouldTake: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
         let prevent = true;
         
-        offAttackRoll = game.emitter.on("on:attack:roll", (eventData: OnRollData) => {
+        listen(game, data.it, "on:attack:roll", (eventData: OnRollData) => {
             const { eventIssuer, dice } = eventData;
             if(dice.attackRoll !== true) return;
             if (dice.attackData === null || data.issuer !== dice.attackData.target) return;
             prevent = !prevent; // toggle prevent on each attack roll
         });
-        offDamageWouldTake = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, source } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(!(source instanceof DiceRoll)) return;
@@ -1439,18 +1234,10 @@ export function noCombatDamageEveryOtherAttackRollEffect(game: Game): SyncEffect
 
 
 
-        offEndTurn = game.emitter.on("on:turn:end", (eventData: OnTurnEndData) => {
+        listen(game, data.it, "on:turn:end", (eventData: OnTurnEndData) => {
             prevent = true; // reset at end of turn: the next first roll is toggled to deal damage
         });
 
-        data.it.cleaners.push(() => {
-            offAttackRoll?.();
-            offAttackRoll = null;
-            offDamageWouldTake?.();
-            offDamageWouldTake = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        });
         return true;
     };
 }

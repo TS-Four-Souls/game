@@ -2026,10 +2026,7 @@ export function possessAnotherPlayerItemsEffect(game: Game, lootAmount: number, 
         game.cardHandler.rechargeMultiple(target, data.it);
 
         const stopActivatingItems = issuer.allowActivatingItemsOf(target);
-        const offTillTurnEnd = game.emitter.on("till:turn:end", () => {
-            stopActivatingItems();
-            offTillTurnEnd();
-        });
+        new passive.Lasting(game).atEnd(stopActivatingItems).tillEndOfTurn();
         const offTurnEnd = game.emitter.on("on:turn:end", (eventData: OnTurnEndData) => {
             if (eventData.eventIssuer !== issuer) return;
             offTurnEnd();
@@ -2164,7 +2161,6 @@ export function playForFreeTargetEffect(game: Game): AsyncEffectFunction {
 
 export function changeNumberInEffectTextEffect(game: Game, val: number, min: number, max: number): AsyncEffectFunction {
     return async (data: EffectData): Promise<boolean> => {
-        let offEndTurn : null | (() => void) = null;
         let cleanTarget = (): void => {};
         const target = data.next as (ItemCard | LootCardEffect);
         if(!target || !(target instanceof ItemCard || target instanceof LootCardEffect))
@@ -2301,11 +2297,7 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
             game.stack._stack[oldIndex] = game.stack._stack.at(-1)!;
             game.stack._stack.pop();
         }
-        offEndTurn = game.emitter.on("till:turn:end", () => {
-            offEndTurn?.();
-            offEndTurn = null;
-            cleanTarget()
-        });
+        new passive.Lasting(game).tillEndOfTurn().atEnd(() => cleanTarget());
         
         return true;
     };
@@ -3623,12 +3615,7 @@ export function makePlayerPutRandomLootUnderThisEffect(game: Game): SyncEffectFu
         game.cardHandler.putXUnderY(data.it, lootToPutUnder);
         const copy = game.cardHandler.copyCard(lootToPutUnder) as LootCard;
         const removeFunction = game.cardHandler.addFreeCard(data.issuer, copy, data.it);
-        let offEndTurn: (() => void) | null = null;
-        offEndTurn = game.emitter.on("till:turn:end", () => {
-            removeFunction();
-            offEndTurn?.();
-            offEndTurn = null;
-        });
+        new passive.Lasting(game).atEnd(removeFunction).tillEndOfTurn();
         return true;
     };
 }
@@ -3810,12 +3797,7 @@ export function revealHandAndAddFreeCopyEffect(game: Game, issuerIsCurrentPlayer
         if(!selectedCard) return false;
         const copy = game.cardHandler.copyCard(selectedCard) as LootCard;
         const removeFunction = game.cardHandler.addFreeCard(issuer, copy, data.it);
-        let offEndTurn: (() => void) | null = null;
-        offEndTurn = game.emitter.on("till:turn:end", () => {
-            removeFunction();
-            offEndTurn?.();
-            offEndTurn = null;
-        });
+        new passive.Lasting(game).atEnd(removeFunction).tillEndOfTurn();
         return true;
     };
 }
@@ -4178,32 +4160,16 @@ export function activePlayerChoosePlayerMustAttackThisAfterEachAttackRollEffect(
         if (!(monster instanceof Monster) || monster.isDead || !game.monsters.includes(monster))
             return false;
         room.makeAnAttackRollAfterEachAttackRollEffect(game)(new EffectData(data.it, () => target, [], data.visualEffectBox));
-        let offEndTurn: (() => void) | null = null;
-        let offDeath: (() => void) | null = null;
-
-        // Everything goes at the end of the turn, or as this dies or leaves play (its cleaners), whichever comes first;
-        // the cleaner too, so the card keeps nothing.
-        const cleanup = (): void => {
-            offEndTurn?.();
-            offEndTurn = null;
-            offDeath?.();
-            offDeath = null;
-            data.it.removeCleaner(cleanup);
-        }
-        offDeath = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
+        // Everything goes at the end of the turn ("if this dies this turn": the end phase included), or as this dies or
+        // leaves play (its cleaners), whichever comes first; the cleaner too, so the card keeps nothing.
+        const lasting = new passive.Lasting(game);
+        lasting.on("on:death:monster", (eventData: OnDeathMonsterData) => {
             const { eventIssuer } = eventData;
             if(eventIssuer !== data.it.entity)
                 return;
             game.gainTreasure(target, nbTreasureCompensation);
-            cleanup();
-        });
-
-        // "If this dies this turn": the end phase included.
-        offEndTurn = game.emitter.on("till:turn:end", () => {
-            cleanup();
-        });
-
-        data.it.cleaners.push(cleanup);
+            lasting.end();
+        }).tillEndOfTurn().withCard(data.it).atEnd(() => data.it.removeCleaner(lasting.end));
         return true;
     };
 }

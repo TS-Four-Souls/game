@@ -131,6 +131,93 @@ export function addReplacement(game: Game, event: { replacements: Replacement[] 
     });
 }
 
+/**
+ * Listens to the event for as long as the card keeps the ability: its cleaners unsubscribe the listener. Returns the
+ * unsubscriber, for a listener that also ends itself.
+ */
+export function listen<T extends TriggerEvent>(game: Game, card: Card, event: T, listener: (eventData: TriggerEventDataMap[T]) => void): () => void {
+    const off = game.emitter.on(event, listener);
+    card.cleaners.push(off);
+    return off;
+}
+
+/** One stack element for several effects: each in turn, whatever each answers. */
+export function inSequence(effectFunctions: EffectFunction[]): AsyncEffectFunction {
+    return async (effectData: EffectData): Promise<boolean> => {
+        for (const func of effectFunctions)
+            await func(effectData);
+        return true;
+    };
+}
+
+/**
+ * A triggered ability, for as long as the card keeps it: each time `event` happens and `when` holds, `effect` goes on the
+ * stack with the data `dataFor` gives. By default that is the ability's own data, which every trigger of it shares; a
+ * trigger given its own (`data.withIssuer`, new data) keeps its targets and choices while another waits on the stack.
+ */
+export function triggered<T extends TriggerEvent>(
+    game: Game,
+    data: EffectData,
+    event: T,
+    when: (eventData: TriggerEventDataMap[T]) => boolean,
+    effect: EffectFunction,
+    description: string | (() => string),
+    dataFor: (eventData: TriggerEventDataMap[T]) => EffectData = () => data,
+): () => void {
+    return listen(game, data.it, event, (eventData) => {
+        if (!when(eventData)) return;
+        addPassiveEffectToStack(game, effect, dataFor(eventData), typeof description === "string" ? description : description());
+    });
+}
+
+/**
+ * What an effect sets up for a while (till end of turn, till used...): the listeners it adds and what undoes the rest.
+ * `end` ends it all once, each in the order it was added: as it is used up (its listeners may end it), at the end of the
+ * turn (`tillEndOfTurn`) or with the card (`withCard`), whichever comes first.
+ */
+export class Lasting {
+    private readonly ends: (() => void)[] = [];
+    private ended = false;
+
+    constructor(private readonly game: Game) {}
+
+    /** Listens till it ends. */
+    on<T extends TriggerEvent>(event: T, listener: (eventData: TriggerEventDataMap[T]) => void): this {
+        this.ends.push(this.game.emitter.on(event, listener));
+        return this;
+    }
+
+    /** Undoes something as it ends. */
+    atEnd(undo: () => void): this {
+        this.ends.push(undo);
+        return this;
+    }
+
+    /** Shows the effect on the entity (a temporary effect) till it ends. */
+    shown(entity: Entity, temporaryEffect: TemporaryEffect): this {
+        entity.addTemporaryEffect(temporaryEffect);
+        return this.atEnd(() => entity.removeTemporaryEffect(temporaryEffect));
+    }
+
+    /** Ends at the end of the turn ("till:turn:end": the end phase included). */
+    tillEndOfTurn(): this {
+        return this.on("till:turn:end", this.end);
+    }
+
+    /** Ends with the card too: as its cleaners run (it leaves play, changes control...). */
+    withCard(card: Card): this {
+        card.cleaners.push(this.end);
+        return this;
+    }
+
+    /** Ends it, the first time only. */
+    readonly end = (): void => {
+        if (this.ended) return;
+        this.ended = true;
+        for (const end of this.ends) end();
+    };
+}
+
 /** Listens to a gain with replacement effects (see `Game.emitGain`); each player then under two or more of them orders them. */
 export function onGainReplacement<E extends GainReplacementEvent>(game: Game, event: E, listener: (eventData: TriggerEventDataMap[E]) => void): () => void {
     const off = game.emitter.on(event, listener);
@@ -156,9 +243,6 @@ export function asYourTurnEffect(game: Game, step: "as:turn:start" | "as:turn:en
 // Card text: "Prevent the first X damage you would take each turn."
 export function preventFirstDamageEachTurnEffect(amount: number, game: Game): SyncEffectFunction {
     return (data:EffectData) => {
-        let offDamage: (() => void) | null = null;
-        let offTurn: (() => void) | null = null;
-        
         let target = data.issuer;
         if(data.targets.length == 0)
             target = data.issuer;
@@ -181,7 +265,7 @@ export function preventFirstDamageEachTurnEffect(amount: number, game: Game): Sy
                 }
 
         // Listen for the next damage event on this player
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, damageArray } = eventData;
             if (target !== eventIssuer) return;
             if( remainingDamageToPrevent <= 0) return;
@@ -199,17 +283,10 @@ export function preventFirstDamageEachTurnEffect(amount: number, game: Game): Sy
         });
 
         // Expire at end of turn if unused
-        offTurn = game.emitter.on("on:turn:start", () => {
+        listen(game, data.it, "on:turn:start", () => {
             remainingDamageToPrevent = amount;
         });
 
-        const cleanup = (): void => {
-            offDamage?.();
-            offTurn?.();
-            offDamage = null;
-            offTurn = null;
-        };
-        data.it.cleaners.push(cleanup);
         return true;
     };
 }
@@ -220,8 +297,6 @@ export function preventFirstDamageEachTurnEffect(amount: number, game: Game): Sy
 // onIssuer: "you would take", always its issuer, never a target (one chosen for another effect of the ability).
 export function preventNextDamageUpToEffect(amount: number, game: Game, type: "combat" | "any" = "any", cleanupWithCard: boolean = false, onIssuer: boolean = false): SyncEffectFunction {
     return (data:EffectData) => {
-        let offDamage: (() => void) | null = null;
-        let offTurn: (() => void) | null = null;
         const temp: TemporaryEffect = getTemporaryEffect(data);
         const target = onIssuer ? data.issuer : chosenEntityOrIssuer(data);
 
@@ -244,20 +319,12 @@ export function preventNextDamageUpToEffect(amount: number, game: Game, type: "c
                 }
             }
 
-        target.addTemporaryEffect(temp);
-
-        const cleanup = (): void => {
-            target.removeTemporaryEffect(temp);
-            offDamage?.();
-            offTurn?.();
-            offDamage = null;
-            offTurn = null;
-        };
+        const lasting = new Lasting(game).shown(target, temp);
         if (cleanupWithCard)
-            data.it.cleaners.push(cleanup);
+            lasting.withCard(data.it);
 
         // Listen for the next damage event on this player
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        lasting.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, damageArray, source } = eventData;
             if (target !== eventIssuer) return;
             if(type === "combat" && source instanceof DiceRoll === false)
@@ -270,12 +337,12 @@ export function preventNextDamageUpToEffect(amount: number, game: Game, type: "c
                     // Noted as this turn's first instance (it isn't, with 0 damage left): otherwise the ability, subscribed
                     // again by a change of control and back, saw no instance this turn and gave a new shield.
                     target.noteDamageInstance(source);
-                    cleanup();
+                    lasting.end();
                 }
                 return false;
             }
             const effect: EffectFunction = () => {
-                cleanup(); // One-shot: used by this instance even if another effect already prevented it
+                lasting.end(); // One-shot: used by this instance even if another effect already prevented it
                 const current = damageArray[0] ?? 0;
                 if( current <= 0) return false;
                 const prevented = Math.min(current, amount);
@@ -285,8 +352,8 @@ export function preventNextDamageUpToEffect(amount: number, game: Game, type: "c
             addReplacement(game, eventData, data, effect);
         });
 
-        // Expire at end of turn if unused
-        offTurn = game.emitter.on("till:turn:end", cleanup); // the end of the turn: it may be played after the "at the end of turn" triggers
+        // Expire at end of turn if unused: the end of the turn, as it may be played after the "at the end of turn" triggers.
+        lasting.tillEndOfTurn();
 
         return true;
     };
@@ -294,9 +361,7 @@ export function preventNextDamageUpToEffect(amount: number, game: Game, type: "c
 
 export function preventDamageToCurrentPlayerAndDealToRandomPlayerEffect(game: Game, damage: number): SyncEffectFunction {
     return (data:EffectData) => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, target, source } = eventData;
             if (data.issuer !== target) return;
             if( source instanceof DiceRoll === false) return;
@@ -310,10 +375,6 @@ export function preventDamageToCurrentPlayerAndDealToRandomPlayerEffect(game: Ga
             addReplacement(game, eventData, data, effect);
         });
 
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
@@ -330,9 +391,7 @@ export function preventDamageToCurrentPlayerAndDealToRandomPlayerEffect(game: Ga
 
 export function preventDeathAndAddCounterAndGainRewardsEffect(game: Game, dieAtXCounters: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offWouldDeath: (() => void) | null = null;
-        
-        offWouldDeath = game.emitter.on("on:death:would-death", (eventData: OnDeathWouldDeathData) => {
+        listen(game, data.it, "on:death:would-death", (eventData: OnDeathWouldDeathData) => {
             const issuer = data.issuer;
             if(!(issuer instanceof Animated) && !(issuer instanceof Monster)) return false;
             if(eventData.eventIssuer !== issuer) return false;
@@ -348,10 +407,6 @@ export function preventDeathAndAddCounterAndGainRewardsEffect(game: Game, dieAtX
             });
         });
 
-        data.it.cleaners.push(() => {
-            offWouldDeath?.();
-            offWouldDeath = null;
-        });
         return true;
     };
 }
@@ -359,9 +414,7 @@ export function preventDeathAndAddCounterAndGainRewardsEffect(game: Game, dieAtX
 
 export function voteOnWhipOrWhiffEffect(game: Game, damageIfWhipWins: number, lootIfWhiffWins: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offWouldTakeDamage: (() => void) | null = null;
-
-        offWouldTakeDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             if(eventData.eventIssuer !== data.it.entity) return false;
             const effect: EffectFunction = async (data: EffectData) => {
                 const whip = `WHIP! (prevent the damage this would take and each non-active player takes ${damageIfWhipWins} damage)`;
@@ -386,36 +439,24 @@ export function voteOnWhipOrWhiffEffect(game: Game, damageIfWhipWins: number, lo
             addReplacement(game, eventData, data, effect);
         });
 
-        data.it.cleaners.push(() => {
-            offWouldTakeDamage?.();
-            offWouldTakeDamage = null;
-        });
         return true;
     };
 }
 
 export function extraAttackAndDeathTriggerEffect(game: Game, dc: number): AsyncEffectFunction {
     return async (data:EffectData) => {
-        let offDeath: (() => void) | null = null;
-        let offTurnEnd: (() => void) | null = null;
         const issuer = game.currentPlayer;
         const target = (await data.selectAndRecord(game, issuer as Player, 1, 1, game.players.filter(p => p !== issuer && !p.isDead), toSerializedTranslation("pending.playerToAttack"), data.serializedCardAndBox, true, true)).selected[0];
         if(!target) return false;
         game.entityHandler.makePlayerAttackable(target, dc, data.cardAndBox);
         game.entityHandler.playerMustAttack(issuer, [target], data.it, false);
-        offDeath = game.emitter.on("on:death:penalty", (eventData: OnDeathPenaltyData) => {
+        new Lasting(game).on("on:death:penalty", (eventData: OnDeathPenaltyData) => {
             if(eventData.eventIssuer !== target) return;
             eventData.itemsLost.forEach(item => {
                 game.cardHandler.give(target, issuer, item);
             });
             eventData.itemsLost = [];
-        });
-        offTurnEnd = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
-                offDeath?.();
-                offTurnEnd?.();
-                offDeath = null;
-                offTurnEnd = null;
-        });
+        }).tillEndOfTurn();
 
         return true;
     }
@@ -423,16 +464,10 @@ export function extraAttackAndDeathTriggerEffect(game: Game, dc: number): AsyncE
 
 export function onlyRechargeableByOwnAbilitiesEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offRecharge: (() => void) | null = null;
-
-        offRecharge = game.emitter.on("on:recharge", (eventData: OnRechargeData) => {
+        listen(game, data.it, "on:recharge", (eventData: OnRechargeData) => {
             if (data.it !== eventData.card) return;
             if(eventData.reason === data.it) return;
             eventData.shouldRecharge = false;
-        });
-        data.it.cleaners.push(() => {
-            offRecharge?.();
-            offRecharge = null;
         });
         return true;
     };
@@ -500,13 +535,12 @@ export function temporaryStatModifierEffect(
         for(const adder of adders)
             adder(target, amount, data.it);
         
-        // Register cleanup to reverse at end of turn
-        const offTurn = game.emitter.on("till:turn:end", () => {
+        // Reversed at the end of the turn
+        new Lasting(game).atEnd(() => {
             for(const adder of adders)
                 adder(target, -amount, data.it);
             target.removeTemporaryEffect(temp);
-            offTurn();
-        });
+        }).tillEndOfTurn();
         
         return true;
     };
@@ -514,8 +548,7 @@ export function temporaryStatModifierEffect(
 
 export function rechargeCharacterOnFirstActivationEachRoundEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offUseChara: (() => void) | null = null;
-        offUseChara = game.emitter.on("on:card:activated", (eventData: OnCardActivatedData) => {
+        listen(game, data.it, "on:card:activated", (eventData: OnCardActivatedData) => {
             if(eventData.eventIssuer !== data.issuer) return;
             if(eventData.effectId !== "tap") return;
             if(data.issuer instanceof Player === false) return;
@@ -526,28 +559,19 @@ export function rechargeCharacterOnFirstActivationEachRoundEffect(game: Game): S
             data.it.abilityUses.set("rechargeCharacterFirstActivation", round);
             game.cardHandler.recharge(data.issuer.character);
         });
-        data.it.cleaners.push(() => {
-            offUseChara?.();
-            offUseChara = null;
-        });
         return true;
     }
 }            
 
 export function randomDeathPenaltyItemEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDeath: (() => void) | null = null;
-        offDeath = game.emitter.on("on:death:penalty", (eventData: OnDeathPenaltyData) => {
+        listen(game, data.it, "on:death:penalty", (eventData: OnDeathPenaltyData) => {
             if(eventData.eventIssuer !== data.issuer) return;
             if(data.issuer instanceof Player === false) return;
             if(eventData.itemsLost.length === 0) return;
             const losableItems = data.issuer.inPlay.filter(card => card.eternal === false) as ItemCard[];
             shuffle<ItemCard>(game.random, losableItems);
             eventData.itemsLost = losableItems.slice(0, eventData.itemsLost.length);
-        });
-        data.it.cleaners.push(() => {
-            offDeath?.();
-            offDeath = null;
         });
         return true;
     }
@@ -615,10 +639,7 @@ export function whileYouControlThisSoulEffect(effectFunctions: EffectFunction[],
 
 export function atStartAndDamageGivenDealDamageToRandomPlayerEffect(damage: number, game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offTurn: (() => void) | null = null;
-        let offDamage: (() => void) | null = null;
-
-        offTurn = game.emitter.on("on:turn:start", () => {
+        listen(game, data.it, "on:turn:start", () => {
             const effect:EffectFunction = () => 
                 {
                     const id = Math.floor(game.random() * game.players.length);
@@ -629,7 +650,7 @@ export function atStartAndDamageGivenDealDamageToRandomPlayerEffect(damage: numb
             addPassiveEffectToStack(game, effect, data, "", data.visualEffectBox);
         });
 
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
+        listen(game, data.it, "on:damage:taken", (eventData: OnDamageTakenData) => {
             if (eventData.target !== data.issuer) return;
             if (eventData.damage === 0) return;
             if(eventData.source instanceof DiceRoll === false) return;
@@ -641,13 +662,6 @@ export function atStartAndDamageGivenDealDamageToRandomPlayerEffect(damage: numb
                     return true;
                 }
             addPassiveEffectToStack(game, effect, data, "", data.visualEffectBox);
-        });
-
-        data.it.cleaners.push(() => {
-            offTurn?.();
-            offDamage?.();
-            offTurn = null;
-            offDamage = null;
         });
 
         return true;
@@ -689,10 +703,7 @@ export function playersWithGutCountersHaveDCAndCanBeAttackedEffect(game: Game, d
 }
 export function onFirstKillMonsterYourTurnEffect(effectFunctions: EffectFunction[], game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offKill: (() => void) | null = null;
-        let offTurnStart: (() => void) | null = null;
-
-        offKill = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
+        listen(game, data.it, "on:death:monster", (eventData: OnDeathMonsterData) => {
             if(game.currentPlayer !== data.issuer) return;
             if (eventData.target !== data.issuer) return;
             // Kept on the card: a change of control and back (or a flip) subscribes this again.
@@ -708,22 +719,13 @@ export function onFirstKillMonsterYourTurnEffect(effectFunctions: EffectFunction
             addPassiveEffectToStack(game, effect, data, "First time you kill a monster on your turn.");
         });
 
-        data.it.cleaners.push(() => {
-            offKill?.();
-            offTurnStart?.();
-            offKill = null;
-            offTurnStart = null;
-        });
-
         return true;
     }
 }
 
 export function preventDamageNotOnYourTurnEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, damageArray } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(game.currentPlayer === data.issuer) return;
@@ -734,22 +736,16 @@ export function preventDamageNotOnYourTurnEffect(game: Game): SyncEffectFunction
                 }
             addReplacement(game, eventData, data, effect);
         });
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
 
 export function cancelLootCardThatTargetsYouEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offLoot: (() => void) | null = null;
-        let offTurnEnd: (() => void) | null = null;
         // Kept on the card: a change of control and back (or a flip) subscribes this again.
         const thisTurn = (): string => `${game.turnHandler.turnId}:${String((data.issuer as { id?: string }).id)}`;
 
-        offLoot = game.emitter.on("on:loot:played", (eventData: OnLootPlayedData) => {
+        listen(game, data.it, "on:loot:played", (eventData: OnLootPlayedData) => {
             const { eventIssuer, card, targets, stackId } = eventData;
             if (data.issuer === eventIssuer) return;
             if (data.it.abilityUses.get("cancelLootTargetingYou") === thisTurn()) return;
@@ -766,12 +762,6 @@ export function cancelLootCardThatTargetsYouEffect(game: Game): SyncEffectFuncti
             }
             addPassiveEffectToStack(game, effect, data, "Cancel the first loot card that targets you each turn.");
             data.it.abilityUses.set("cancelLootTargetingYou", thisTurn());
-        });
-        data.it.cleaners.push(() => {
-            offLoot?.();
-            offLoot = null;
-            offTurnEnd?.();
-            offTurnEnd = null;
         });
         return true;
     };
@@ -963,9 +953,7 @@ export function rollAndMayChangeNextRollForThis(game: Game): SyncParsedEffect {
 
 export function combatDamageModifierOnAttackRollEffect(game: Game, attackRolls: number[], modifier: number | "double", side: "taken" | "dealt"): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:attack:roll:modifier", (eventData: OnRollData) => {
+        listen(game, data.it, "on:attack:roll:modifier", (eventData: OnRollData) => {
             const { eventIssuer, dice} = eventData;
             if (eventIssuer !== data.issuer) return;
             if (!attackRolls.includes(dice.value)) return;
@@ -985,27 +973,19 @@ export function combatDamageModifierOnAttackRollEffect(game: Game, attackRolls: 
             }
         });
 
-        data.it.cleaners.push(() => {
-            offDamage?.();
-        });
         return true;
     };
 }
 
 export function endTurnOnAttackRollXEffect(game: Game, rollValue: number) {
     return (data: EffectData): boolean => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:attack:roll", (eventData: OnRollData) => {
+        listen(game, data.it, "on:attack:roll", (eventData: OnRollData) => {
             const { eventIssuer, dice } = eventData;
             if (eventIssuer !== data.issuer) return;
             if (dice.value !== rollValue) return;
             addPassiveEffectToStack(game, active.endTurnAndResetStackEffect(game), data, `End your turn on attack roll of ${rollValue}.`);
         });
 
-        data.it.cleaners.push(() => {
-            offDamage?.();
-        });
         return true;
     };
 }
@@ -1019,20 +999,9 @@ export function cancelNextDeathOfAPlayer(game: Game, description: string): Async
             await active.endTurnAndResetStackEffect(game)(data);
             return true;
         }
-        let offDeath: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
         const temp: TemporaryEffect = getTemporaryEffect(data);
-        target.addTemporaryEffect(temp);
-
-        const clean: ()=> void =()=>
-        {
-            target.removeTemporaryEffect(temp);
-            offDeath?.();
-            offDeath = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        }
-        offDeath = game.emitter.on("on:death:would-death", (eventData) => {
+        const lasting = new Lasting(game).shown(target, temp);
+        lasting.on("on:death:would-death", (eventData) => {
             const eventIssuer = eventData.eventIssuer;
             if(eventIssuer !== target)
                 return false;
@@ -1040,19 +1009,18 @@ export function cancelNextDeathOfAPlayer(game: Game, description: string): Async
                 game.entityHandler.preventDeath(target);
                 if(game.currentPlayer === target)
                     await active.endTurnAndResetStackEffect(game)(data);
-                clean();
+                lasting.end();
                 return true;
             });
         });
-        offEndTurn = game.emitter.on("till:turn:end", ()=>{clean();});
+        lasting.tillEndOfTurn();
         return true;
     };
 }
 
 export function chooseMonsterWhenAnotherPlayerAttacksMonsterEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offAttack: (() => void) | null = null;
-        offAttack = game.emitter.on("on:attack:declared:monster", ({ eventIssuer, monster }) => {
+        listen(game, data.it, "on:attack:declared:monster", ({ eventIssuer, monster }) => {
             if (eventIssuer === data.issuer) return;
             const effect: EffectFunction = async (effectData: EffectData) => {
                 const monsters = game.encounters.monsters.filter(m => game.actions.canDeclareAttackOnEntity(eventIssuer, m, false) === true);
@@ -1066,10 +1034,6 @@ export function chooseMonsterWhenAnotherPlayerAttacksMonsterEffect(game: Game): 
                 return true;
             }             
             addPassiveEffectToStack(game, effect, data, `Choose which monster ${eventIssuer.id} attacks.`);
-        });
-        data.it.cleaners.push(() => {
-            offAttack?.();
-            offAttack = null;
         });
         return true;
     };
@@ -1121,23 +1085,15 @@ export function nextShopItemThisTurnCosts(game: Game, cost: number, anyPlayer: b
         const player = anyPlayer || !(data.issuer instanceof Player) ? null : data.issuer;
         const override = { player, price: cost, turnId: game.turnHandler.turnId };
         game.shop.priceOverrides.push(override);
-        let offPurchase: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
-
-        const clean = (): void => {
+        const lasting = new Lasting(game).atEnd(() => {
             const index = game.shop.priceOverrides.indexOf(override);
             if (index >= 0) game.shop.priceOverrides.splice(index, 1);
-            offPurchase?.();
-            offEndTurn?.();
-            offPurchase = null;
-            offEndTurn = null;
-        };
-        offPurchase = game.emitter.on("on:purchase:success", ({ eventIssuer, index }) => {
+        });
+        lasting.on("on:purchase:success", ({ eventIssuer, index }) => {
             if (index === "top") return;
             if (player !== null && eventIssuer !== player) return;
-            clean();
-        });
-        offEndTurn = game.emitter.on("till:turn:end", clean);
+            lasting.end();
+        }).tillEndOfTurn();
         return true;
     };
 }
@@ -1376,31 +1332,21 @@ export function chickenEffect(game: Game, evasion: number): SyncEffectFunction {
 // Replaces damage amount with a specific value.
 export function setNextDamageToXEffect(setTo: number, game: Game): SyncEffectFunction {
     return (data:EffectData) => {
-        let offDamage: (() => void) | null = null;
-        let offTurn: (() => void) | null = null;
         const temp: TemporaryEffect = getTemporaryEffect(data);
         const target = chosenEntityOrIssuer(data);
-        target.addTemporaryEffect(temp);
-
-        const cleanup = (): void => {
-            target.removeTemporaryEffect(temp);
-            offDamage?.();
-            offTurn?.();
-            offDamage = null;
-            offTurn = null;
-        };
+        const lasting = new Lasting(game).shown(target, temp);
         // Listen for the next damage event on this player
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        lasting.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, damageArray } = eventData;
             if (target !== eventIssuer) return;
             addReplacement(game, eventData, data, () => {
                 damageArray[0] = Math.min(damageArray[0] ?? 0, setTo); // reduced to, never raised to
-                cleanup(); // one-shot
+                lasting.end(); // one-shot
                 return true;
             });
         });
         // Expire at end of turn if unused
-        offTurn = game.emitter.on("till:turn:end", cleanup);
+        lasting.tillEndOfTurn();
         return true;
     };
 }
@@ -1470,18 +1416,15 @@ export function preventAllDamageAndEndTurnOnRollEffect(game: Game, rollValues: n
     const minValue = Math.min(...rollValues);
     const maxValue = Math.max(...rollValues);
     return (data: EffectData) => {
-        let offDamageWouldBeTaken: (() => void) | null = null;
-        let offRoll: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
-
-        offRoll = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
+        const lasting = new Lasting(game);
+        lasting.on("on:dice:resolved", (eventData: OnRollData) => {
             const { eventIssuer, dice } = eventData;
             if (eventIssuer !== data.issuer) return;
             if(dice.value < minValue || dice.value > maxValue) return;
             addPassiveEffectToStack(game, active.endTurnAndResetStackEffect(game), data, `End your turn on dice roll of ${dice.value}.`);
         });
 
-        offDamageWouldBeTaken = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        lasting.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             if (eventData.eventIssuer !== data.issuer) return;
             addReplacement(game, eventData, data, () => {
                 eventData.damageArray[0] = 0;
@@ -1489,14 +1432,7 @@ export function preventAllDamageAndEndTurnOnRollEffect(game: Game, rollValues: n
             });
         });
 
-        offEndTurn = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
-            offRoll?.();
-            offEndTurn?.();
-            offDamageWouldBeTaken?.();
-            offEndTurn = null;
-            offRoll = null;
-            offDamageWouldBeTaken = null;
-        });
+        lasting.tillEndOfTurn();
 
         return true;
     };
@@ -1562,18 +1498,12 @@ export function firstAttackRollsModifierEffect(game: Game, modifier: number, rol
 
 export function attackRollCountsAsMissEffect(game: Game, rollValues: number[]): SyncEffectFunction {
     return (data: EffectData) => {
-        let offAttackRoll: (() => void) | null = null;
-
-        offAttackRoll = game.emitter.on("on:attack:roll:modifier", (eventData: OnRollData) => {
+        listen(game, data.it, "on:attack:roll:modifier", (eventData: OnRollData) => {
             const { eventIssuer, dice } = eventData;
             if (eventIssuer !== data.issuer) return;
             if(dice.attackData === null) return;
             for (const value of rollValues)
                 dice.attackData.forcedMisses.add(value);
-        });
-        data.it.cleaners.push(() => {
-            offAttackRoll?.();
-            offAttackRoll = null;
         });
         return true;
     };
@@ -1612,7 +1542,6 @@ function discardCurseWhenOwnerDies(game: Game, data: EffectData, owner: Player):
 
 export function playWithTopLootRevealedAndCanPlayTopEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offTurnEnd: (() => void) | null = null;
         const issuer = data.issuer;
         if(!(issuer instanceof Player))
             return false;
@@ -1620,14 +1549,12 @@ export function playWithTopLootRevealedAndCanPlayTopEffect(game: Game): SyncEffe
         for (const player of game.players) {
             player.addCanSeeTopOfLootDeck(1);
         }
-        offTurnEnd = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
+        new Lasting(game).atEnd(() => {
             for (const player of game.players) {
                 player.addCanSeeTopOfLootDeck(-1);
             }
             issuer.addCanPlayTopOfLootDeck(-1);
-            offTurnEnd?.();
-            offTurnEnd = null;
-        });
+        }).tillEndOfTurn();
         return true;
     };
 }
@@ -1748,34 +1675,17 @@ export function onDamageTakenEffect(
     game: Game
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
-            const { eventIssuer, target: dealer, source, damage } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            // Each trigger gets its own data: two triggers waiting on the stack (damage taken twice)
-            // must each resolve with their own damage amount.
-            const triggerData = data.withIssuer(data.issuerProvider);
-            triggerData.targets = [];
-            triggerData.addTarget(damage);
-
-            // Add all effects as a single stack element
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of effectFunctions) {
-                    await func(effectData);
-                }
-                return true;
-            };
-            // Should not work if damage is 0 or less
-            if(damage != null && damage > 0)
-                addPassiveEffectToStack(game, effect, triggerData, "On damage taken effect");
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        // Each trigger gets its own data: two triggers waiting on the stack (damage taken twice) must each resolve with
+        // their own damage amount. None for no damage (0 or less).
+        triggered(game, data, "on:damage:taken",
+            ({ eventIssuer, damage }) => data.issuer === eventIssuer && damage != null && damage > 0,
+            inSequence(effectFunctions), "On damage taken effect",
+            ({ damage }) => {
+                const triggerData = data.withIssuer(data.issuerProvider);
+                triggerData.targets = [];
+                triggerData.addTarget(damage);
+                return triggerData;
+            });
         return true;
     };
 }
@@ -1787,35 +1697,14 @@ export function beforeDeathPenaltyEffect(
     game: Game
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
-            const { eventIssuer, target: dealer, source } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            
-            // Add all effects as a single stack element
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of effectFunctions) {
-                    await func(effectData);
-                }
-                return true;
-            };
-            addPassiveEffectToStack(game, effect, data, "Before death penalty effect");
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:death:before-penalty", ({ eventIssuer }) => data.issuer === eventIssuer,
+            inSequence(effectFunctions), "Before death penalty effect");
         return true;
     };
 }
 
 export function gainEternalTillEndOfTurnEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offTurn: (() => void) | null = null;
-
         let turnedEternal: ItemCard[] = [];
         const target = data.next;
         if(!target || !(target instanceof Player))
@@ -1832,15 +1721,13 @@ export function gainEternalTillEndOfTurnEffect(game: Game): SyncEffectFunction {
         // Till end of turn: the end phase included (an item destroyed by an end of turn effect is still eternal).
         // A continuous effect of a resolved ability (Algiz): it lasts till then even if the card leaves its zone meanwhile
         // (no card cleaner: the items stayed eternal for good).
-        offTurn = game.emitter.on("till:turn:end", () => {
+        new Lasting(game).atEnd(() => {
             for(const card of turnedEternal)
                 card.setEternal(false);
             for(const card of turnedEternal)
                 game.emit("on:card:eternal:changed", { eventIssuer: game.getOwner(card), card }, false);
             turnedEternal = [];
-            offTurn?.();
-            offTurn = null;
-        });
+        }).tillEndOfTurn();
         return true;
     };
 }
@@ -1866,11 +1753,10 @@ export function offerHighFiveEffect(game: Game, rolls: number[]): SyncEffectFunc
                         const before = data.it.cleaners.length;
                         monster.noCombatDamageOnAttackRollEffect(game, rolls)(newData);
                         const highFiveCleaners = data.it.cleaners.splice(before);
-                        const offTurnEnd = game.emitter.on("till:turn:end", () => {
+                        new Lasting(game).atEnd(() => {
                             for(const cleaner of highFiveCleaners.toReversed())
                                 cleaner();
-                            offTurnEnd();
-                        });
+                        }).tillEndOfTurn();
                     }
                 }
                 return true;
@@ -1888,28 +1774,20 @@ export function offerHighFiveEffect(game: Game, rolls: number[]): SyncEffectFunc
 
 export function gainTreasureOnDestroyEffect(game: Game, amount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDestroy: (() => void) | null = null;
-
-        offDestroy = game.emitter.on("on:item:destroyed", (eventData: OnItemDestroyedData) => {
+        listen(game, data.it, "on:item:destroyed", (eventData: OnItemDestroyedData) => {
             if (!eventData.cards.includes(data.it)) return;
             if(!data.issuer || !(data.issuer instanceof Player))
                 return;
             game.gainTreasure(data.issuer, amount);
         });
 
-        data.it.cleaners.push(() => {
-            offDestroy?.();
-            offDestroy = null;
-        });
         return true;
     };
 }
 
 export function gainCoinsAndLootOnDestroyBasedOnCountersEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDestroy: (() => void) | null = null;
-
-        offDestroy = game.emitter.on("on:item:destroyed", (eventData: OnItemDestroyedData) => {
+        listen(game, data.it, "on:item:destroyed", (eventData: OnItemDestroyedData) => {
             if (!eventData.cards.includes(data.it)) return;
             if(!data.issuer || !(data.issuer instanceof Player))
                 return;
@@ -1919,19 +1797,13 @@ export function gainCoinsAndLootOnDestroyBasedOnCountersEffect(game: Game): Sync
 
         });
 
-        data.it.cleaners.push(() => {
-            offDestroy?.();
-            offDestroy = null;
-        });
         return true;
     };
 }
 
 export function preventNonCombatDamageEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             if (data.issuer !== eventData.eventIssuer) return;
             if (eventData.source instanceof DiceRoll) return; // combat damage (an attack roll's) isn't prevented
             const effect:EffectFunction = () => 
@@ -1941,18 +1813,12 @@ export function preventNonCombatDamageEffect(game: Game): SyncEffectFunction {
                 }
             addReplacement(game, eventData, data, effect);
         });
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
 
 export function chosenumberDamageOnRollThisTurnEffect(game: Game, damageAmount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        let offTurn: (() => void) | null = null;
         const nextRoll = data.next as DiceWillRoll;
         
         const nb = data.next as number;
@@ -1960,21 +1826,14 @@ export function chosenumberDamageOnRollThisTurnEffect(game: Game, damageAmount: 
             throw GameError.behavior("chosenumberDamageOnRollThisTurnEffect: nb must be a number between 1 and 6.");
         }
         const previouslyRolledDices = game.stack.elements.filter(e => e instanceof DiceRoll);
-        offDamage = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
+        new Lasting(game).on("on:dice:resolved", (eventData: OnRollData) => {
             const { eventIssuer, dice } = eventData;
             if(previouslyRolledDices.includes(dice))
                 return;
             if (dice.value !== nb) return;
             const effect = active.dealDamageToTargetEffect(game, damageAmount, true, selectPlayerOrMonster(game), "issuer");
             addPassiveEffectToStack(game, effect, data, `Deal ${damageAmount} damage to a target because a ${nb} was rolled.`);
-        });
-
-        offTurn = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
-            offDamage?.();
-            offDamage = null;
-            offTurn?.();
-            offTurn = null;
-        });
+        }).tillEndOfTurn();
         return true;
     };
 }
@@ -1986,19 +1845,12 @@ export function WouldDieYourTurnEffect(
     duringYourTurnOnly: boolean = false
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDeath: (() => void) | null = null;
-        
-        offDeath = game.emitter.on("on:death:would-death", (eventData: OnDeathWouldDeathData) => {
+        listen(game, data.it, "on:death:would-death", (eventData: OnDeathWouldDeathData) => {
             if (data.issuer !== eventData.eventIssuer) return;
             if (duringYourTurnOnly && game.currentPlayer !== data.issuer) return;
             addReplacement(game, eventData, data, active.combineEffectFunctions(effectFunctions));
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDeath?.();
-            offDeath = null;
-        });
         return true;
     };
 }
@@ -2019,8 +1871,6 @@ export function syncOnYourEventEffect(
     andNow: boolean = false
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEvent: (() => void) | null = null;
-        
         if(andNow && condition(data, null)) {
             data.targets = [];
             data.clearSelectionRecord();
@@ -2030,7 +1880,7 @@ export function syncOnYourEventEffect(
             }
         }
 
-        offEvent = game.emitter.on(triggerEvent, (eventData) => {
+        listen(game, data.it, triggerEvent, (eventData) => {
             const eventIssuer = eventData.eventIssuer;
             if (data.issuer !== eventIssuer) return;
             if (duringYourTurnOnly && game.currentPlayer !== data.issuer) return;
@@ -2044,11 +1894,6 @@ export function syncOnYourEventEffect(
             return true;
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offEvent?.();
-            offEvent = null;
-        });
         return true;
     };
 }
@@ -2066,8 +1911,6 @@ export function onYourEventEffect(
     andNow: boolean = false
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEvent: (() => void) | null = null;
-        
         if(andNow && condition(data, null) && effectFunctions.length > 0) {
             data.targets = [];
             data.clearSelectionRecord();
@@ -2081,7 +1924,7 @@ export function onYourEventEffect(
             addPassiveEffectToStack(game, effect, data, description);
         }
 
-        offEvent = game.emitter.on(triggerEvent, (eventData) => {
+        listen(game, data.it, triggerEvent, (eventData) => {
             const eventIssuer = eventData.eventIssuer;
             if (data.issuer !== eventIssuer) return;
             if (duringYourTurnOnly && game.currentPlayer !== data.issuer) return;
@@ -2101,11 +1944,6 @@ export function onYourEventEffect(
             addPassiveEffectToStack(game, effect, triggerData, description);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offEvent?.();
-            offEvent = null;
-        });
         return true;
     };
 }
@@ -2252,36 +2090,19 @@ export function aPlayerRollSameResTwiceInRow(effectFunctions: EffectFunction[],
         // Kept on the card for its controller: subscribing the ability again for the same controller keeps the streaks,
         // a new controller starts new ones.
         const memory = data.it.abilityMemory(`aPlayerRollSameResTwice:${description}`, data.issuer, () => ({ prevRoll: new Map<Entity, number>() }));
-        let offTurnStart: (() => void) | null = null;
-        let offRoll: (() => void) | null = null;
         
-        offTurnStart = game.emitter.on("on:turn:start", (eventData: OnTurnStartData) => {
+        listen(game, data.it, "on:turn:start", (eventData: OnTurnStartData) => {
             memory.prevRoll.clear();
         });
 
-        offRoll = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
+        listen(game, data.it, "on:dice:resolved", (eventData: OnRollData) => {
             const roll = eventData.dice;
             const issuer = eventData.eventIssuer;
             if(memory.prevRoll.get(issuer) === roll.value)
-            {
-                const effect = async (effectData: EffectData): Promise<boolean> => {
-                    for (const func of effectFunctions) {
-                        await func(effectData);
-                    }
-                    return true;
-                };
-                addPassiveEffectToStack(game, effect, data, description);
-            }
+                addPassiveEffectToStack(game, inSequence(effectFunctions), data, description);
             memory.prevRoll.set(issuer, roll.value);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offTurnStart?.();
-            offTurnStart = null;
-            offRoll?.();
-            offRoll = null;
-        });
         return true;
     };
 }
@@ -2293,45 +2114,20 @@ export function onYourKillEffect(
     condition: (effectData: EffectData, eventData: any) => boolean = () => true,
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
-            if (data.issuer !== eventData.target) return;
-            if(!condition(data, eventData)) return;
-            // Add all effects as a single stack element
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of effectFunctions) {
-                    await func(effectData);
-                }
-                return true;
-            };
-            addPassiveEffectToStack(game, effect, data, description);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:death:before-penalty", (eventData) => data.issuer === eventData.target && condition(data, eventData),
+            inSequence(effectFunctions), description);
         return true;
     };
 }
 
 export function noDeathPenaltyCoinsAndLootEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDeath: (() => void) | null = null;
-        
-        offDeath = game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
+        listen(game, data.it, "on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
             if (data.issuer !== eventData.eventIssuer) return;
             eventData.values.nbCoinsToLose = 0;
             eventData.values.nbLootCardsToLose = 0;
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDeath?.();
-            offDeath = null;
-        });
         return true;
     };
 }
@@ -2342,63 +2138,31 @@ export function onDamageYouDealtEffect(
     description: string
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:damage:taken", (eventData: OnDamageTakenData) => {
-            if (data.issuer !== eventData.target) return;
-            
-            // Add all effects as a single stack element
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of effectFunctions) {
-                    await func(effectData);
-                }
-                return true;
-            };
-            addPassiveEffectToStack(game, effect, data, description);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:damage:taken", ({ target }) => data.issuer === target, inSequence(effectFunctions), description);
         return true;
     };
 }
 
 export function noLootDiscardOrCoinLossEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDeath: (() => void) | null = null;
-        let offLoseCoins: (() => void) | null = null;
-        let offLoseLoot: (() => void) | null = null;
-        
-        offDeath = game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
+        listen(game, data.it, "on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
             if (data.issuer !== eventData.eventIssuer) return;
             eventData.values.nbCoinsToLose = 0;
             eventData.values.nbLootCardsToLose = 0;
         });
 
-        offLoseCoins = game.emitter.on("on:coin:lost:before", (eventData: OnCoinsLostBeforeData) => {
+        listen(game, data.it, "on:coin:lost:before", (eventData: OnCoinsLostBeforeData) => {
             if (data.issuer !== eventData.eventIssuer) return;
             if(!["death", "effect"].includes(eventData.reason)) return
             eventData.coinToLose = 0;
         });
 
-        offLoseLoot = game.emitter.on("on:loot:discard:before", (eventData: OnLootWouldDiscardData) => {
+        listen(game, data.it, "on:loot:discard:before", (eventData: OnLootWouldDiscardData) => {
             if (data.issuer !== eventData.eventIssuer) return;
             if(!["death", "effect"].includes(eventData.reason)) return
             eventData.indice[0] = -1; // Prevent discarding any loot cards
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDeath?.();
-            offDeath = null;
-            offLoseCoins?.();
-            offLoseCoins = null;
-            offLoseLoot?.();
-            offLoseLoot = null;
-        });
         return true;
     };
 }
@@ -2408,9 +2172,7 @@ export function addToYourRollValueEffect(game: Game, values: number[], rollType:
     const youMay = youMayEffectHanging[0];
     youMayEffectHanging[0] = false;
     return (data: EffectData) => {
-        let offRoll: (() => void) | null = null;
-        
-        offRoll = game.emitter.on("on:dice:being-rolled", ({ diceRoll }) => {
+        listen(game, data.it, "on:dice:being-rolled", ({ diceRoll }) => {
             const eventIssuer = diceRoll.issuer;
             if(!(data.issuer instanceof Player)) {
                 throw GameError.behavior("addToYourRollValueEffect can only be applied to Players.");
@@ -2432,20 +2194,13 @@ export function addToYourRollValueEffect(game: Game, values: number[], rollType:
             addPassiveEffectToStack(game, effect, data, `You may add or subtract 1 from any of your non-attack rolls.`);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offRoll?.();
-            offRoll = null;
-        });
         return true;
     };
 }
 
 export function stealCoinOnGainEffect(amount: number, game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offCoinGain: (() => void) | null = null;
-        
-        offCoinGain = game.emitter.on("on:coin:gained:after", ({ eventIssuer, coinGained, source }) => {
+        listen(game, data.it, "on:coin:gained:after", ({ eventIssuer, coinGained, source }) => {
             if(source === "gift") return;
             if (data.issuer === eventIssuer) return;
             // A listener throwing would stop what made the player gain ¢: a "you" that isn't a player gets nothing.
@@ -2463,11 +2218,6 @@ export function stealCoinOnGainEffect(amount: number, game: Game): SyncEffectFun
             addPassiveEffectToStack(game, effect, data, `Steal ${amount}¢ from another player when they gain coins.`);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offCoinGain?.();
-            offCoinGain = null;
-        });
         return true;
     };
 }
@@ -2508,8 +2258,7 @@ export function statModifierBasedOnCountersEffect(game: Game,
 
 export function noRechargeCharaDuringRechargeStepEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offBeforeRechargeStep: (() => void) | null = null;
-        offBeforeRechargeStep = game.emitter.on("on:turn:start:before:recharge:step", (eventData) => {
+        listen(game, data.it, "on:turn:start:before:recharge:step", (eventData) => {
             const issuer = data.issuer;
             if (issuer !== eventData.eventIssuer) return;
             if(!(issuer instanceof Player)) {
@@ -2518,10 +2267,6 @@ export function noRechargeCharaDuringRechargeStepEffect(game: Game): SyncEffectF
             eventData.charactersToRecharge = [];
         });
 
-        data.it.cleaners.push(() => {
-            offBeforeRechargeStep?.();
-            offBeforeRechargeStep = null;
-        });
         return true;
     };
 }
@@ -2539,8 +2284,7 @@ export function maxHandSizeEffect(game: Game, newMaxHandSize:number): SyncEffect
 
 export function rechargeOneDuringRechargeStepEffect(game: Game, nb: number, target: "mostitems" | "issuer"): SyncEffectFunction {
     return (data: EffectData) => {
-        let offBeforeRechargeStep: (() => void) | null = null;
-        offBeforeRechargeStep = game.emitter.on("on:turn:start:before:recharge:step", ({ eventIssuer, itemsToRecharge }) => {
+        listen(game, data.it, "on:turn:start:before:recharge:step", ({ eventIssuer, itemsToRecharge }) => {
             const issuer = eventIssuer;
             if (!(issuer instanceof Player)) {
                 throw GameError.behavior("rechargeOneDuringRechargeStepEffect can only be applied to Players.");
@@ -2560,10 +2304,6 @@ export function rechargeOneDuringRechargeStepEffect(game: Game, nb: number, targ
             addPassiveEffectToStack(game, effect, data, `Recharge only one of your items during the recharge step.`);
         });
 
-        data.it.cleaners.push(() => {
-            offBeforeRechargeStep?.();
-            offBeforeRechargeStep = null;
-        });
         return true;
     };
 }
@@ -2580,28 +2320,10 @@ export function onAnotherPlayerEventEffect(
     condition: (effectData: EffectData, eventData: any) => boolean = () => true,
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on(triggerEvent, (eventData) => {
+        triggered(game, data, triggerEvent, (eventData) => {
             const eventIssuer = eventData.eventIssuer;
-            if (data.issuer === eventIssuer) return;
-            if(!(eventIssuer instanceof Player)) return;
-            if(!condition(data, eventData)) return;
-            // Add all effects as a single stack element
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of effectFunctions) {
-                    await func(effectData);
-                }
-                return true;
-            };
-            addPassiveEffectToStack(game, effect, data, description);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+            return data.issuer !== eventIssuer && eventIssuer instanceof Player && condition(data, eventData);
+        }, inSequence(effectFunctions), description);
         return true;
     };
 }
@@ -2620,44 +2342,15 @@ export function onAnyEventEffect(
     andNow: boolean = false
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        if(andNow)
-        {
-            // Add all effects as a single stack element
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of effectFunctions) {
-                    await func(effectData);
-                }
-                return true;
-            };
-            if(condition(data, null))
-                if(effectFunctions.length > 0)
-                    addPassiveEffectToStack(game, effect, data, description);   
-        }
-        offDamage = game.emitter.on(triggerEvent, (eventData) => {
-            const eventIssuer = eventData.eventIssuer;
-            if(!condition(data, eventData)) return;
-            // Each trigger gets its own data so the card's issuer is not overwritten.
-            const triggerData = issuerIsEventIssuer && eventIssuer instanceof Entity
-                ? data.withIssuer((): Entity => eventIssuer)
-                : data;
-            
-            // Add all effects as a single stack element
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of effectFunctions) {
-                    await func(effectData);
-                }
-                return true;
-            };
-            if(effectFunctions.length > 0)
-                addPassiveEffectToStack(game, effect, triggerData, description);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        const effect = inSequence(effectFunctions);
+        if(andNow && condition(data, null) && effectFunctions.length > 0)
+            addPassiveEffectToStack(game, effect, data, description);
+        triggered(game, data, triggerEvent, (eventData) => condition(data, eventData) && effectFunctions.length > 0, effect, description,
+            (eventData) => {
+                // Each trigger gets its own data so the card's issuer is not overwritten.
+                const eventIssuer = eventData.eventIssuer;
+                return issuerIsEventIssuer && eventIssuer instanceof Entity ? data.withIssuer((): Entity => eventIssuer) : data;
+            });
         return true;
     };
 }
@@ -2780,9 +2473,8 @@ export function giveCounterToAnotherItemOnEnterPlayEffect(game: Game, counterTyp
 // Reduces any damage to a maximum of x.
 export function reduceDamageToXEffect(game: Game, maxDamage: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
         // Listen for the next damage event on this player
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        listen(game, data.it, "on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, damageArray } = eventData;
             if (data.issuer !== eventIssuer) return;
             const effect = (effectData: EffectData): boolean => {
@@ -2792,11 +2484,6 @@ export function reduceDamageToXEffect(game: Game, maxDamage: number): SyncEffect
             addReplacement(game, eventData, data, effect);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
@@ -2848,9 +2535,6 @@ export function enterPlayDeactivatedEffect(game: Game): SyncEffectFunction {
 
 export function lootOnNextRollEffect(game: Game, x: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offRoll: (() => void) | null = null;
-        let offTurn: (() => void) | null = null;
-
         const willRoll = data.next as DiceWillRoll;
         if(willRoll === undefined || !(willRoll instanceof DiceWillRoll))
             return false;
@@ -2860,7 +2544,8 @@ export function lootOnNextRollEffect(game: Game, x: number): SyncEffectFunction 
         }
         // Listen for the next roll event on this player
         const previouslyRolledDices = game.stack.elements.filter(e => e instanceof DiceRoll);
-        offRoll = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
+        const lasting = new Lasting(game);
+        lasting.on("on:dice:resolved", (eventData: OnRollData) => {
             const { dice } = eventData;
             if(willRoll.diceRoll !== dice)
                 return;
@@ -2876,17 +2561,8 @@ export function lootOnNextRollEffect(game: Game, x: number): SyncEffectFunction 
                 // Add to stack instead of executing immediately
                 addPassiveEffectToStack(game, effect, data, `Loot ${x} from correct roll`);
             }
-            offRoll?.();
-            offRoll = null;
-            offTurn?.();
-            offTurn = null;
-        });
-        offTurn = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
-            offRoll?.();
-            offRoll = null;
-            offTurn?.();
-            offTurn = null;
-        });
+            lasting.end();
+        }).tillEndOfTurn();
         return true;
     };
 }
@@ -2993,13 +2669,12 @@ export function gainAbilitiesUntilEffect(game: Game, triggerEvent: TriggerEvent,
 
 export function copyNextNonTrinketNonAmbushLootThisTurnEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offLoot: (() => void) | null = null;
-        let offTurn: (() => void) | null = null;
         const temp: TemporaryEffect = getTemporaryEffect(data);
         data.issuer.addTemporaryEffect(temp);
+        const lasting = new Lasting(game).atEnd(() => data.issuer.removeTemporaryEffect(temp));
 
         // Listen for the next loot event on this player
-        offLoot = game.emitter.on("on:loot:played", (eventData: OnLootPlayedData) => {
+        lasting.on("on:loot:played", (eventData: OnLootPlayedData) => {
             let { eventIssuer, card, targets } = eventData;
             card = card;
             if (data.issuer !== eventIssuer) return;
@@ -3024,20 +2699,8 @@ export function copyNextNonTrinketNonAmbushLootThisTurnEffect(game: Game): SyncE
             
             // Add to stack instead of executing immediately
             addPassiveEffectToStack(game, effect, data, "Copy loot card effect");
-            data.issuer.removeTemporaryEffect(temp);
-            offLoot?.();
-            offLoot = null;
-            offTurn?.();
-            offTurn = null;
-        });
-        
-        offTurn = game.emitter.on("till:turn:end", () => {
-            data.issuer.removeTemporaryEffect(temp);
-            offLoot?.();
-            offLoot = null;
-            offTurn?.();
-            offTurn = null;
-        });
+            lasting.end();
+        }).tillEndOfTurn();
         return true;
     };
 }
@@ -3104,9 +2767,8 @@ export function replaceDeathPenaltyEffect(game: Game): SyncEffectFunction {
 
 export function putCounterInsteadOfDestructionEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDestroy: (() => void) | null = null;
         // Listen for the next destroy event on this card
-        offDestroy = game.emitter.on("on:item:destroyed", (eventData: OnItemDestroyedData) => {
+        listen(game, data.it, "on:item:destroyed", (eventData: OnItemDestroyedData) => {
             if (!eventData.cards.includes(data.it)) return;
             // A monster's too (a custom monster's "If this would be destroyed, if it has no counters on it, …").
             if(!(data.issuer instanceof Entity))
@@ -3118,11 +2780,6 @@ export function putCounterInsteadOfDestructionEffect(game: Game): SyncEffectFunc
             eventData.cards = eventData.cards.filter(c => c !== data.it); // Prevent destruction
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDestroy?.();
-            offDestroy = null;
-        });
         return true;
     };
 }
@@ -3407,21 +3064,11 @@ export function preventDamageAndDealDmgOnPreventEffect(prevent: number, deal: nu
                     return true;
                 }
             }
-        let offDamage: (() => void) | null = null;
-        let offTurn: (() => void) | null = null;
         const temp: TemporaryEffect = getTemporaryEffect(data);
-        protectedPlayer.addTemporaryEffect(temp);
-
-        const cleanup = (): void => {
-            protectedPlayer.removeTemporaryEffect(temp);
-            offDamage?.();
-            offTurn?.();
-            offDamage = null;
-            offTurn = null;
-        };
+        const lasting = new Lasting(game).shown(protectedPlayer, temp);
 
         // Listen for the next damage event on this player
-        offDamage = game.emitter.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
+        lasting.on("on:damage:would-take", (eventData: OnDamageWouldTakeData) => {
             const { eventIssuer, damageArray } = eventData;
             const target = protectedPlayer;
             if (target !== eventIssuer) return;
@@ -3431,7 +3078,7 @@ export function preventDamageAndDealDmgOnPreventEffect(prevent: number, deal: nu
             const effect = async (data: EffectData): Promise<boolean> => {
                 const current = damageArray[0] ?? 0;
                 if( current <= 0) return false;
-                cleanup(); // one-shot
+                lasting.end(); // one-shot
                 const prevented = Math.min(current, prevent);
                 damageArray[0] = Math.max(0, damageArray[0]! - prevent);
                 if (!(data.issuer instanceof Player)) return false;
@@ -3451,7 +3098,7 @@ export function preventDamageAndDealDmgOnPreventEffect(prevent: number, deal: nu
         });
 
         // Expire at end of turn if unused
-        offTurn = game.emitter.on("till:turn:end", cleanup);
+        lasting.tillEndOfTurn();
 
         return true;
     };
@@ -3481,9 +3128,8 @@ export function lootPlusXExceptLootStepEffect(game: Game, x: number): SyncEffect
 
 export function changeRollXToYEffect(game: Game, x: number, y: number[]): SyncEffectFunction {
     return (data: EffectData) => {
-        let offRoll: (() => void) | null = null;
         // Listen for the next would roll event on this player
-        offRoll = game.emitter.on("on:dice:would-roll", ({eventIssuer, diceRoll}: OnDiceWouldRollData) => {
+        listen(game, data.it, "on:dice:would-roll", ({eventIssuer, diceRoll}: OnDiceWouldRollData) => {
             if (data.issuer !== diceRoll.issuer) return;
             if (diceRoll.value === x) {
                 // Create the effect that will execute when the stack resolves
@@ -3498,11 +3144,6 @@ export function changeRollXToYEffect(game: Game, x: number, y: number[]): SyncEf
                 // Add to stack instead of executing immediately
                 addPassiveEffectToStack(game, effect, data, `You may change roll ${x} to ${y}`);
             }
-        });
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offRoll?.();
-            offRoll = null;
         });
         return true;
     };
@@ -3552,10 +3193,9 @@ export function giveThisToAnotherPlayerInsteadOfDiscardEffect(game: Game): SyncE
 
 export function changeRollToXIfItIsXEffect(game: Game, values: number[], x: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEndTurn: (() => void) | null = null;
-        let offRoll: (() => void) | null = null;
-        // Listen for the next would roll event on this player
-        offRoll = game.emitter.on("on:dice:would-roll", ({eventIssuer, diceRoll}: OnDiceWouldRollData) => {
+        // Each roll of those values this turn. Rules, continuous effects: it lasts till end of turn, even if the card that
+        // created it changes control or leaves play meanwhile (so it isn't one of the card's cleaners).
+        new Lasting(game).on("on:dice:would-roll", ({eventIssuer, diceRoll}: OnDiceWouldRollData) => {
             if (values.includes(diceRoll.value)) {
                 // Create the effect that will execute when the stack resolves
                 const effect = (effectData: EffectData): boolean => {
@@ -3566,15 +3206,7 @@ export function changeRollToXIfItIsXEffect(game: Game, values: number[], x: numb
                 // Add to stack instead of executing immediately
                 addPassiveEffectToStack(game, effect, data, `Change the roll to ${x}`);
             }
-        });
-        // Rules, continuous effects: it lasts till end of turn, even if the card that created it changes control or
-        // leaves play meanwhile (so it isn't one of the card's cleaners).
-        offEndTurn = game.emitter.on("till:turn:end", () => {
-            offRoll?.();
-            offRoll = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        });
+        }).tillEndOfTurn();
         return true;
     };
 }
@@ -3602,26 +3234,8 @@ export function gainPlusTreasureEffect(game: Game, amount: number): SyncEffectFu
 
 export function onFirstDamageEachTurnEffect(functions: EffectFunction[], game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        offDamage = game.emitter.on("on:damage:taken:first-time-each-turn", (eventData: OnDamageTakenData) => {
-            const { eventIssuer, damage: dmg } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            
-            // Create the effect that will execute when the stack resolves
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of functions)
-                    await func(effectData);
-                return true;
-            };
-            
-            // Add to stack instead of executing immediately
-            addPassiveEffectToStack(game, effect, data, "On first damage each turn effect");
-        });
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        triggered(game, data, "on:damage:taken:first-time-each-turn", ({ eventIssuer }) => data.issuer === eventIssuer,
+            inSequence(functions), "On first damage each turn effect");
         return true;
     };
 }
@@ -3631,9 +3245,8 @@ export function onFirstDamageEachTurnEffect(functions: EffectFunction[], game: G
 // Card text: "If this would be destroyed, it becomes a soul instead."
 export function becomeSoulInsteadOfDestructionEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDestroy: (() => void) | null = null;
         // Listen for the next damage event on this player
-        offDestroy = game.emitter.on("on:item:destroyed", (eventData: OnItemDestroyedData) => {
+        listen(game, data.it, "on:item:destroyed", (eventData: OnItemDestroyedData) => {
             const { eventIssuer, cards } = eventData;
             // "This" in an ability another card has (Golden Trinket copying The Chest's) is that card.
             const self = active.holderOf(data);
@@ -3653,11 +3266,6 @@ export function becomeSoulInsteadOfDestructionEffect(game: Game): SyncEffectFunc
             game.cardHandler.takeFromZone(self);
             self.soul = 1;
             game.cardHandler.addSoul(data.issuer, self);
-        });
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDestroy?.();
-            offDestroy = null;
         });
         return true;
     };
@@ -3742,18 +3350,13 @@ export function monstersYouAttackModifiers(game: Game, modifier: number): SyncEf
 
 export function itemCostLessToActivateEffect(game: Game, discount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offLoseCoin: (() => void) | null = null;
         if(!(data.issuer instanceof Player))
             throw GameError.behavior("itemCostLessToActivateEffect can only be applied to Players.");
-        offLoseCoin = game.emitter.on("on:coin:lost:before", (eventData: OnCoinsLostBeforeData) => {
+        listen(game, data.it, "on:coin:lost:before", (eventData: OnCoinsLostBeforeData) => {
                 const { eventIssuer, coinToLose, reason } = eventData;
             if (data.issuer !== eventIssuer) return;
             if(reason !== "paiement") return;
             eventData.coinToLose = Math.max(0, coinToLose - discount);
-        });
-        data.it.cleaners.push(() => {
-            offLoseCoin?.();
-            offLoseCoin = null;
         });
         return true;
     };
@@ -3765,9 +3368,7 @@ export function onMonsterDeathEffect(
     game: Game,
     description: string): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        
-        offDamage = game.emitter.on("on:death:monster", (eventData: OnDeathMonsterData) => {
+        listen(game, data.it, "on:death:monster", (eventData: OnDeathMonsterData) => {
             const { eventIssuer, target } = eventData;
             if (!(eventIssuer instanceof Monster)) return;
             
@@ -3787,11 +3388,6 @@ export function onMonsterDeathEffect(
             addPassiveEffectToStack(game, effect, data, description);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
@@ -3802,9 +3398,7 @@ export function lootStepEffect(
     anyPlayer: boolean = false
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:loot:step", (eventData: OnLootStepData) => {
+        listen(game, data.it, "on:loot:step", (eventData: OnLootStepData) => {
             const { eventIssuer } = eventData;
             if (!anyPlayer && data.issuer !== eventIssuer) return;
             const triggerData = anyPlayer ? data.withIssuer((): Entity => eventIssuer) : data;
@@ -3812,11 +3406,6 @@ export function lootStepEffect(
                 func(triggerData);
         });
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
         return true;
     };
 }
@@ -3910,29 +3499,12 @@ export function gainPlusCoinsEffect(
 
 export function lootAfterFlippingEffect(game: Game, amount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offFlip: (() => void) | null = null;
-
-        offFlip = game.emitter.on("on:card:flipped", (eventData: OnCardFlippedData) => {
-            const { eventIssuer, card } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            if(card !== data.it) return;
-
-            // Create the effect that will execute when the stack resolves
-            const effect = (effectData: EffectData): boolean => {
+        triggered(game, data, "on:card:flipped", ({ eventIssuer, card }) => data.issuer === eventIssuer && card === data.it,
+            (effectData: EffectData): boolean => {
                 if (!(effectData.issuer instanceof Player)) return false;
                 game.loot(effectData.issuer, amount);
                 return true;
-            };
-            
-            // Add to stack instead of executing immediately
-            addPassiveEffectToStack(game, effect, data, `Loot ${amount} after flipping`);
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offFlip?.();
-            offFlip = null;
-        });
+            }, `Loot ${amount} after flipping`);
         return true;
     };
 }
@@ -3945,27 +3517,8 @@ export function onAttackRollEffect(
     event: "on:attack:roll:modifier" | "on:attack:roll"
 ): SyncEffectFunction {
     return (data:EffectData) => {
-        let offEffect: (() => void) | null = null;
-        // Listen for the next damage event on this player
-        offEffect = game.emitter.on(event, (eventData: OnRollData) => {
-            const { eventIssuer, dice } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            if (rollValues.includes(dice.value)) {
-                // Create the effect that will execute when the stack resolves
-                const stackEffect = async (effectData: EffectData): Promise<boolean> => {
-                    return effect(effectData);
-                };
-                
-                // Add to stack instead of executing immediately
-                addPassiveEffectToStack(game, stackEffect, data, "On attack roll effect");
-            }
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offEffect?.();
-            offEffect = null;
-        });
+        triggered(game, data, event, ({ eventIssuer, dice }) => data.issuer === eventIssuer && rollValues.includes(dice.value),
+            async (effectData: EffectData): Promise<boolean> => effect(effectData), "On attack roll effect");
         return true;
     };
 }
@@ -3978,32 +3531,13 @@ export function onAttackingPlayerRollEffect(
     diceIssuerIssueTheEvent: boolean = false
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEffect: (() => void) | null = null;
-        
-        offEffect = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
-            const { dice } = eventData;
+        // Attack rolls of those values, while both its roller and this are in combat.
+        triggered(game, data, "on:dice:resolved", ({ dice }) => {
             if( !dice.issuer.isEngagedInCombat || !dice.attackRoll || data.it.entity === undefined || !data.it.entity.isEngagedInCombat)
-                return;
-            // Only trigger for attack rolls with specified values
-            if (rollValues.includes(dice.value)) {
-                // Create the effect that will execute when the stack resolves
-                const copyData = diceIssuerIssueTheEvent && dice.issuer !== undefined
-                    ? data.withIssuer((): Entity => dice.issuer)
-                    : data;
-                const stackEffect = async (effectData: EffectData): Promise<boolean> => {
-                    return effect(effectData);
-                };
-                
-                // Add to stack instead of executing immediately
-                addPassiveEffectToStack(game, stackEffect, copyData, "On attacking player attack roll effect");
-            }
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offEffect?.();
-            offEffect = null;
-        });
+                return false;
+            return rollValues.includes(dice.value);
+        }, async (effectData: EffectData): Promise<boolean> => effect(effectData), "On attacking player attack roll effect",
+            ({ dice }) => diceIssuerIssueTheEvent && dice.issuer !== undefined ? data.withIssuer((): Entity => dice.issuer) : data);
         return true;
     };
 }
@@ -4014,29 +3548,9 @@ export function onWouldRollEffect(
     game: Game
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-
-        offDamage = game.emitter.on("on:dice:would-roll", ({eventIssuer, diceRoll}: OnDiceWouldRollData) => {
-            // if (data.issuer !== eventIssuer) return;
-            if (!values.includes(diceRoll.value)) return;
-            const newData = new EffectData(data.it, data.issuerProvider, [diceRoll], data.visualEffectBox);
-            
-            // Create the effect that will execute when the stack resolves
-            const effect = async (effectData: EffectData): Promise<boolean> => {
-                for (const func of effectFunctions)
-                    await func(effectData);
-                return true;
-            };
-            
-            // Add to stack instead of executing immediately
-            addPassiveEffectToStack(game, effect, newData, "On would roll effect");
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offDamage?.();
-            offDamage = null;
-        });
+        // Anyone's roll of those values.
+        triggered(game, data, "on:dice:would-roll", ({ diceRoll }) => values.includes(diceRoll.value), inSequence(effectFunctions),
+            "On would roll effect", ({ diceRoll }) => new EffectData(data.it, data.issuerProvider, [diceRoll], data.visualEffectBox));
         return true;
     };
 }
@@ -4048,37 +3562,16 @@ export function onRollEffect(
     diceIssuerIssueTheEvent: boolean = false
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEffect: (() => void) | null = null;
-        // Listen for the next damage event on this player
-        offEffect = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
-            const { dice } = eventData;
-            // For monsters, only trigger if the monster is currently engaged in combat
-            // if (data.issuer instanceof Monster && !data.issuer.isEngagedInCombat) {
-            //     return;
-            // }
-            if (rollValues.includes(dice.value))
-            {
-                const newData:EffectData =  new EffectData(data.it, data.issuerProvider, [dice], data.visualEffectBox);
-                
-                // Create the effect that will execute when the stack resolves
-                const stackEffect = async (effectData: EffectData): Promise<boolean> => {
-                    return effect(effectData);
-                };
-                
+        triggered(game, data, "on:dice:resolved", ({ dice }) => rollValues.includes(dice.value),
+            async (effectData: EffectData): Promise<boolean> => effect(effectData), "On roll effect",
+            ({ dice }) => {
+                const newData = new EffectData(data.it, data.issuerProvider, [dice], data.visualEffectBox);
                 if (diceIssuerIssueTheEvent && dice.issuer !== undefined) {
                     newData.issuerProvider = (): Entity => dice.issuer;
                     newData.targets = [];
                 }
-                // Add to stack instead of executing immediately
-                addPassiveEffectToStack(game, stackEffect, newData, "On roll effect");
-            }
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offEffect?.();
-            offEffect = null;
-        });
+                return newData;
+            });
         return true;
     };
 }
@@ -4090,30 +3583,8 @@ export function onActivePlayerRollEffect(
     game: Game
 ): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEffect: (() => void) | null = null;
-        
-        offEffect = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
-            const { dice } = eventData;
-            // Only trigger if the roll issuer is the active player
-            if (dice.issuer !== game.currentPlayer) {
-                return;
-            }
-            
-            if (rollValues.includes(dice.value)) {
-                // Create the effect that will execute when the stack resolves
-                const stackEffect = async (effectData: EffectData): Promise<boolean> => {
-                    return effect(effectData);
-                };
-                // Add to stack instead of executing immediately
-                addPassiveEffectToStack(game, stackEffect, data, "On active player roll effect");
-            }
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offEffect?.();
-            offEffect = null;
-        });
+        triggered(game, data, "on:dice:resolved", ({ dice }) => dice.issuer === game.currentPlayer && rollValues.includes(dice.value),
+            async (effectData: EffectData): Promise<boolean> => effect(effectData), "On active player roll effect");
         return true;
     };
 }
@@ -4197,29 +3668,17 @@ export function preventDamageByRemovingCountersEffect(
 
 export function preventDamageAndDealOnDeathEffect(game: Game, damagePrevented: number, damageAmount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offDamage: (() => void) | null = null;
-        let offDeath: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
         if(!(data.issuer instanceof Player)) return false;
         const target = data.next;
         const temp: TemporaryEffect = getTemporaryEffect(data);
-
-        const cleanup = (): void => {
-            offDamage?.();
-            offDeath?.();
-            offEndTurn?.();
-            offDamage = null;
-            offDeath = null;
-            offEndTurn = null;
-            target.removeTemporaryEffect(temp);
-        };
         if(!target || !(target instanceof Player)) return false;
         const newData = new EffectData(data.it, () => target, [], data.visualEffectBox);
         preventNextDamageUpToEffect(damagePrevented, game)(newData); // Reuse the preventNextDamageUpToEffect to handle the prevention part
         // Listen for death of the player from this damage
         
         target.addTemporaryEffect(temp);
-        offDeath = game.emitter.on("on:death:before-penalty", (deathEventData: OnDeathBeforePenaltyData) => {
+        const lasting = new Lasting(game);
+        lasting.on("on:death:before-penalty", (deathEventData: OnDeathBeforePenaltyData) => {
             const { eventIssuer } = deathEventData;
             if (target !== eventIssuer) return;
             const effect = () => {
@@ -4231,12 +3690,10 @@ export function preventDamageAndDealOnDeathEffect(game: Game, damagePrevented: n
                 return true;
             }
             addPassiveEffectToStack(game, effect, data, "deal damage to all other players on death");
-            cleanup(); // One-shot: remove listeners after triggering
+            lasting.end(); // One-shot: remove listeners after triggering
         });
 
-        offEndTurn = game.emitter.on("till:turn:end", () => {
-            cleanup();
-        });
+        lasting.tillEndOfTurn().atEnd(() => target.removeTemporaryEffect(temp));
         // No card cleaner: the effect of the resolved loot lasts till end of turn even if the card leaves the discard (rule 351).
 
         return true;
@@ -4265,13 +3722,11 @@ export function nextRollModifier(game: Game, type: "any" | "attack", amount: num
 {
     const event:TriggerEvent = type === "any" ? "on:dice:resolved" : "on:attack:roll";
     return (data: EffectData) => {
-        let offTurn: (() => void) | null = null;
-        let offRoll: (() => void) | null = null;
         if(issuerType === "issuer" && data.issuer instanceof Player === false)
             return false;
         const tempEffect = getTemporaryEffect(data);
         const holder = issuerType === "issuer" ? data.issuer : game.currentPlayer;
-        holder.addTemporaryEffect(tempEffect);
+        const lasting = new Lasting(game).shown(holder, tempEffect);
 
         let players = issuerType === "active" ? [game.currentPlayer] 
                 : issuerType === "issuer" ? [data.issuer] 
@@ -4285,22 +3740,7 @@ export function nextRollModifier(game: Game, type: "any" | "attack", amount: num
         }
         
 
-        // "Your next roll" lasts until you roll; the others only last this turn.
-        if(issuerType !== "issuer")
-            offTurn = game.emitter.on("till:turn:end", () => { // may start during the end phase (e.g. Polycephalus damaged by an end-of-turn trigger)
-                clean();
-            });
-        
-        offRoll = game.emitter.on(event, (eventData: OnRollData) => {
-            if(type === "attack" && !eventData.dice.attackRoll) return;
-            if(issuerType === "active" && eventData.eventIssuer !== game.currentPlayer) return;
-            if(issuerType === "issuer" && eventData.eventIssuer !== data.issuer) return;
-            clean();
-        });
-
-        // Store cleanup function
-        const clean = () => {
-            holder.removeTemporaryEffect(tempEffect);
+        lasting.atEnd(() => {
             for(const player of players)
             {
                 if(type === "attack")
@@ -4308,9 +3748,19 @@ export function nextRollModifier(game: Game, type: "any" | "attack", amount: num
                 else
                     game.entityHandler.addDiceModifier(player, -amount, data.it);
             }
-            offTurn?.();
-            offRoll();
-        }
+        });
+
+        // "Your next roll" lasts until you roll; the others only last this turn (it may start during the end phase, e.g.
+        // Polycephalus damaged by an end-of-turn trigger).
+        if(issuerType !== "issuer")
+            lasting.tillEndOfTurn();
+
+        lasting.on(event, (eventData: OnRollData) => {
+            if(type === "attack" && !eventData.dice.attackRoll) return;
+            if(issuerType === "active" && eventData.eventIssuer !== game.currentPlayer) return;
+            if(issuerType === "issuer" && eventData.eventIssuer !== data.issuer) return;
+            lasting.end();
+        });
         
         return true;
     };
@@ -4388,42 +3838,27 @@ export function addAttackToYourNextAttackRollEffect(game: Game, amount: number):
 // Card text: "If you would loot any number of loot cards, loot double that number instead."
 export function lootDoubleThisTurnEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEffect: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
         const temp: TemporaryEffect = getTemporaryEffect(data);
         data.issuer.addTemporaryEffect(temp);
         const target = data.next;
-        offEffect = onGainReplacement(game, "on:loot:would", (eventData: OnLootWouldData) => {
+        const lasting = new Lasting(game).atEnd(() => data.issuer.removeTemporaryEffect(temp));
+        lasting.atEnd(onGainReplacement(game, "on:loot:would", (eventData: OnLootWouldData) => {
             if (target !== eventData.eventIssuer) return;
             addReplacement(game, eventData, data, () => {
                 eventData.numberOfCards[0]! *= 2;
                 return true;
             });
-        });
-
-        offEndTurn = game.emitter.on("till:turn:end", (eventData: OnTurnEndData) => {
-            const { eventIssuer } = eventData;
-            data.issuer.removeTemporaryEffect(temp);
-            offEffect?.();
-            offEffect = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        });
-
-        // Store cleanup function on the card for when it's removed/destroyed
+        })).tillEndOfTurn();
 
         return true;
     };
 }
 export function killOnDoubleAttackRollEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEffect: (() => void) | null = null;
-        let offTurn: (() => void) | null = null;
-
         // Kept on the card for its controller: subscribing the ability again for the same controller keeps the streak,
         // a new controller starts a new one.
         const memory = data.it.abilityMemory("killOnDoubleAttackRoll", data.issuer, () => ({ prevRollThisTurn: null as number | null }));
-        offEffect = game.emitter.on("on:attack:roll", (eventData: OnRollData) => {
+        listen(game, data.it, "on:attack:roll", (eventData: OnRollData) => {
             const { eventIssuer, dice } = eventData;
             const target = dice.attackTarget;
             if(data.issuer !== eventIssuer) return;
@@ -4432,19 +3867,12 @@ export function killOnDoubleAttackRollEffect(game: Game): SyncEffectFunction {
             memory.prevRollThisTurn = dice.value;
         });
 
-        offTurn = game.emitter.on("on:turn:end", () => {
+        listen(game, data.it, "on:turn:end", () => {
             memory.prevRollThisTurn = null;
         });
 
 
 
-        // Store cleanup function on the card for when it's removed/destroyed
-        data.it.cleaners.push(() => {
-            offEffect?.();
-            offEffect = null;
-            offTurn?.();
-            offTurn = null;
-        });
         return true;
     };
 }
@@ -4477,11 +3905,9 @@ export function lootFromDiscardEffect(game: Game): SyncEffectFunction {
 
 export function doubleRewardsTillEndOfTurnEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEffect: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
-
-        // Each time a player gains a monster's rewards (killing it or "gains its rewards"), that player gains them again.
-        offEffect = game.emitter.on("on:death:rewards", (eventData: OnDeathRewardsData) => {
+        // Each time a player gains a monster's rewards (killing it or "gains its rewards"), that player gains them again,
+        // till end of turn: a monster killed during the end phase gives its rewards twice too.
+        new Lasting(game).on("on:death:rewards", (eventData: OnDeathRewardsData) => {
             if(eventData.reason !== "kill" || !(eventData.entity instanceof Monster)) return;
             const monster = eventData.entity;
             const effect = async (effectData: EffectData): Promise<boolean> => {
@@ -4489,16 +3915,7 @@ export function doubleRewardsTillEndOfTurnEffect(game: Game): SyncEffectFunction
                 return true;
             };
             addPassiveEffectToStack(game, effect, data, `Double rewards.`);
-        }
-        );
-        
-        // Till end of turn: a monster killed during the end phase gives its rewards twice too.
-        offEndTurn = game.emitter.on("till:turn:end", () => {
-            offEffect?.();
-            offEffect = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        });
+        }).tillEndOfTurn();
         return true;
     };
 }
