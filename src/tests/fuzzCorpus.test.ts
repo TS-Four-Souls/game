@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { DEFAULT_OPTIONS, playCustomSetGame } from "./customSetFuzz";
-import { COMMITTED_CORPUS, mixManifest, playCorpusEntry, readCorpus } from "./fuzzCorpus";
+import { COMMITTED_CORPUS, corpusGame, mixManifest, playCorpusEntry, readCorpus } from "./fuzzCorpus";
 
 /**
  * The committed fuzz corpus (fuzzCorpus.ts): the sets of the games in which the fuzz found the bugs fixed since. Each is
@@ -23,6 +23,15 @@ describe("The fuzz corpus", () => {
         expect(fromEntry.length).toBeGreaterThan(0);
         expect(fromEntry.length).toBeLessThan(entry.manifest.cards.length);
         expect(mixed.cards.map(c => c.id)).toEqual(entry.manifest.cards.map(c => c.id)); // same plan, same ids
+    });
+
+    // Set 670688 was shrunk to a game of the set without 2 of its cards (variant 3): "without c6,c7" in the seed's own game
+    // showed nothing, and its fix seemed done.
+    it("plays first the game an entry was found in: the shrunk set's", () => {
+        const entry = { ...corpus[0]!, without: ["c6", "c7"], variant: 3 };
+        expect(corpusGame(entry, 0)).toEqual({ manifest: entry.manifest, without: ["c6", "c7"], variant: 3, focus: undefined });
+        expect(corpusGame({ ...entry, without: undefined }, 0).variant).toBe(0); // the whole set: the seed's own game
+        expect(corpusGame(entry, 1)).toEqual({ manifest: entry.manifest, without: ["c6", "c7"], variant: 1, focus: { eternal: true } });
     });
 });
 

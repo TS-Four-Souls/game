@@ -208,30 +208,47 @@ const today = new Date().toISOString().slice(0, 10);
 const replay = (seed: number, without: readonly string[] = [], variant = 0) =>
     `FUZZ_WORKER=play FUZZ_SEEDS=${seed}${without.length ? ` FUZZ_WITHOUT=${without.join(",")}` : ""}${variant ? ` FUZZ_VARIANT=${variant}` : ""} FUZZ_PRINT=1 bun test ${WORKER}`;
 const seedList = (s: number[]) => [...s].sort((a, b) => a - b).slice(0, 8).join(", ") + (s.length > 8 ? ", …" : "");
-/** The corpus section: regressions (committed entries with a problem), open entries still failing, or passing now. */
+/**
+ * The corpus section: regressions (committed entries with a problem), open entries still failing, or passing now, and the
+ * loops apart.
+ */
 function corpusReport(): string[] {
     if (corpusLines.length === 0) return [];
     const byEntry = new Map<string, CorpusLine[]>();
     for (const l of corpusLines) byEntry.set(l.corpus, [...(byEntry.get(l.corpus) ?? []), l]);
-    const failing = (ls: CorpusLine[]) => ls.filter(l => l.problems.some(p => !isKnown(problemSignature(p))));
+    const unknown = (l: CorpusLine) => l.problems.filter(p => !isKnown(problemSignature(p)));
+    // A game whose only problem is a big stack: a loop, in the design of its cards most often (focus games give each player
+    // a copy of every custom item), not the entry's bug. Listed apart, to look at by hand.
+    const real = (l: CorpusLine) => unknown(l).filter(p => !isBigStack(p));
+    const failing = (ls: CorpusLine[]) => ls.filter(l => real(l).length > 0);
+    const looping = (ls: CorpusLine[]) => ls.filter(l => real(l).length === 0 && unknown(l).length > 0);
     const out: string[] = ["## Corpus", ""];
     const regressed = [...byEntry].filter(([name, ls]) => committedNames.has(name) && failing(ls).length > 0);
     const open = [...byEntry].filter(([name]) => !committedNames.has(name));
-    out.push(`${byEntry.size} entries, ${corpusLines.length} games: ${regressed.length} regressed, ${open.filter(([, ls]) => failing(ls).length > 0).length} open still failing, ${open.filter(([, ls]) => failing(ls).length === 0).length} open passing.`, "");
-    const example = (ls: CorpusLine[]) => { const f = failing(ls); const p = f[0]!.problems.find(p => !isKnown(problemSignature(p)))!; return `${f.length}/${ls.length} games, e.g. variant ${f[0]!.variant}: ${p.slice(0, 400)}`; };
+    const loops = [...byEntry].filter(([, ls]) => looping(ls).length > 0);
+    out.push(`${byEntry.size} entries, ${corpusLines.length} games: ${regressed.length} regressed, ${open.filter(([, ls]) => failing(ls).length > 0).length} open still failing, ${open.filter(([, ls]) => failing(ls).length === 0).length} open passing, ${loops.length} with a loop.`, "");
+    const example = (ls: CorpusLine[], games: (ls: CorpusLine[]) => CorpusLine[], problems: (l: CorpusLine) => string[]) => {
+        const f = games(ls);
+        return `${f.length}/${ls.length} games, e.g. variant ${f[0]!.variant}: ${problems(f[0]!)[0]!.slice(0, 400)}`;
+    };
     if (regressed.length > 0) {
         out.push("### REGRESSED (fixed bugs: src/tests/fuzzCorpus/)", "");
-        for (const [name, ls] of regressed) out.push(`- ${name}: ${example(ls)}`);
+        for (const [name, ls] of regressed) out.push(`- ${name}: ${example(ls, failing, real)}`);
         out.push("");
     }
     const stillFailing = open.filter(([, ls]) => failing(ls).length > 0);
     if (stillFailing.length > 0) {
         out.push("### Open, still failing", "");
-        for (const [name, ls] of stillFailing) out.push(`- ${name}: ${example(ls)}`);
+        for (const [name, ls] of stillFailing) out.push(`- ${name}: ${example(ls, failing, real)}`);
         out.push("");
     }
     const passing = open.filter(([, ls]) => failing(ls).length === 0);
     if (passing.length > 0) out.push("### Open, all games passed (fixed? move them to src/tests/fuzzCorpus/ with the fix)", "", ...passing.map(([name]) => `- ${name}`), "");
+    if (loops.length > 0) {
+        out.push("### Loops (a big stack and nothing else: a card's design most often, look at them by hand)", "");
+        for (const [name, ls] of loops) out.push(`- ${name}${committedNames.has(name) ? " (committed)" : ""}: ${example(ls, looping, unknown)}`);
+        out.push("");
+    }
     return out;
 }
 const minutes = Math.round((Date.now() - started) / 60_000);
@@ -282,8 +299,11 @@ for (const [signature, group] of groups) {
         const name = `${today}-${seed}`;
         if (committedNames.has(name) || fs.existsSync(path.join(OPEN, `${name}.json`))) continue;
         const signatures = [...new Set(game.problems.map(problemSignature))];
-        const without = s?.reproduced && s.seed === seed ? s.without : game.without?.length ? game.without : undefined;
-        fs.writeFileSync(path.join(OPEN, `${name}.json`), JSON.stringify({ seed, signatures, found: today, manifest: game.manifest, ...(without ? { without } : {}) }) + "\n");
+        const shrunkHere = s?.reproduced === true && s.seed === seed;
+        const without = shrunkHere ? s.without : game.without?.length ? game.without : undefined;
+        // The shrunk set's game that showed it (another game of the set, at times): the corpus plays that one first.
+        const variant = shrunkHere && s.variant !== 0 ? s.variant : undefined;
+        fs.writeFileSync(path.join(OPEN, `${name}.json`), JSON.stringify({ seed, signatures, found: today, manifest: game.manifest, ...(without ? { without } : {}), ...(variant !== undefined ? { variant } : {}) }) + "\n");
         savedCorpus.push(name);
     }
 }

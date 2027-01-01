@@ -29,6 +29,8 @@ export interface CorpusEntry {
     manifest: CustomSetManifest;
     /** Cards left out (the shrunk set, when it was shrunk: the fewest cards that still showed it). */
     without?: string[];
+    /** With `without`: the game of the shrunk set that showed it (the shrinking tries other games of the set), 0 if none. */
+    variant?: number;
     /** What the fix was, once fixed (commit or note). */
     fixed?: string;
 }
@@ -66,20 +68,27 @@ export function mixManifest(entry: CorpusEntry, seed: number): CustomSetManifest
 }
 
 /**
- * One of the entry's games, its problems. Variant 0: the game it was found in (with the engine of then; another since a
- * fix, most often); then focus games, eternal items in odd ones, every third a mix game (mixManifest). A server-like entry plays server-like games (another seed
- * of the same player count for each variant) of its whole set.
+ * The options of one of the entry's games (playCorpusEntry). Variant 0: the game it was found in (the shrunk set's, when it
+ * was shrunk; with the engine of then: another since a fix, most often); then focus games, eternal items in odd ones,
+ * every third a mix game (mixManifest).
+ */
+export function corpusGame(entry: CorpusEntry, variant: number): Pick<CustomFuzzOptions, "manifest" | "without" | "variant" | "focus"> {
+    if (variant === 0) return { manifest: entry.manifest, without: entry.without ?? [], variant: entry.without?.length ? entry.variant ?? 0 : 0, focus: undefined };
+    const mixed = variant % 3 === 0 ? mixManifest(entry, entry.seed * 1000 + variant) : undefined;
+    // A mix the card maker would refuse (two cards that can't go together): the entry's own set instead.
+    const manifest = mixed !== undefined && validateCustomSet(mixed).success ? mixed : entry.manifest;
+    return { manifest, without: manifest !== entry.manifest ? [] : entry.without ?? [], variant, focus: { eternal: variant % 2 === 1 } };
+}
+
+/**
+ * One of the entry's games (corpusGame), its problems. A server-like entry plays server-like games (another seed of the same
+ * player count for each variant) of its whole set.
  */
 export async function playCorpusEntry(entry: CorpusEntry, variant: number, options: Partial<CustomFuzzOptions> = {}): Promise<{ problems: string[]; steps: number }> {
     if (isReplayEntry(entry)) {
         const seed = entry.seed + 3 * variant; // same player count (playerCountOf)
         return { problems: (await replayCustomSetGame(seed, 400, 40, 0.005, entry.manifest)).map(p => `REPLAY ${p}`), steps: 0 };
     }
-    const focus = variant === 0 ? undefined : { eternal: variant % 2 === 1 };
-    const mix = variant > 0 && variant % 3 === 0;
-    const mixed = mix ? mixManifest(entry, entry.seed * 1000 + variant) : undefined;
-    // A mix the card maker would refuse (two cards that can't go together): the entry's own set instead.
-    const manifest = mixed !== undefined && validateCustomSet(mixed).success ? mixed : entry.manifest;
-    const r = await playCustomSetGame(entry.seed, { ...DEFAULT_OPTIONS, ...options, manifest, without: manifest !== entry.manifest ? [] : entry.without ?? [], variant, focus });
+    const r = await playCustomSetGame(entry.seed, { ...DEFAULT_OPTIONS, ...options, ...corpusGame(entry, variant) });
     return { problems: r.problems, steps: r.steps };
 }
