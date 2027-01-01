@@ -17,7 +17,7 @@ mock.module("@/utils/db", () => ({
 
 const { enterIntroStep } = await import("@/network/introStep");
 const { roomManager } = await import("@/network/roomManager");
-const { sendRoomChangedToSpectator } = await import("@/network/utils");
+const { sendRoomChangedToAll, sendRoomChangedToSpectator } = await import("@/network/utils");
 const { GameError } = await import("@/models/GameError");
 const { toSerializedTranslation } = await import("@/utils/translation");
 
@@ -279,6 +279,51 @@ describe("in game", () => {
     const state = spec.lastRoom().game;
     expect(state.me.hand).toEqual([]);
     expect(state.treasure.firstCardTreasureDeck).toBeUndefined();
+  });
+
+  it("a spectator's view, built with the players' states (what they show alike built once), leaves the viewed player's state whole", async () => {
+    const names = ["Cleo", "Dino"];
+    const { room, clients } = await startGame(names);
+    const dino = room.game!.entityHandler.getPlayerById("Dino");
+    room.game!.entityHandler.addCanSeeTopOfTreasureDeck(dino, 1);
+    const spec = new FakeSocket();
+    room.spectators.push({ socket: spec as any, viewingName: "Dino" });
+    try {
+      sendRoomChangedToAll(room);
+    } finally {
+      room.spectators.pop();
+    }
+    const own = clients[names.indexOf("Dino")]!.lastRoom().game;
+    const seen = spec.lastRoom().game;
+    expect(own.me.hand.length).toBeGreaterThan(0);
+    expect(own.treasure.firstCardTreasureDeck).toBeDefined();
+    expect(seen.me.hand).toEqual([]);
+    expect(seen.treasure.firstCardTreasureDeck).toBeUndefined();
+    expect(seen.treasure.discard).toEqual(own.treasure.discard);
+  });
+
+  it("a request's changes reach each client as one state, sent once the request is done", async () => {
+    const names = ["Enzo", "Faye"];
+    const { room, clients } = await startGame(names);
+    const game = room.game!;
+    const current = clients[names.indexOf(game.currentPlayer.id)]!;
+    for (let i = 0; i < 20 && !game.stack.isEmpty(); i++) expect((await current.call("resolve")).status).toBe(200);
+    await new Promise((r) => setImmediate(r)); // the start's
+    let dispatches = 0;
+    const dispatch = game.dispatch.bind(game);
+    game.dispatch = () => {
+      dispatches++;
+      dispatch();
+    };
+    const states = (c: FakeSocket) => c.emitted.filter((e) => e.event === "on:room:changed").length;
+    const before = clients.map(states);
+    expect((await current.call("endTurn")).status).toBe(200);
+    await new Promise((r) => setImmediate(r));
+    expect(dispatches).toBeGreaterThan(1);
+    expect(clients.map((c, i) => states(c) - before[i]!)).toEqual([1, 1]);
+    // The state sent is the game's once the request is done (the end of the turn to resolve).
+    expect(game.stack.elements.length).toBeGreaterThan(0);
+    for (const c of clients) expect(c.lastRoom().game.stack.length).toBe(game.stack.elements.length);
   });
 
   it("bug-report log anonymisation keeps JSON keys intact when a name prefixes them", async () => {

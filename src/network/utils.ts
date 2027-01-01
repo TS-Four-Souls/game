@@ -60,20 +60,26 @@ export const payloadGuardedEndpoint = async <T extends ZodType>(
 };
 
 export const sendRoomChangedToAll = (room: Room): void => {
-  for (const user of room.users) {
-    sendRoomChangedToUser(room, user);
-  }
-  for (const spectator of room.spectators) {
-    sendRoomChangedToSpectator(room, spectator);
-  }
+  // One state per player and spectator: what they show alike is built once.
+  const common = roomCommon(room);
+  const sendAll = () => {
+    for (const user of room.users) {
+      sendRoomChangedToUser(room, user, common);
+    }
+    for (const spectator of room.spectators) {
+      sendRoomChangedToSpectator(room, spectator, common);
+    }
+  };
+  if (room.game) room.game.withSharedStateParts(sendAll);
+  else sendAll();
 };
 
-export const sendRoomChangedToUser = (room: Room | null, user: User): void => {
+export const sendRoomChangedToUser = (room: Room | null, user: User, common?: RoomCommon): void => {
   for (const instance of user.instances) {
     if (instance.isActive) {
       user.socket.emit(
         "on:room:changed",
-        room ? generateRoomChangedPayload(room, instance, false) : null,
+        room ? generateRoomChangedPayload(room, instance, false, common) : null,
       );
     } else if (room?.game) {
       // Purge animations
@@ -107,6 +113,7 @@ export const resolveSpectatorView = (
 export const sendRoomChangedToSpectator = (
   room: Room | null,
   spectator: Spectator,
+  common?: RoomCommon,
 ): void => {
   if (!room) {
     spectator.socket.emit("on:room:changed", null);
@@ -121,7 +128,7 @@ export const sendRoomChangedToSpectator = (
 
   spectator.socket.emit(
     "on:room:changed",
-    generateRoomChangedPayload(room, viewing, true),
+    generateRoomChangedPayload(room, viewing, true, common),
   );
 };
 
@@ -187,7 +194,11 @@ export const sendEndGameBroadcast = (
 export const attachGameEventListeners = (room: Room): void => {
   if (!room.game) return;
 
-  room.game.onStateChange.add(() => {
+  const game = room.game;
+  game.onStateChange.add(() => {
+    // Sent once the changes are made (Game.stateChanged): the game may have been rolled back or quit since. A game over
+    // (a deck ran out) has no state to show.
+    if (room.game !== game || game.isGameOver) return;
     sendRoomChangedToAll(room);
   });
 
@@ -211,10 +222,18 @@ export const sendAdminChanged = (socket: Socket): void => {
   });
 };
 
+/** The parts of a room's payload that are the same for everyone in it. */
+const roomCommon = (room: Room) => ({
+  gameParameters: room.params.toJson(),
+  customSets: customSetSummaries(room),
+});
+type RoomCommon = ReturnType<typeof roomCommon>;
+
 const generateRoomChangedPayload = (
   room: Room,
   recipient: Instance,
   isSpectator: boolean,
+  common: RoomCommon = roomCommon(room),
 ): RoomPayload => {
   let game = room.game?.detailedStateJSON(
     room.game.entityHandler.getPlayerById(recipient.name),
@@ -243,8 +262,8 @@ const generateRoomChangedPayload = (
       )
       .flat(),
     characters: room.characters,
-    gameParameters: room.params.toJson(),
-    customSets: customSetSummaries(room),
+    gameParameters: common.gameParameters,
+    customSets: common.customSets,
     game,
     isJoinAllowed: room.isJoinAllowed,
     isSpectator,

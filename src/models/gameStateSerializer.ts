@@ -2,7 +2,8 @@ import {
   ItemCard,
   MonsterCard
 } from "@/models/cards";
-import type { LootCard } from "@/models/cards";
+import type { Card, LootCard } from "@/models/cards";
+import type { Entity } from "@/models/entities/entity";
 import { Player } from "@/models/entities/player";
 import { Game } from "@/models/game";
 import { GameError } from "@/models/GameError";
@@ -42,6 +43,55 @@ export class GameStateSerializer {
       return toSerializedTranslation("capability.cannotActivate");
     }
   }
+
+  /**
+   * Builds, in build, the states of several players (the server builds one per player and spectator at each change), with
+   * what they show alike computed once: whether a card can be activated by its owner, an entity's attack and evasion,
+   * the discard piles, the stack. Building a state changes nothing they depend on (it takes the player's animations), so
+   * the first state's parts are the others'. They are shared objects: whoever changes a state's part builds their own.
+   */
+  public shared<T>(build: () => T): T {
+    if (this.parts !== undefined) return build();
+    this.parts = new Map();
+    try {
+      return build();
+    } finally {
+      this.parts = undefined;
+    }
+  }
+  private parts: Map<string, Map<unknown, unknown>> | undefined;
+
+  /** What compute answers for key: computed once for all the states built in shared(), each time outside it. */
+  private part<K, V>(kind: string, key: K, compute: () => V): V {
+    if (this.parts === undefined) return compute();
+    let ofKind = this.parts.get(kind) as Map<K, V> | undefined;
+    if (ofKind === undefined) this.parts.set(kind, (ofKind = new Map()));
+    if (ofKind.has(key)) return ofKind.get(key)!;
+    const value = compute();
+    ofKind.set(key, value);
+    return value;
+  }
+
+  /** Whether owner can activate card (as its owner: not borrowed, e.g. by Possession). */
+  private ownerCanActivate(card: Card, owner: Player): api.Capability {
+    // A room is each viewer's own: one answer per owner.
+    const byOwner = this.part("activate", card, () => new Map<Player, api.Capability>());
+    let capability = byOwner.get(owner);
+    if (capability === undefined) byOwner.set(owner, (capability = this.answer(() => this.game.actions.canActivate(card, owner), card.slug)));
+    return capability;
+  }
+
+  private attackOf(entity: Entity): number {
+    return this.part("attack", entity, () => this.game.entityHandler.getAttack(entity));
+  }
+
+  private evasionOf(entity: Entity): number {
+    return this.part("evasion", entity, () => this.game.entityHandler.getDC(entity));
+  }
+
+  private discardOf(deck: "loot" | "treasure" | "monster" | "room"): api.IdentifierType[] {
+    return this.part("discard", deck, () => this.game.decks[deck]!.discard.map((c) => c.jsonAPI).toReversed());
+  }
   /**
    * Computes the detailed state of the game for a specific player.
    * @param player for whom the state is computed
@@ -67,7 +117,7 @@ export class GameStateSerializer {
       turn: this.game.currentPlayer.id,
       round: this.game.gameParameters.timer.value > 0 ? this.game.gameParameters.timer.value + 1 - this.game.turnHandler.round : this.game.turnHandler.round,
       history: this.game.history,
-      stack: this.game.stack.elements.map((el) => el.json).toReversed(),
+      stack: this.part("stack", this.game.stack, () => this.game.stack.elements.map((el) => el.json).toReversed()),
       animations: player.animations(true),
       lastStackElementTimeStamp: this.game.assert.lastTimedAction,
       pendingSelections: Array.from(this.game.pendingMultipleSelections.values()).map(e => ({
@@ -185,8 +235,8 @@ export class GameStateSerializer {
   ) {
     return {
       healthPoints: entity.currentHealthPoints,
-      attackPoints: this.game.entityHandler.getAttack(entity),
-      ...(this.game.attackableEntities.includes(entity) ? { evasionPoints: this.game.entityHandler.getDC(entity) }: {}),
+      attackPoints: this.attackOf(entity),
+      ...(this.part("attackable", this.game, () => this.game.attackableEntities).includes(entity) ? { evasionPoints: this.evasionOf(entity) }: {}),
       isEngagedInCombat: entity.isEngagedInCombat,
       capabilities: {
         targetable: this.game.actions.canDeclareAttackOnEntity(me, entity, false),
@@ -246,7 +296,7 @@ export class GameStateSerializer {
       capabilities: {
         activate: borrowed
           ? this.answer(() => this.game.actions.canActivate(item, owner, me), item.slug)
-          : this.answer(() => this.game.actions.canActivate(item, owner), item.slug),
+          : this.ownerCanActivate(item, owner),
       },
       ...(borrowed ? {
         effects: item.activeEffectList.filter(e => TargetBuilder.validTargetExists(this.game, me, item, e.index, e.visualEffectBox.startIndex) === true),
@@ -256,8 +306,8 @@ export class GameStateSerializer {
       ...(item.entity ? {
         stats: {
           healthPoints: item.entity.currentHealthPoints,
-          attackPoints: this.game.entityHandler.getAttack(item.entity),
-          evasionPoints: this.game.entityHandler.getDC(item.entity),
+          attackPoints: this.attackOf(item.entity),
+          evasionPoints: this.evasionOf(item.entity),
           isEngagedInCombat: item.entity.isEngagedInCombat,
           capabilities: {
             targetable: this.game.actions.canDeclareAttackOnEntity(me, item.entity, false),
@@ -284,13 +334,13 @@ export class GameStateSerializer {
       // Another player's in-play cards only carry effects the viewer may activate (e.g. Possession), never curses.
       ...(me === owner ? { effects: [...curse.activeEffectList] } : {}),
       capabilities: {
-        activate: this.answer(() => this.game.actions.canActivate(curse, owner), curse.slug),
+        activate: this.ownerCanActivate(curse, owner),
       },
       ...(curse.entity ? {
               stats: {
                 healthPoints: curse.entity.currentHealthPoints,
-                attackPoints: this.game.entityHandler.getAttack(curse.entity),
-                evasionPoints: this.game.entityHandler.getDC(curse.entity),
+                attackPoints: this.attackOf(curse.entity),
+                evasionPoints: this.evasionOf(curse.entity),
                 isEngagedInCombat: curse.entity.isEngagedInCombat,
                 capabilities: {
                   targetable: this.game.actions.canDeclareAttackOnEntity(me, curse.entity, false),
@@ -307,7 +357,7 @@ export class GameStateSerializer {
    */
   public serializeShop(player: Player): api.Shop {
     return {
-      discard: this.game.decks["treasure"]!.discard.map((c) => c.jsonAPI).toReversed(),
+      discard: this.discardOf("treasure"),
       deckSize: this.game.decks["treasure"]!.cards.length,
       inPlay: this.game.shop.itemsInShop.flatMap((c) => c ? [{ ...c.jsonAPI, price: this.game.shop.shopItemPrice(player) }] : []),
       topDeckPrice: this.game.shop.topTreasurePrice,
@@ -321,7 +371,7 @@ export class GameStateSerializer {
   public serializeLootDeck(player: Player): api.LootDeck {
     const topCard = this.game.decks["loot"]?.cards[0];
     return {
-      discard: this.game.decks["loot"]!.discard.map((c) => c.jsonAPI).toReversed(),
+      discard: this.discardOf("loot"),
       deckSize: this.game.decks["loot"]!.cards.length,
       ...(player.canSeeTopOfLootDeck && topCard !== undefined ? { firstCardLootDeck: { ...topCard.jsonAPI, canBePlayed: this.canPlayTopLootCard(player, topCard) } } : {}),
     };
@@ -340,7 +390,7 @@ export class GameStateSerializer {
    */
   public serializedRoom(player: Player): api.RoomSlot | {} {
   return this.game.rooms ? { room: {
-      discard: this.game.decks["room"]!.discard.map((c) => c.jsonAPI).toReversed(),
+      discard: this.discardOf("room"),
       deckSize: this.game.decks["room"]!.cards.length,
       inPlay: this.game.rooms!.activeRooms.map((c) => this.serializedMyInPlayItems(c, player)),
       }
@@ -354,7 +404,7 @@ export class GameStateSerializer {
    */
   public serializeEncounter(player: Player): api.Encounter {
     return {
-        discard: this.game.decks["monster"]!.discard.map((c) => c.jsonAPI).toReversed(),
+        discard: this.discardOf("monster"),
         deckSize: this.game.decks["monster"]!.cards.length,
         capabilities: {
           targetableDeck: this.game.actions.canDeclareAttackOnEntity(player, "topDeck", false),
@@ -371,8 +421,8 @@ export class GameStateSerializer {
               ...(m.monster.card.counters.json !== undefined ? {counters: m.monster.card.counters.json} : {}),
               stats: {
                 healthPoints: m.monster.currentHealthPoints,
-                attackPoints: this.game.entityHandler.getAttack(m.monster),
-                evasionPoints: this.game.entityHandler.getDC(m.monster),
+                attackPoints: this.attackOf(m.monster),
+                evasionPoints: this.evasionOf(m.monster),
                 isEngagedInCombat: m.monster.isEngagedInCombat,
                 capabilities: {
                   targetable: this.game.actions.canDeclareAttackOnEntity(player, m.monster, false),

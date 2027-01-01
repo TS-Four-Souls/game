@@ -746,6 +746,7 @@ export class Game {
     if(this._isWon)
       return;
     this._isWon = true;
+    this.sendStateChange(); // the state that won (stateChanged)
     this._onEndReached.dispatch(
       this._gameStateSerializer.serializeEndGame(player?.team ?? null)
     );
@@ -955,6 +956,10 @@ export class Game {
     this.assert.gameOngoing();
     return this._gameStateSerializer.detailedStateJSON(player);
   }
+  /** Runs build, in which the states built share what they show alike (GameStateSerializer.shared). */
+  withSharedStateParts<T>(build: () => T): T {
+    return this._gameStateSerializer.shared(build);
+  }
 
   
   /** Draws loot cards for a player and emits pre/post loot triggers. */
@@ -1049,8 +1054,30 @@ export class Game {
       this.entityHandler.endCombatIfInvalid(player);
     }
     this.checkState();
+    this.stateChanged();
+  }
+  /**
+   * Clients get the state once the game is done changing it, not at each dispatch (3 to 4 per request, each one a state
+   * per player and spectator): the changes made until the event loop's next turn are one state change. The game never
+   * waits on a timer (runPlayerRequest), so by then the request that made them is done or waits for an answer. A toast
+   * or the end of the game sends the state first: clients get them after the state they follow, as they happened.
+   */
+  private stateChanged(): void {
+    if (this._stateChangePending) return;
+    this._stateChangePending = true;
+    setImmediate(() => {
+      // Nothing is waiting on this turn of the event loop to catch an error: a throw would stop the server.
+      try { this.sendStateChange(); }
+      catch (error) { console.error("Could not send the game's state:", error); }
+    });
+  }
+  /** Sends the state change not yet sent, if any. */
+  private sendStateChange(): void {
+    if (!this._stateChangePending) return;
+    this._stateChangePending = false;
     this._onStateChange.dispatch();
   }
+  private _stateChangePending = false;
   /**
    * Lasting abilities "while …" are turned on or off as their condition holds (whileConditionEffect): at each dispatch
    * and after each event. What they set up may dispatch again: that dispatch doesn't check them again.
@@ -1075,6 +1102,7 @@ export class Game {
    * Dispatch a message to specific players in the game.
    */
   toast(payload: ServerRoomBroadcast): void {
+    this.sendStateChange(); // the state the toast follows (stateChanged)
     this._onRoomBroadcast.dispatch(payload);
   }
   /**
