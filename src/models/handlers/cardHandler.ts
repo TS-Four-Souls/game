@@ -532,7 +532,7 @@ export class CardHandler {
 
   private registerCard(card: Card): void {
     if (this._cardMapping.has(card.globalId)) {
-      throw new GameError(`Duplicate global card id detected: ${card.globalId}.`, toSerializedTranslation("error.behaviorError", {error: `Duplicate global card id detected: ${card.globalId}.`}));
+      throw GameError.behavior(`Duplicate global card id detected: ${card.globalId}.`);
     }
     this._cardMapping.set(card.globalId, card);
     this._nextCardGlobalId = Math.max(this._nextCardGlobalId, card.globalId + 1);
@@ -968,7 +968,7 @@ export class CardHandler {
           !candidate.eternalCard || this._decks.eternal._set.cards.some((eternal) => eternal.slug === candidate.eternalCard)
         );
         if (!cardFromSet)
-          throw new GameError("No valid character is available for a random-character placeholder.", toSerializedTranslation("error.behaviorError", {error: "No valid character is available for a random-character placeholder."}));
+          throw GameError.behavior("No valid character is available for a random-character placeholder.");
       }
       else
         cardFromSet = this._decks["character"]._set.cards.find(c => c.slug === slug);
@@ -999,7 +999,7 @@ export class CardHandler {
     this.setupDecks();
     const characterDeck = this.decks["character"];
     if (!characterDeck) {
-      throw new GameError("No character deck found", toSerializedTranslation("error.behaviorError", {error: "No character deck found"}));
+      throw GameError.behavior("No character deck found");
     }
     
     const characters: CharacterCard[] = characterDeck.drawSeveral(
@@ -1014,7 +1014,7 @@ export class CardHandler {
   assignCharactersToPlayers(characters: CharacterCard[]): void {
     const characterDeck = this.decks["character"];
     if (!characterDeck) {
-      throw new GameError("No character deck found", toSerializedTranslation("error.behaviorError", {error: "No character deck found"}));
+      throw GameError.behavior("No character deck found");
     }
     if (characters.length !== this.game.players.length) {
       throw new GameError("Number of characters does not match number of players", toSerializedTranslation("error.numberOfCharaNEQnbPlayers"));
@@ -1024,7 +1024,7 @@ export class CardHandler {
       this.setCharacter(player, character);
       const eternalDeck = this.decks["eternal"];
       if (!eternalDeck) {
-        throw new GameError("No eternal deck found", toSerializedTranslation("error.behaviorError", {error: "No eternal deck found"}));
+        throw GameError.behavior("No eternal deck found");
       }
       if (character.eternalCard) {
         const cardName = character.eternalCard;
@@ -1079,7 +1079,7 @@ export class CardHandler {
     this.game.assert.positiveNumber(number);
     // Refused before a card is drawn: drawn for no player, it would be lost.
     if (!(player instanceof Player))
-      throw new GameError("Only a player can loot.", toSerializedTranslation("error.behaviorError", { error: "Only a player can loot." }));
+      throw GameError.behavior("Only a player can loot.");
 
     const n = [number];
     const lootDeck = this.decks["loot"]!;
@@ -1242,7 +1242,7 @@ export class CardHandler {
     // A card can show in two slots (Ballos back in play while its dead copy's death finishes): the coverable one is meant.
     const index = this.game.encounters.flushableIndexOf(slot);
     if(!slot || !(slot instanceof MonsterCard) || this.game.encounters.coverableSlots.includes(slot) === false || index === -1)
-        throw new GameError("No target monster for ambushEffect", toSerializedTranslation("error.behaviorError", { error: "No target monster for ambushEffect"}));
+        throw GameError.behavior("No target monster for ambushEffect");
     // parse a copy of the loot card as a monster card and add it to the encounter slot.
     const monsterCard = { ...loot.json, type: CardType.Monster, subtype: MonsterCardSubtype.BasicMonster } as MonsterCardType;
     const monsterTMP = createCardFromJson(this.decks.monster._set.length, this.allocateCardGlobalId(), monsterCard) as MonsterCard;
@@ -1347,7 +1347,7 @@ export class CardHandler {
 
   attachFlipEffectsToCard(card: Card): void {
     if(card.flipData === undefined)
-      throw new GameError("attachFlipEffectsToCard should only be called on cards with flip data.", toSerializedTranslation("error.behaviorError", {error: "attachFlipEffectsToCard should only be called on cards with flip data."}));
+      throw GameError.behavior("attachFlipEffectsToCard should only be called on cards with flip data.");
     // A copy of another card has that card's abilities and stats in place of its own sides (rules, Copying): flipping
     // it changes neither, and its own sides come back when the copy ends.
     if(card.isCopyOfAnotherCard)
@@ -1369,7 +1369,7 @@ export class CardHandler {
         const differenceAttack = (flippedStats.attackPoints ?? 0) - (originalStats.attackPoints ?? 0);
         const differenceEvasion = (flippedStats.evasionPoints ?? 0) - (originalStats.evasionPoints ?? 0);
         if((flippedStats.evasionPoints === undefined) !== (originalStats.evasionPoints === undefined))
-          throw new GameError("Cards adding or removing evasion as a stat not supported.", toSerializedTranslation("error.behaviorError", {error: "Cards adding or removing evasion as a stat not supported."}));
+          throw GameError.behavior("Cards adding or removing evasion as a stat not supported.");
 
         card.addFlipEffect(() => {
           if(!card.flipped)
@@ -1635,7 +1635,7 @@ export class CardHandler {
                     throw new GameError("Effect issuer must be a player.", toSerializedTranslation("error.effectIssuerMustBePlayer"));
                 const card = effectData.next;
                 if(!(card instanceof ItemCard)) {
-                    throw new GameError("gainAbilitiesUntilEffect target must be an ItemCard.", toSerializedTranslation("error.behaviorError", {error: "gainAbilitiesUntilEffect target must be an ItemCard."}));
+                    throw GameError.behavior("gainAbilitiesUntilEffect target must be an ItemCard.");
                 }
                 card.owner = effectIssuer;
                 const effectsWithValidTargets = card.activeEffectList.filter(e => {
@@ -1648,7 +1648,7 @@ export class CardHandler {
                 const effect = (await effectData.selectAndRecord(this.game, effectIssuer, 1, 1, effectsWithValidTargets.map(e => {return {...(e), card: card}}), toSerializedTranslation("pending.effect"), effectData.serializedCardAndBox, true)).selected[0]!;
                 const effectType = effect?.index;
                 if(effectType === undefined) {
-                    throw new GameError(`Selected effect "${effect.description}" not found on the card ${card.name}.`, toSerializedTranslation("error.behaviorError", {error: `Selected effect "${effect.description}" not found on the card ${card.name}.`}));
+                    throw GameError.behavior(`Selected effect "${effect.description}" not found on the card ${card.name}.`);
                 }
                 const { effectId, choice } = card.getEffectIdAndChooseOneChoiceFromSeparatorId(effect.visualEffectBox.startIndex);
 

@@ -242,11 +242,7 @@ export async function executeGiveCoinsRequest(
   game.assert.noPendingSelection();
   const target = game.entityHandler.getPlayerById(payload.target);
   if (target === player) {
-    throw new GameError("A player cannot give coins to themselves",
-      toSerializedTranslation("error.behaviorError", {
-        error: "A player cannot give coins to themselves",
-      })
-    );
+    throw GameError.behavior("A player cannot give coins to themselves");
   }
   const amount = payload.coins;
   // The recipient is asked to accept: their answer must come after this entry in history,

@@ -111,7 +111,7 @@ export class TargetBuilder {
 
             const isChooseOne = possibleTargets.length > 0 && isChooseOneOptions(possibleTargets[0]);
             if (isChooseOne)
-                throw new GameError("SHOULD NEVER BE THERE: Cannot auto-advance through deterministic choose-one selectors during build - user choice is required to determine the path.", toSerializedTranslation("error.behaviorError", { error: "SHOULD NEVER BE THERE: Cannot auto-advance through deterministic choose-one selectors during build - user choice is required to determine the path."}));
+                throw GameError.behavior("SHOULD NEVER BE THERE: Cannot auto-advance through deterministic choose-one selectors during build - user choice is required to determine the path.");
  
             result.push(...possibleTargets);
             selectorIndex++;
@@ -442,7 +442,7 @@ export class TargetBuilder {
             }
             
             return {type: "unknown", payload: null};
-            // throw new GameError("Not implemented yet", toSerializedTranslation("error.behaviorError", { error: "Not implemented yet"}));
+            // throw GameError.behavior("Not implemented yet");
         });
     }
 
@@ -635,7 +635,7 @@ export class TargetBuilder {
             if (!activeEffect)
                 throw new GameError(`Item ${item.name} has no active effect to copy.`, toSerializedTranslation("error.noActiveEffectToCopy", { card: item.nameKey }));
         }else if (!item.activeEffectList.map(e => e.index).includes(effectId as number)) {
-            throw new GameError(`Paid effect with index ${effectId} not found on item ${item.name}, available: ${item.activeEffectList.map(e => e.index).join(", ")}.`, toSerializedTranslation("error.behaviorError", { error: `Paid effect with index ${effectId} not found on item ${item.name}, available: ${item.activeEffectList.map(e => e.index).join(", ")}.`}));
+            throw GameError.behavior(`Paid effect with index ${effectId} not found on item ${item.name}, available: ${item.activeEffectList.map(e => e.index).join(", ")}.`);
         }
         if(player === undefined)
             throw new GameError(`Effect issuer is not a player.`, toSerializedTranslation("error.effectIssuerNotPlayer"));

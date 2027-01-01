@@ -153,9 +153,7 @@ export class SelectionHandler {
       return;
     }
     // No matching pending selection found
-    throw new GameError("No pending selection found for this request ID",
-      toSerializedTranslation("error.behaviorError", { error: "No pending selection found for this request ID" })
-    );
+    throw GameError.behavior("No pending selection found for this request ID");
   }
 
   /**

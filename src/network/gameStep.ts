@@ -27,12 +27,7 @@ export const enterGameStep = (
 ): void => {
   const activeInstance = user.instances.find((instance) => instance.isActive);
   if (!activeInstance) {
-    throw new GameError(
-      "No active instance found",
-      toSerializedTranslation("error.behaviorError", {
-        error: "No active instance found",
-      }),
-    );
+    throw GameError.behavior("No active instance found");
   }
   const player = room.game.entityHandler.getPlayerById(activeInstance.name);
 
@@ -50,7 +45,7 @@ export const enterGameStep = (
       await game.runPlayerRequest(async () => {
         // The game may have been rolled back or quit while the request waited.
         if (room.game !== game)
-          throw new GameError("The game changed while the request was waiting.", toSerializedTranslation("error.behaviorError", { error: "The game changed while the request was waiting." }));
+          throw GameError.behavior("The game changed while the request was waiting.");
         await handler();
       });
     });

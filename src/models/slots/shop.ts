@@ -3,7 +3,6 @@ import { GameError } from "@/models/GameError";
 import { type Deck, type TreasureCard } from "../cards";
 import { Player } from "../entities/player";
 import { Slots } from "./slots";
-import { toSerializedTranslation } from "@/utils/translation";
 /**
  * Manages the shop where players can purchase treasure cards.
  *
@@ -109,8 +108,7 @@ export class Shop extends Slots<TreasureCard> {
             return this.purchaseTopDeck(player, price, game);
         const card = this.itemsInShop[index];
         if (card === undefined)
-            throw new GameError(`Cannot purchase from shop slot ${index}, it is empty. The deck has ${this._deck.cards.length} cards left.`
-            , toSerializedTranslation("error.behaviorError", {error: `Cannot purchase from shop slot ${index}, it is empty. The deck has ${this._deck.cards.length} cards left.`}));
+            throw GameError.behavior(`Cannot purchase from shop slot ${index}, it is empty. The deck has ${this._deck.cards.length} cards left.`);
         if (game.loseCoins(player, price, false, "purchase") === price) {
             // Take the card out of the shop before it enters play, so enter-play listeners see a consistent shop.
             const slot = this._slots[index]!;

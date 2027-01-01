@@ -223,51 +223,51 @@ export class DiceRoll extends StackElement {
   }
 
   get additionalDamageDealt(): number {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     return this._attackRollData?.damageDealtAdditional ?? 0;
   }
   set additionalDamageDealt(value: number) {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     this._attackRollData!.damageDealtAdditional = value;
   }
   get damageDealtMultiplier(): number {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     return this._attackRollData!.damageDealtMultiplier;
   }
   set damageDealtMultiplier(value: number) {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     this._attackRollData!.damageDealtMultiplier = value;
   }
   get additionalDamageReceived(): number {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     return this._attackRollData!.damageReceivedAdditional;
   }
   set additionalDamageReceived(value: number) {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     this._attackRollData!.damageReceivedAdditional = value;
   }
   get damageReceivedMultiplier(): number {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     return this._attackRollData!.damageReceivedMultiplier;
   }
   set damageReceivedMultiplier(value: number) {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     this._attackRollData!.damageReceivedMultiplier = value;
   }
   get evasion(): number {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     return this._attackRollData!.evasion;
   }
   // set evasion(value: number) {
-  //   if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+  //   if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
   //   this._attackRollData!.evasionModifier += value - this._attackRollData!.evasion;
   // }
   additionalEvasionModifier(value: number) {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     this._attackRollData!.evasionModifier += value;
   }
   get attackTarget(): Entity {
-    if(!this._attackRollData) throw new GameError("No attack roll data available.", toSerializedTranslation("error.behaviorError", { error: "No attack roll data available." }));
+    if(!this._attackRollData) throw GameError.behavior("No attack roll data available.");
     return this._attackRollData!.target;
   }
 
@@ -379,7 +379,7 @@ export class DiceRoll extends StackElement {
   }
   attachEffect(effect: EffectFunction[] | EffectFunction, card: Card, targets: any[]=[], effectIssuer: Entity | null = null): void {
     if(effect instanceof Array && effect.length != 6)
-      throw new GameError("Effect must have 6 outcomes, one for each dice face.", toSerializedTranslation("error.behaviorError", { error: "Effect must have 6 outcomes, one for each dice face." }));
+      throw GameError.behavior("Effect must have 6 outcomes, one for each dice face.");
     this._effect = effect;
     this._card = card;
     this._eventEncounter = card.tags.eventEncounter;
@@ -465,7 +465,7 @@ export class DamageOnStack extends StackElement {
       const card = this._source.card!;
       const from = this.effectIssuer ?? this.from;
       if(from instanceof Player === false)
-        throw new GameError("Damage effect issuer is not a player", toSerializedTranslation("error.behaviorError", { error: "Damage effect issuer is not a player" }));
+        throw GameError.behavior("Damage effect issuer is not a player");
       await this._effect(new EffectData(card, () => from, [this, this._targets]));
     }
   }

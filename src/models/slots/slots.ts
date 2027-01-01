@@ -1,4 +1,3 @@
-import { toSerializedTranslation } from "@/utils/translation";
 import { GameError } from "@/models/GameError";
 import { type Card, type Deck } from "../cards";
 import { makeZone, ZoneArray } from "../zones";
@@ -136,7 +135,7 @@ export abstract class Slots<T extends Card> {
     draw(position: number) : void {
         const card = this._deck.draw();
         if(card === undefined)
-            throw new GameError(`Cannot draw card from deck for slot ${position}.`, toSerializedTranslation("error.behaviorError", {error: `Cannot draw card from deck for slot ${position}.`}));
+            throw GameError.behavior(`Cannot draw card from deck for slot ${position}.`);
         card.owner = undefined;
         this._slots[position]!.push(card);
     }

@@ -88,15 +88,11 @@ export class Encounters extends Slots<MonsterCard> {
                         else
                             break;
                         if (i === this._deck.length - 1) {
-                            throw new GameError(`No valid monster card found in deck. The deck has ${this._deck.length} cards left.`,
-                                toSerializedTranslation("error.behaviorError", { error: `No valid monster card found in deck. The deck has ${this._deck.length} cards left.` })
-                            );
+                            throw GameError.behavior(`No valid monster card found in deck. The deck has ${this._deck.length} cards left.`);
                         }
                     }
                     if (!(card instanceof MonsterCard)) {
-                        throw new GameError("Non monster card in encounters deck",
-                            toSerializedTranslation("error.behaviorError", { error: "Non monster card in encounters deck" })
-                        );
+                        throw GameError.behavior("Non monster card in encounters deck");
                     }
                 }
                 this.placeInSlot(i, card!);
@@ -158,12 +154,10 @@ export class Encounters extends Slots<MonsterCard> {
      */
     override draw(position: number): boolean {
         if (position < 0 || position >= this._slots.length)
-            throw new GameError("Invalid slot position to draw to. Position: " + position + ", Slots length: " + this._slots.length,
-                toSerializedTranslation("error.behaviorError", { error: "Invalid slot position to draw to. Position: " + position + ", Slots length: " + this._slots.length }));
+            throw GameError.behavior("Invalid slot position to draw to. Position: " + position + ", Slots length: " + this._slots.length);
         const card = this._deck.draw();
         if (card === undefined)
-            throw new GameError(`Cannot draw card from deck for slot ${position}. The deck has ${this._deck.cards.length} cards left.`,
-                toSerializedTranslation("error.behaviorError", { error: `Cannot draw card from deck for slot ${position}. The deck has ${this._deck.cards.length} cards left.` }));
+            throw GameError.behavior(`Cannot draw card from deck for slot ${position}. The deck has ${this._deck.cards.length} cards left.`);
         return this.placeInSlot(position, card);
     }
 
@@ -424,8 +418,7 @@ export class Encounters extends Slots<MonsterCard> {
             return -1;
         const selection = selected[0];
         if(selection === undefined)
-            throw new GameError("No selection made for searchForBloatEffect.",
-                toSerializedTranslation("error.behaviorError", { error: "No selection made for searchForBloatEffect." }));
+            throw GameError.behavior("No selection made for searchForBloatEffect.");
         const index = this.flushableIndexOf(selection as MonsterCard);
         if (card) {
             // Only now: it stays where it is while the slot is chosen. Its old slot (its dead copy's, Ballos) is revealed

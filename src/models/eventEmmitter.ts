@@ -1,7 +1,6 @@
 import { type TriggerEvent } from '@/models/types/eventTypes';
 import type { TriggerEventDataMap } from './types/eventTypes';
 import { GameError } from "@/models/GameError";
-import { toSerializedTranslation } from '@/utils/translation';
 interface ListenerEntry {
   id: number;
   callback: (data: any) => void;
@@ -85,17 +84,14 @@ export class GameEventEmitter {
 
     if (subsetPositions.length !== orderedSubsetListenerIds.length) {
       return; // Happens when a subscriber is removed upon entering the stack, such as with the poop prevent damage effect.
-      throw new GameError("Cannot reorder listeners: some listener IDs are not subscribed to this event.",
-        toSerializedTranslation("error.behaviorError", {error: "Cannot reorder listeners: some listener IDs are not subscribed to this event."})
-      );
+      throw GameError.behavior("Cannot reorder listeners: some listener IDs are not subscribed to this event.");
     }
 
     const entryById = new Map<number, ListenerEntry>(subsetEntries.map((entry) => [entry.id, entry]));
     const reorderedSubset = orderedSubsetListenerIds.map((id) => {
       const entry = entryById.get(id);
       if (!entry) {
-        throw new GameError("Cannot reorder listeners: listener subset mismatch.",
-          toSerializedTranslation("error.behaviorError", {error: "Cannot reorder listeners: listener subset mismatch."}));
+        throw GameError.behavior("Cannot reorder listeners: listener subset mismatch.");
       }
       return entry;
     });

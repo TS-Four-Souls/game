@@ -717,9 +717,7 @@ export function makeAnAttackRollAfterEachAttackRollEffect(game: Game): SyncEffec
                 if(data.issuer.isDead || target.isEngagedInCombat === false || target.isDead)
                     return false; // Dead, ignore
                 if(effectData.issuer instanceof Player === false)
-                    throw new GameError("Expected issuer to be a player for makeAnAttackRollAfterEachAttackRollEffect.",
-                        toSerializedTranslation("error.behaviorError", { error: "Expected issuer to be a player for makeAnAttackRollAfterEachAttackRollEffect." })
-                    );
+                    throw GameError.behavior("Expected issuer to be a player for makeAnAttackRollAfterEachAttackRollEffect.");
                     game.actions.attackRoll(effectData.issuer, target);
                 return true;
             };
@@ -831,9 +829,7 @@ export function allPlayersPermanentStatModifierEffect(
 ): SyncEffectFunction {
     return (data: EffectData) => {
         if (amount < 0)
-            throw new GameError("allPlayersPermanentStatModifierEffect amount must be non-negative.",
-                toSerializedTranslation("error.behaviorError", { error: "allPlayersPermanentStatModifierEffect amount must be non-negative." })
-            );
+            throw GameError.behavior("allPlayersPermanentStatModifierEffect amount must be non-negative.");
         // Apply the stat modification
         for(const player of game.players) 
             for (const adder of adders)

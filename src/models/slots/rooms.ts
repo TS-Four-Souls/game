@@ -2,7 +2,6 @@ import { Game } from "@/models/game";
 import { GameError } from "@/models/GameError";
 import { type Deck, RoomCard } from "../cards";
 import { Slots } from "./slots";
-import { toSerializedTranslation } from "@/utils/translation";
 
 /**
  * Manages the rooms slots in the Four Souls game.
@@ -33,8 +32,7 @@ export class Rooms extends Slots<RoomCard> {
         if (this._deck._order.length === 0 && this._deck._discard.length === 0) return;
         const card = this._deck.draw();
         if (card === undefined)
-            throw new GameError(`Cannot draw card from deck for slot ${position}.`,
-                toSerializedTranslation("error.behaviorError", {error: `Cannot draw card from deck for slot ${position}.`}));
+            throw GameError.behavior(`Cannot draw card from deck for slot ${position}.`);
         // The covered room is no longer active: its effects stop until it is revealed again.
         this.roomIn(position)?.cleanup();
         this._slots[position]!.push(card);

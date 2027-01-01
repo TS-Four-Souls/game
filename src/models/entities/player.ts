@@ -672,7 +672,7 @@ export class Player extends Entity {
   addCanPlayTopOfLootDeck(value: number): void {
     const sum = this._canPlayTopOfLootDeck + value;
     if(sum < 0) { // can be set to more than 1 with modelling clay.
-      throw new GameError("canPlayTopOfLootDeck can not be set to a value less than 0", toSerializedTranslation("error.behaviorError", {error: "canPlayTopOfLootDeck can not be set to a value less than 0"}));
+      throw GameError.behavior("canPlayTopOfLootDeck can not be set to a value less than 0");
     }
     this._canPlayTopOfLootDeck = sum;
   }
@@ -685,7 +685,7 @@ export class Player extends Entity {
   addCanSeeTopOfLootDeck(value: number): void {
     const sum = this._canSeeTopOfLootDeck + value;
     if(sum < 0) { // can be set to more than 1 with modelling clay.
-      throw new GameError("canSeeTopOfLootDeck can not be set to a value less than 0", toSerializedTranslation("error.behaviorError", {error: "canSeeTopOfLootDeck can not be set to a value less than 0"}));
+      throw GameError.behavior("canSeeTopOfLootDeck can not be set to a value less than 0");
     }
     this._canSeeTopOfLootDeck = sum;
   }
@@ -698,7 +698,7 @@ export class Player extends Entity {
   addCanSeeTopOfTreasureDeck(value: number): void {
     const sum = this._canSeeTopOfTreasureDeck + value;
     if(sum < 0) { // can be set to more than 1 with modelling clay.
-      throw new GameError("canSeeTopOfTreasureDeck can not be set to a value less than 0", toSerializedTranslation("error.behaviorError", {error: "canSeeTopOfTreasureDeck can not be set to a value less than 0"}));
+      throw GameError.behavior("canSeeTopOfTreasureDeck can not be set to a value less than 0");
     }
     this._canSeeTopOfTreasureDeck = sum;
   }
@@ -830,7 +830,7 @@ export class Player extends Entity {
     if(card instanceof CharacterCard)
     {
       // if(this.character !== undefined)
-      //   throw new GameError("Character already defined", toSerializedTranslation("error.behaviorError", {error: "Character already defined"}))
+      //   throw GameError.behavior("Character already defined")
       this.character = card;
     }
     // else if (card.eternal)
@@ -986,7 +986,7 @@ export class Player extends Entity {
   addSoul(card: Card): void {
     if(card.soul < 1)
     {
-      throw new GameError("Cannot add a card with no soul as a soul card.", toSerializedTranslation("error.behaviorError", {error: "Cannot add a card with no soul as a soul card."}));
+      throw GameError.behavior("Cannot add a card with no soul as a soul card.");
     }
     this._souls.push(card);
   }

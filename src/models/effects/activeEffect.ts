@@ -158,7 +158,7 @@ export function cancelAttackAndPutMonsterOnBottomEffect(game: Game): SyncEffectF
         if(data.issuer instanceof Player === false) return false;
         const monster = data.next as Monster;
         if(!(monster instanceof Monster))
-            throw new GameError(`Target of cancelAttackAndPutMonsterOnBottomEffect should be a Monster`, toSerializedTranslation("error.behaviorError", { error: `Target of cancelAttackAndPutMonsterOnBottomEffect should be a Monster`}));
+            throw GameError.behavior(`Target of cancelAttackAndPutMonsterOnBottomEffect should be a Monster`);
         // No longer attacked (the combat ended before this resolved, e.g. "cancel your attack, then …"): no attack to cancel.
         if(!monster.isEngagedInCombat)
             return false;
@@ -176,7 +176,7 @@ export function lookXtreasuresGainY(game: Game, lookAt: number, gain: number): A
         const toGain = await data.selectAndRecord(game, data.issuer, nbGain, nbGain, cards, qq("pending.treasuresToGain"), data.serializedCardAndBox, true, false);
         for (const card of toGain.selected) {
             if(!(card instanceof TreasureCard))
-                throw new GameError(`Card to gain is not a TreasureCard`, toSerializedTranslation("error.behaviorError", { error: `Card to gain is not a TreasureCard`}));
+                throw GameError.behavior(`Card to gain is not a TreasureCard`);
             game.cardHandler.addInPlay(data.issuer, card);
         }
         shuffle<TreasureCard>(game.random, toGain.remaining);
@@ -207,7 +207,7 @@ export function rechargeItemsEffect(game: Game, selectionOnResolve: boolean = fa
     const allowZero = youMayEffectHanging[0];
     youMayEffectHanging[0] = false;
     if(selectionOnResolve && selector === null)
-        throw new GameError("Selector must be provided for rechargeItemsEffect when selectionOnResolve is true.", toSerializedTranslation("error.behaviorError", { error: "Selector must be provided for rechargeItemsEffect when selectionOnResolve is true."}));
+        throw GameError.behavior("Selector must be provided for rechargeItemsEffect when selectionOnResolve is true.");
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
         if (selectionOnResolve) {
@@ -215,7 +215,7 @@ export function rechargeItemsEffect(game: Game, selectionOnResolve: boolean = fa
             const selectionResult = await data.selectAndRecord(game, data.issuer, allowZero ? 0 : 1, 1, options, qq("pending.itemToRecharge"), data.serializedCardAndBox, true, true);
             if (selectionResult.selected.length > 0) {
                 if(!(selectionResult.selected[0] instanceof ItemCard))
-                    throw new GameError(`Card to recharge is not an ItemCard: ${selectionResult.selected[0].name}`, toSerializedTranslation("error.behaviorError", { error: `Card to recharge is not an ItemCard: ${selectionResult.selected[0].name}`}));
+                    throw GameError.behavior(`Card to recharge is not an ItemCard: ${selectionResult.selected[0].name}`);
                 game.cardHandler.recharge(selectionResult.selected[0], data.it);
             }
         }
@@ -225,7 +225,7 @@ export function rechargeItemsEffect(game: Game, selectionOnResolve: boolean = fa
             const card = data.next;
             if (card === undefined) return false;
             if(!(card instanceof ItemCard))
-                throw new GameError(`Card to recharge is not an ItemCard: ${card.name}`, toSerializedTranslation("error.behaviorError", { error: `Card to recharge is not an ItemCard: ${card.name}`}));
+                throw GameError.behavior(`Card to recharge is not an ItemCard: ${card.name}`);
             game.cardHandler.recharge(card, data.it);
         }
         return true;
@@ -258,7 +258,7 @@ export function makePlayerGiveLootCardEffect(game: Game, type: "diceRoll" | "pla
         {   const dice = data.next as DiceRoll;
             if (dice instanceof DiceRoll === false)
             {
-                throw new GameError("Target of makePlayerGiveLootCardEffect is not a dice roll.", toSerializedTranslation("error.behaviorError", { error: "Target of makePlayerGiveLootCardEffect is not a dice roll."}));
+                throw GameError.behavior("Target of makePlayerGiveLootCardEffect is not a dice roll.");
             }
             targetPlayer = dice.issuer;
         }
@@ -267,7 +267,7 @@ export function makePlayerGiveLootCardEffect(game: Game, type: "diceRoll" | "pla
             targetPlayer = data.next as Player;
         }
         if(!(targetPlayer instanceof Player))
-            throw new GameError("Target of makePlayerGiveLootCardEffect must be a Player.", toSerializedTranslation("error.behaviorError", { error: "Target of makePlayerGiveLootCardEffect must be a Player."}));
+            throw GameError.behavior("Target of makePlayerGiveLootCardEffect must be a Player.");
         if(targetPlayer === data.issuer) return true;
         if (targetPlayer.hand.length > 0) {
             const cardToGive = (await data.selectAndRecord(game, targetPlayer, 1, 1, targetPlayer.hand.cards, qq("pending.cardToGive"), data.serializedCardAndBox, true, false)).selected[0]!;
@@ -281,7 +281,7 @@ export function rechargeEachItemsOfTargetEffect(game: Game, target: "next" | "is
     return (data: EffectData) => {
         const player = target === "next" ? data.next : target === "issuer" ? data.issuer : game.currentPlayer;
         if(!(player instanceof Player))
-            throw new GameError("Target of rechargeEachItemsOfTargetEffect must be a Player.", toSerializedTranslation("error.behaviorError", { error: "Target of rechargeEachItemsOfTargetEffect must be a Player."}));
+            throw GameError.behavior("Target of rechargeEachItemsOfTargetEffect must be a Player.");
         game.cardHandler.rechargeMultiple(player, data.it);
         return true;
     };
@@ -291,7 +291,7 @@ export function makeAPlayerWithMostSoulsDestroyASoulEffect(game: Game): AsyncEff
     return async (data: EffectData) => {
         const target = data.next;
         if(!(target instanceof Player))
-            throw new GameError("Target of makeAPlayerWithMostSoulsDestroyASoulEffect must be a Player.", toSerializedTranslation("error.behaviorError", { error: "Target of makeAPlayerWithMostSoulsDestroyASoulEffect must be a Player."}));
+            throw GameError.behavior("Target of makeAPlayerWithMostSoulsDestroyASoulEffect must be a Player.");
         if (game.playersWithMostSouls.includes(target) && target.totalSouls > 0) {
             const card = (await data.selectAndRecord(game, target, 1, 1, target.targetableSouls, qq("pending.soulToDestroy"), data.serializedCardAndBox, true, true)).selected[0]!;
             return game.cardHandler.destroyCardsOrSouls([card]);
@@ -313,7 +313,7 @@ export function forceAttackMonsterEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         const targetMonster = data.next;
         if(!(targetMonster instanceof Monster))
-            throw new GameError("Target of forceAttackMonsterEffect must be a Monster.", toSerializedTranslation("error.behaviorError", { error: "Target of forceAttackMonsterEffect must be a Monster."}));
+            throw GameError.behavior("Target of forceAttackMonsterEffect must be a Monster.");
         game.entityHandler.playerMustAttack(game.currentPlayer, [targetMonster], data.it, true);
         return true;
     };
@@ -413,7 +413,7 @@ export function addToDiceRollEffect(game: Game, toAdd: number): SyncEffectFuncti
 export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boolean=false): ParsedEffect {
     const lines = s.split("\n");
     if (lines.length < 3) {
-        throw new GameError(`invalid 'choose one' effect format. s=${s}$ lines=${lines}$`, toSerializedTranslation("error.behaviorError", { error: `invalid 'choose one' effect format. s=${s}$ lines=${lines}$`}));
+        throw GameError.behavior(`invalid 'choose one' effect format. s=${s}$ lines=${lines}$`);
     }
     const effects: ParsedEffect[] = lines.slice(1).map(line => effectParser(line, game));
     
@@ -434,7 +434,7 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
                 (await data.selectAndRecord(game, issuer, 1, 1, choices, qq("pending.effectToResolve"), data.serializedCardAndBox, true, true)).selected[0]!.description :
                 (data.next as string).toLowerCase();
             if(!description)
-                throw new GameError("No description found for choose one effect.", toSerializedTranslation("error.behaviorError", { error: "No description found for choose one effect."}));
+                throw GameError.behavior("No description found for choose one effect.");
             data.visualEffectBox = data.it.chooseOneOptionBox(description, lines.slice(1));
             for(let i = 0; i < effects.length; i++) {
                 if (description === lines[i+1]) {
@@ -444,7 +444,7 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
                 }
             }
             console.log(lines);
-            throw new GameError(`choose one effect description not found: ${description}`, toSerializedTranslation("error.behaviorError", { error: `choose one effect description not found: ${description}`}));
+            throw GameError.behavior(`choose one effect description not found: ${description}`);
         },
         // Chosen as it resolves: nothing is chosen as it is put on the stack.
         targetSelectors: selectionOnResolve ? [] : [{
@@ -503,7 +503,7 @@ export function searchGuppyItemEffect(game: Game): AsyncEffectFunction {
 export function revealMonsterCardsAndMayPlayEventCards(game: Game, nbCards: number): AsyncEffectFunction {
     return async (data: EffectData) => {
         if(!(data.issuer instanceof Player))
-            throw new GameError("revealTopCardsOfMonsterDeckEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", { error: "revealTopCardsOfMonsterDeckEffect can only be applied to Players."}));
+            throw GameError.behavior("revealTopCardsOfMonsterDeckEffect can only be applied to Players.");
         const monsterCards = game.decks.monster.takeTopToLook(nbCards);
         data.recordSelection(monsterCards);
         const events = monsterCards.filter(c => c.isEvent);
@@ -642,7 +642,7 @@ export function copyTapAbilityEffect(game: Game): AsyncEffectFunction {
             return false;
         const activeEffect = itemToCopy.getActiveEffect();
         if (!activeEffect)
-            throw new GameError(`Item ${itemToCopy.name} has no active effect to copy.`, toSerializedTranslation("error.behaviorError", { error: `Item ${itemToCopy.name} has no active effect to copy.`}));
+            throw GameError.behavior(`Item ${itemToCopy.name} has no active effect to copy.`);
         const player = data.issuer as Player;
         if(player === undefined)
             throw new GameError("Effect issuer is not a player.", toSerializedTranslation("error.effectIssuerMustBePlayer"));
@@ -789,7 +789,7 @@ export function replaceCharacterWithOutsideCardEffect(game: Game): AsyncEffectFu
         if(data.issuer instanceof Player === false)
             return false;
             if(!(targetCard instanceof CharacterCard))
-                throw new GameError(`Target of replaceCharacterWithOutsideCardEffect must be a Character card.`, toSerializedTranslation("error.behaviorError", { error: `Target of replaceCharacterWithOutsideCardEffect must be a Character card.`}));
+                throw GameError.behavior(`Target of replaceCharacterWithOutsideCardEffect must be a Character card.`);
 
         const player = data.issuer as Player;
         if(player === undefined)
@@ -848,7 +848,7 @@ export function modifyCoinGainedEffect(game: Game, modifier: (original:number) =
         const isAmount = (t: unknown): t is number[] => t instanceof Array && t.length === 1 && typeof t[0] === "number";
         const originalAmount = isAmount(data.peek()) ? data.peek() : data.targets.find(isAmount);
         if (!originalAmount || !(originalAmount instanceof Array) || originalAmount.length !== 1 || typeof originalAmount[0] !== "number") {
-            throw new GameError(`Invalid original amount for ModifyCoinGainedEffect: ${originalAmount}`, toSerializedTranslation("error.behaviorError", { error: `Invalid original amount for ModifyCoinGainedEffect: ${originalAmount}`}));
+            throw GameError.behavior(`Invalid original amount for ModifyCoinGainedEffect: ${originalAmount}`);
         }
         originalAmount[0] = modifier(originalAmount[0]);
         game.gainCoins(data.issuer, originalAmount[0], data.it);
@@ -894,7 +894,7 @@ export function lookAtTopXPut1InSlotEffect(game: Game, x: number): AsyncEffectFu
         if (data.issuer instanceof Player === false) return false;
         const deck = data.next;
         if(!deck || !isDeckType(deck._type))
-            throw new GameError(`Target of lookAtTopXPut1InSlotEffect should be a deck type, got ${deck}`, toSerializedTranslation("error.behaviorError", { error: `Target of lookAtTopXPut1InSlotEffect should be a deck type, got ${deck}`}));
+            throw GameError.behavior(`Target of lookAtTopXPut1InSlotEffect should be a deck type, got ${deck}`);
         const topCards = game.decks[deck._type as keyof DecksCollection].cards.slice(0, x);
         
         if (topCards.length === 0) return false;
@@ -958,11 +958,11 @@ export function lookAtTopXPut1InYourHandRestInAnotherPlayerHandEffect(game: Game
         if (topCards.length === 0) return false;
         const selectedCard = (await data.selectAndRecord(game, data.issuer, 1, 1, topCards, qq("pending.cardToPutInHand"), data.serializedCardAndBox, true, false)).selected[0]!;
         if(!(selectedCard instanceof LootCard))
-            throw new GameError("Selected card is not an instance of LootCard.", toSerializedTranslation("error.behaviorError", { error: "Selected card is not an instance of LootCard."}));
+            throw GameError.behavior("Selected card is not an instance of LootCard.");
         const otherCards = topCards.filter(c => c !== selectedCard);
         const otherPlayer = (await data.selectAndRecord(game, data.issuer, 1, 1, game.players.filter(p => p !== data.issuer), qq("pending.playerToGiveLootCardTo"), data.serializedCardAndBox, true, true)).selected[0]!;
         if(!(otherPlayer instanceof Player))
-            throw new GameError("Selected player is not an instance of Player.", toSerializedTranslation("error.behaviorError", { error: "Selected player is not an instance of Player."}));
+            throw GameError.behavior("Selected player is not an instance of Player.");
         game.cardHandler.addCardToHand(data.issuer as Player, selectedCard);
         for (const card of otherCards) {
             game.cardHandler.addCardToHand(otherPlayer, card);
@@ -986,7 +986,7 @@ export function stealNonEternalItemFromTargetEffect(game: Game): AsyncEffectFunc
         if (data.issuer instanceof Player === false) return false;
         const target = data.next as Player;
         if(!(target instanceof Player))
-            throw new GameError("Target of stealNonEternalItemFromTargetEffect must be a Player.", toSerializedTranslation("error.behaviorError", { error: "Target of stealNonEternalItemFromTargetEffect must be a Player."}));
+            throw GameError.behavior("Target of stealNonEternalItemFromTargetEffect must be a Player.");
         const itemToSteal = (await data.selectAndRecord(game, data.issuer, 1, 1, target.inPlay.filter(card => !card.eternal), qq("pending.itemToSteal"), data.serializedCardAndBox, true, true)).selected[0]!;
         if(itemToSteal === undefined ||itemToSteal.eternal)
             return false;
@@ -1037,7 +1037,7 @@ export function subtractUpToXFromRollEffect(game: Game, exactlyX: number | undef
         const chosenDiceRoll: DiceRoll = data.next as DiceRoll;
         const subtractValue = exactlyX !== undefined ? exactlyX : data.next as number;
         if(typeof subtractValue !== "number") {
-            throw new GameError(`Invalid value for SubtractUpToXFromRollEffect: ${subtractValue}`, toSerializedTranslation("error.behaviorError", { error: `Invalid value for SubtractUpToXFromRollEffect: ${subtractValue}`}));
+            throw GameError.behavior(`Invalid value for SubtractUpToXFromRollEffect: ${subtractValue}`);
         }
         chosenDiceRoll.subtract(subtractValue);
         return true;
@@ -1059,7 +1059,7 @@ export function lootBasedOnTargetPlayersLootCardsEffect(game: Game): SyncEffectF
         if (data.issuer instanceof Player === false) return false;
         const targetPlayer = data.next as Player;
         if(!(targetPlayer instanceof Player)) 
-            throw new GameError("Target of lootBasedOnTargetPlayersLootCardsEffect must be a Player.", toSerializedTranslation("error.behaviorError", { error: "Target of lootBasedOnTargetPlayersLootCardsEffect must be a Player."}));
+            throw GameError.behavior("Target of lootBasedOnTargetPlayersLootCardsEffect must be a Player.");
         const lootCardsToDraw = targetPlayer.hand.cards.filter(card => card instanceof LootCard).length;
         const lootedCards = game.loot(data.issuer, lootCardsToDraw);
         return true;
@@ -1075,7 +1075,7 @@ export function addUpToXToRollEffect(game: Game, rollType: "attack" | "non-attac
         }
         const addValue = data.next as number;
         if(typeof addValue !== "number") {
-            throw new GameError(`Invalid value for AddUpTo2ToRollEffect: ${addValue}`, toSerializedTranslation("error.behaviorError", { error: `Invalid value for AddUpTo2ToRollEffect: ${addValue}`}));
+            throw GameError.behavior(`Invalid value for AddUpTo2ToRollEffect: ${addValue}`);
         }
         chosenDiceRoll.add(addValue);
         return true;
@@ -1158,7 +1158,7 @@ export function discardLootAndLoseCoinsBasedOnSoulsEffect(game: Game): AsyncEffe
             : qq("pending.oneLootToDiscard")), data.serializedCardAndBox, true, true)).selected;
         for (const card of selectedLootCards) {
             if(!(card instanceof LootCard))
-                throw new GameError("Selected card is not an instance of LootCard.", toSerializedTranslation("error.behaviorError", { error: "Selected card is not an instance of LootCard."}));
+                throw GameError.behavior("Selected card is not an instance of LootCard.");
             const index = player.hand.cards.indexOf(card);
             game.cardHandler.discardFromHandAtIndex(player, index, "effect");
         }
@@ -1242,7 +1242,7 @@ export function removeCountersAndAddToRollEffect(game: Game, perCounter: number)
             return false;
         const dice = data.next as DiceRoll;
         if(!(dice instanceof DiceRoll))
-            throw new GameError("Next data is not a DiceRoll instance.", toSerializedTranslation("error.behaviorError", { error: "Next data is not a DiceRoll instance."}));
+            throw GameError.behavior("Next data is not a DiceRoll instance.");
         game.cardHandler.addToCounter(data.issuer, data.it, "normal", -nbCounters);
         dice.add(nbCounters * perCounter);
         return true;
@@ -1333,7 +1333,7 @@ export function swapNonEternalItemsEffect(game: Game, youMayEffectHanging: boole
         if(otherPlayer instanceof DiceRoll)
             otherPlayer = otherPlayer.issuer;
         if(!(otherPlayer instanceof Player))
-            throw new GameError("Invalid target player for swapNonEternalItemsEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid target player for swapNonEternalItemsEffect"}));
+            throw GameError.behavior("Invalid target player for swapNonEternalItemsEffect");
         if(otherPlayer === data.issuer) return true;
         const itemToSwapFromIssuer = (await data.selectAndRecord(game, data.issuer, allowZero ? 0 : 1, 1, data.issuer.inPlay.filter((card) => card instanceof ItemCard && card.eternal === false), qq("pending.itemToSwapFromYourInPlay"), data.serializedCardAndBox, true, true)).selected[0] as ItemCard;
         if(itemToSwapFromIssuer === undefined) return true;
@@ -1517,7 +1517,7 @@ export function lookAtPlayerHandAndTopOfDeckEffect(game: Game): AsyncEffectFunct
         const targetPlayer = data.next as Player;
         const deck = data.next;
         if(!(targetPlayer instanceof Player) || !!isDeckType(deck))
-            throw new GameError("Invalid target for lookAtPlayerHandAndTopOfDeckEffect.", toSerializedTranslation("error.behaviorError", { error: "Invalid target for lookAtPlayerHandAndTopOfDeckEffect."}));
+            throw GameError.behavior("Invalid target for lookAtPlayerHandAndTopOfDeckEffect.");
         await data.selectAndRecord(game, data.issuer, 0, 0, targetPlayer.hand.cards, qq("pending.lookAtPlayerHand", {name: targetPlayer.id}), data.serializedCardAndBox, false, false);
         await data.selectAndRecord(game, data.issuer, 0, 0, [deck.cards[0]], qq("pending.lookAtTopCardOfDeck", {deck: deck.translatedType}), data.serializedCardAndBox, false, false);
         return true;
@@ -1535,7 +1535,7 @@ export function LookAndPutBottomEffect(
         if (data.issuer instanceof Player === false) return false;
         const deck = game.decks[deckName];
         if (!deck) {
-            throw new GameError(`Deck ${deckName} does not exist.`, toSerializedTranslation("error.behaviorError", { error: `Deck ${deckName} does not exist.`}));
+            throw GameError.behavior(`Deck ${deckName} does not exist.`);
         }
         // No card to look at: the deck and its discard are empty.
         if (deck.length + deck.discard.length === 0) return false;
@@ -1594,16 +1594,16 @@ export function discardAnyNumberOfShopItemsEffect(game: Game, min: number, max: 
                 break;
             case "next":
                 if(min !== max)
-                    throw new GameError("Not handled case where min and max are different for 'next' selection in discardAnyNumberOfShopItemsEffect.", toSerializedTranslation("error.behaviorError", { error: "Not handled case where min and max are different for 'next' selection in discardAnyNumberOfShopItemsEffect."}));
+                    throw GameError.behavior("Not handled case where min and max are different for 'next' selection in discardAnyNumberOfShopItemsEffect.");
                 for(let i = 0; i < min; i++) {
                     const item = data.next as ItemCard;
                     if(!item)
-                        throw new GameError("Not enough items selected for 'next' selection in discardAnyNumberOfShopItemsEffect.", toSerializedTranslation("error.behaviorError", { error: "Not enough items selected for 'next' selection in discardAnyNumberOfShopItemsEffect."}));
+                        throw GameError.behavior("Not enough items selected for 'next' selection in discardAnyNumberOfShopItemsEffect.");
                     selectionResult.push(item);
                 }
                 break;
             default:
-                throw new GameError(`Invalid selection timing: ${selection}`, toSerializedTranslation("error.behaviorError", { error: `Invalid selection timing: ${selection}`}));
+                throw GameError.behavior(`Invalid selection timing: ${selection}`);
         }
         for (const card of selectionResult) {
             const index = shop.itemsInShop.indexOf(card);
@@ -1645,7 +1645,7 @@ export function setMonsterAttackToXEffect(game: Game, x: number): SyncEffectFunc
     return (data: EffectData) => {
         const target = data.next as Monster;
         if(!target || !(target instanceof Monster))
-            throw new GameError(`Invalid target for setMonsterAttackToXEffect: ${target}`, toSerializedTranslation("error.behaviorError", { error: `Invalid target for setMonsterAttackToXEffect: ${target}`}));
+            throw GameError.behavior(`Invalid target for setMonsterAttackToXEffect: ${target}`);
         target.baseAttackPoints = x;
         return true;
     };
@@ -1674,7 +1674,7 @@ export function destroyItemStealFromShopEffect(game: Game, may: boolean): AsyncE
     return async (data: EffectData) => {
         const itemToDestroy = data.next as ItemCard;
         if(!itemToDestroy || !(itemToDestroy instanceof ItemCard))
-            throw new GameError(`Invalid item to destroy in destroyItemStealFromShopEffect: ${itemToDestroy}`, toSerializedTranslation("error.behaviorError", { error: `Invalid item to destroy in destroyItemStealFromShopEffect: ${itemToDestroy}`}));
+            throw GameError.behavior(`Invalid item to destroy in destroyItemStealFromShopEffect: ${itemToDestroy}`);
         const owner = game.getOwner(itemToDestroy);
         const res = game.cardHandler.destroyCardsOrSouls([itemToDestroy]);
         if(!res) 
@@ -1784,7 +1784,7 @@ export function rerollDiceRollXEffect(game: Game, numberOfDice: number): AsyncEf
         const result = await data.selectAndRecord(game, chooser, 1, 1, values, qq("pending.changeDiceRoll"), data.serializedCardAndBox, true, true);
         const newValue = result.selected[0] as number;
         if(newValue < 1 || newValue > 6)
-            throw new GameError(`Invalid dice value selected: ${newValue}`, toSerializedTranslation("error.behaviorError", { error: `Invalid dice value selected: ${newValue}`}));
+            throw GameError.behavior(`Invalid dice value selected: ${newValue}`);
         diceRoll.value = newValue;
         return true;
     };
@@ -1847,7 +1847,7 @@ export function rollAgainEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         const previous = data.dice;
         if(!previous || !previous.effect)
-            throw new GameError("Roll again must resolve from a dice roll.", toSerializedTranslation("error.behaviorError", { error: "Roll again must resolve from a dice roll." }));
+            throw GameError.behavior("Roll again must resolve from a dice roll.");
         const roll = game.rollDice(previous.issuer, data.it);
         // The results read the same targets again ("Choose a player, then roll-\n1-3: Swap … they control.\n4-6: Roll again.").
         roll.attachEffect(previous.effect, data.it, data.remaining, previous.issuer);
@@ -1956,7 +1956,7 @@ export function putRoomOrMonsterIntoDiscardEffect(game: Game, youMay: boolean): 
             return true;
         }
         else {
-            throw new GameError("Invalid target for putRoomOrMonsterIntoDiscardEffect.", toSerializedTranslation("error.behaviorError", { error: "Invalid target for putRoomOrMonsterIntoDiscardEffect."}));
+            throw GameError.behavior("Invalid target for putRoomOrMonsterIntoDiscardEffect.");
         }
     };
 }
@@ -2101,7 +2101,7 @@ export function lookAtTopCardOfDeckEffect(game: Game, canPutWhere: cardDestinati
             {
                 const topCard2 = deck.draw();
                 if (topCard2 !== topCard)
-                    throw new GameError("Top card mismatch", toSerializedTranslation("error.behaviorError", { error: "Top card mismatch"}));
+                    throw GameError.behavior("Top card mismatch");
                 game.cardHandler.addBottomPosition(deck._type, topCard);
                 break;
             }
@@ -2109,7 +2109,7 @@ export function lookAtTopCardOfDeckEffect(game: Game, canPutWhere: cardDestinati
                 {
                     const topCard2 = deck.draw();
                     if (topCard2 !== topCard)
-                        throw new GameError("Top card mismatch", toSerializedTranslation("error.behaviorError", { error: "Top card mismatch"}));
+                        throw GameError.behavior("Top card mismatch");
                     game.cardHandler.discard(topCard);
                     break;
                 }
@@ -2434,7 +2434,7 @@ export function discardNLootCardsEffect(n: number, game: Game, selectionOnResolv
         if (data.isPayment && subject.hand.length < n) return false;
         let toDiscard: LootCard[] = [];
         if(issuerType === "next" && !selectionOnResolve)
-            throw new GameError("Invalid parameters for discardNLootCardsEffect.", toSerializedTranslation("error.behaviorError", { error: "Invalid parameters for discardNLootCardsEffect."}));
+            throw GameError.behavior("Invalid parameters for discardNLootCardsEffect.");
         if (selectionOnResolve || !toDiscard) 
             toDiscard = (await data.selectAndRecord(game, subject, n, n, subject.hand.cards, 
                 n > 1 ?
@@ -2630,12 +2630,12 @@ export function becomesCopyOfEternalItemLosesEternalEffect(game: Game): SyncEffe
         if (data.issuer instanceof Player === false) return false;
         const target = data.next as ItemCard;
         if(!target || !(target instanceof ItemCard))
-            throw new GameError("Invalid target for becomesCopyOfEternalItemLosesEternalEffect.", toSerializedTranslation("error.behaviorError", { error: "Invalid target for becomesCopyOfEternalItemLosesEternalEffect."}));
+            throw GameError.behavior("Invalid target for becomesCopyOfEternalItemLosesEternalEffect.");
         const owner = game.getOwner(data.it);
         if(!owner)
             return false;
         if(!data.it || !(data.it instanceof ItemCard))
-            throw new GameError("Invalid source item for becomesCopyOfEternalItemLosesEternalEffect.", toSerializedTranslation("error.behaviorError", { error: "Invalid source item for becomesCopyOfEternalItemLosesEternalEffect."}));
+            throw GameError.behavior("Invalid source item for becomesCopyOfEternalItemLosesEternalEffect.");
         // Before the copy, so "on:card:copy:changed" listeners see it non-eternal.
         data.it.setEternal(false);
         data.it.becomesCopyOf(target, (card) => {
@@ -2705,7 +2705,7 @@ export function youMayRechargeAnItemEffect(game: Game): AsyncEffectFunction {
 
 export function getAttackRollEffect(dice: DiceRoll, game: Game): SyncEffectFunction[] {
     if(dice.attackData === null || dice.attackData === undefined)
-        throw new GameError("No attack data for attack roll", toSerializedTranslation("error.behaviorError", { error: "No attack data for attack roll"}));
+        throw GameError.behavior("No attack data for attack roll");
     const { damageDealtAdditional, damageDealtMultiplier, damageReceivedAdditional, damageReceivedMultiplier, evasion } = dice.attackData;
     const effects: SyncEffectFunction[] = [];
     for (let i = 0; i < 6; i++) {
@@ -2737,7 +2737,7 @@ export function targetGetCoinRollEffect(game: Game, half: boolean = false): Sync
     for (let i = 0; i < 6; i++) {
         effects.push((data: EffectData) => {
             const target = rollReceiver(data);
-            if(!target) throw new GameError("No target for targetGetCoinRollEffect", toSerializedTranslation("error.behaviorError", { error: "No target for targetGetCoinRollEffect"}));
+            if(!target) throw GameError.behavior("No target for targetGetCoinRollEffect");
             game.gainCoins(target, half ? Math.floor((i + 1) / 2) : i + 1, data.it);
             return true;
         });
@@ -2761,7 +2761,7 @@ export function rollGainCoinsEffect(game: Game): SyncEffectFunction {
         const effects: SyncEffectFunction[] = [];
         for (let i = 0; i < 6; i++) {
             effects.push((data: EffectData) => {
-                if(data.issuer instanceof Player === false) throw new GameError("Issuer must be a player for rollGainCoinsEffect", toSerializedTranslation("error.behaviorError", { error: "Issuer must be a player for rollGainCoinsEffect"}));
+                if(data.issuer instanceof Player === false) throw GameError.behavior("Issuer must be a player for rollGainCoinsEffect");
                 game.gainCoins(data.issuer, i + 1, data.it);
                 return true;
             });
@@ -2777,7 +2777,7 @@ export function targetGetLootRollEffect(game: Game, half: boolean = false): Sync
     for (let i = 0; i < 6; i++) {
         effects.push((data: EffectData) => {
             const target = rollReceiver(data);
-            if(!target) throw new GameError("No target for targetGetCoinRollEffect", toSerializedTranslation("error.behaviorError", { error: "No target for targetGetCoinRollEffect"}));
+            if(!target) throw GameError.behavior("No target for targetGetCoinRollEffect");
             game.loot(target, half ? Math.floor((i + 1) / 2) : i + 1);
             return true;
         });
@@ -2790,7 +2790,7 @@ export function targetGetTreasureRollEffect(game: Game, half: boolean = false): 
     for (let i = 0; i < 6; i++) {
         effects.push((data: EffectData) => {
             const target = rollReceiver(data);
-            if(!target) throw new GameError("No target for targetGetCoinRollEffect", toSerializedTranslation("error.behaviorError", { error: "No target for targetGetCoinRollEffect"}));
+            if(!target) throw GameError.behavior("No target for targetGetCoinRollEffect");
             game.gainTreasure(target, half ? Math.floor((i + 1) / 2) : i + 1);
             return true;
         });
@@ -2935,7 +2935,7 @@ export function rerollItemTheyControlEffect(game: Game, youMayEffectHanging: boo
         if(!(targetPlayer instanceof Player))
             return false;
         if(!(data.issuer instanceof Player))
-            throw new GameError("Issuer must be a player for rerollItemTheyControlEffect", toSerializedTranslation("error.behaviorError", { error: "Issuer must be a player for rerollItemTheyControlEffect"}));
+            throw GameError.behavior("Issuer must be a player for rerollItemTheyControlEffect");
         const selectionResult = await data.selectAndRecord(game, data.issuer, (includeZero ? 0 : 1), 1, targetPlayer.inPlay.filter(c => c.eternal === false), 
             includeZero ?
             qq("pending.canItemToReroll") :
@@ -3001,7 +3001,7 @@ export function revealTopCardsOfMonsterDeckEffect(
 ): AsyncEffectFunction {
     return async (data: EffectData) => {
         if(!(data.issuer instanceof Player))
-            throw new GameError("revealTopCardsOfMonsterDeckEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", { error: "revealTopCardsOfMonsterDeckEffect can only be applied to Players."}));
+            throw GameError.behavior("revealTopCardsOfMonsterDeckEffect can only be applied to Players.");
         const monsterCards = game.decks.monster.takeTopToLook(n);
         data.recordSelection(monsterCards);
         const curses = monsterCards.filter(c => c.isCurse);
@@ -3039,15 +3039,15 @@ export function putTopCardFromDiscardOnTopEffect(game: Game): SyncEffectFunction
     return (data: EffectData) => {
         const cardToDraw = data.next as Card;
         if(!cardToDraw)
-            throw new GameError("No card to draw for putTopCardFromDiscardOnTopEffect", toSerializedTranslation("error.behaviorError", { error: "No card to draw for putTopCardFromDiscardOnTopEffect"}));
+            throw GameError.behavior("No card to draw for putTopCardFromDiscardOnTopEffect");
         if(!cardToDraw.type)
-            throw new GameError("Invalid card type for putTopCardFromDiscardOnTopEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid card type for putTopCardFromDiscardOnTopEffect"}));
+            throw GameError.behavior("Invalid card type for putTopCardFromDiscardOnTopEffect");
         const deckName = cardToDraw.type;
         if(!isDeckType(deckName)) 
             throw new GameError(`Invalid deck type: ${deckName}`, toSerializedTranslation("error.invalidDeckType", { deckType: deckName }));
         const deck = game.decks[deckName];
         if (!deck) {
-            throw new GameError(`Deck ${deckName} does not exist.`, toSerializedTranslation("error.behaviorError", { error: `Deck ${deckName} does not exist.`}));
+            throw GameError.behavior(`Deck ${deckName} does not exist.`);
         }
         if (deck.discard.length === 0) {
             return false;
@@ -3195,7 +3195,7 @@ export function putAnyNumberFromDiscardOnTopEffect(deckName: DeckType, game: Gam
         if (data.issuer instanceof Player === false) return false;
         const deck: Deck<Card> = game.decks[deckName];
         if (!deck) {
-            throw new GameError(`Deck ${deckName} does not exist.`, toSerializedTranslation("error.behaviorError", { error: `Deck ${deckName} does not exist.`}));
+            throw GameError.behavior(`Deck ${deckName} does not exist.`);
         }
         const maxToPutBack = deck.discard.length;
         const selectionResult = await data.selectAndRecord(game, data.issuer, 0, maxToPutBack, deck.discard.filter(condition), qq("pending.cardsToPutBackOnTopOfDeck"), data.serializedCardAndBox, false, false);
@@ -3404,11 +3404,11 @@ export function obtainRollResults(s: string): string[] {
 export function putOnTopOfMonsterDeckOnRollEffect(game: Game, rolls: number[]): SyncEffectFunction {
     return (data: EffectData) => {
         if(!(data.it instanceof MonsterCard))
-            throw new GameError("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards.", toSerializedTranslation("error.behaviorError", { error: "putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards."}));
+            throw GameError.behavior("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards.");
         const roll = game.rollDice(game.currentPlayer as Player, data.it);
         roll.attachEffect([1,2,3,4,5,6].map(n => (data:EffectData): boolean => {
             if(!(data.it instanceof MonsterCard))
-                throw new GameError("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards.", toSerializedTranslation("error.behaviorError", { error: "putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards."}));
+                throw GameError.behavior("putOnTopOfMonsterDeckOnRollEffect can only be applied to monster cards.");
             // Missed: it stays where it is, and goes on as usual (an event to discard, a dead monster to its soul or discard).
             if(!rolls.includes(n)) return false;
             const it = data.it;
@@ -3514,7 +3514,7 @@ export function halfLootAndCoinsAndGiveItemEffect(game: Game): AsyncEffectFuncti
         if(data.issuer instanceof Player === false) return false;
         const target = data.next as Player;
         if(!target || !(target instanceof Player))
-            throw new GameError("No target player for halfLootAndCoinsAndGiveItemEffect", toSerializedTranslation("error.behaviorError", { error: "No target player for halfLootAndCoinsAndGiveItemEffect"}));
+            throw GameError.behavior("No target player for halfLootAndCoinsAndGiveItemEffect");
         const coinsToLose = Math.floor(target.coins / 2);
         game.forceGiveCoins(target, data.issuer, coinsToLose, data.it);
 
@@ -3602,7 +3602,7 @@ export function killTargetEffect(game: Game, selectors: TargetsSelector[] = [], 
         const issuer = issuerIsCurrentPlayer ? game.currentPlayer : data.issuer;
         if(selectionOnResolve && selectors.length > 0) {
             if(issuer instanceof Player === false) 
-                throw new GameError("Issuer should be a player to select target for killTargetEffect.", toSerializedTranslation("error.behaviorError", { error: "Issuer should be a player to select target for killTargetEffect."}));
+                throw GameError.behavior("Issuer should be a player to select target for killTargetEffect.");
             const target = await data.selectAndRecord(game, issuer as Player, 1, 1, selectors[0]!.selector(issuer, data.it), qq("pending.targetToKill"), data.serializedCardAndBox, true, true);
             if(target.selected.length === 0) return false;
             game.entityHandler.kill(issuer, target.selected[0] as Entity, data.cardAndBox);
@@ -3642,7 +3642,7 @@ export function makePlayerLoseAllAbilitiesExceptEternalEffect(game: Game): SyncE
     return (data: EffectData) => {
         const target = data.next as Player;
         if(!(target instanceof Player))
-            throw new GameError("makePlayerLoseAllAbilitiesExceptEternalEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "makePlayerLoseAllAbilitiesExceptEternalEffect can only be applied to Players."}));
+            throw GameError.behavior("makePlayerLoseAllAbilitiesExceptEternalEffect can only be applied to Players.");
 
         const regains: (() => void)[] = [];
         const unnames: (() => void)[] = [];
@@ -3868,7 +3868,7 @@ export function deathTargetEffect(game: Game, sets: ("player" | "monster")[][] =
         if(selectionOnResolve === false){    
             const target = data.next as Entity;
             if(!target) 
-                throw new GameError("No target for deathTargetEffect", toSerializedTranslation("error.behaviorError", { error: "No target for deathTargetEffect"}));
+                throw GameError.behavior("No target for deathTargetEffect");
             game.entityHandler.death(data.next, data.issuer,data.cardAndBox);
         }
         else{
@@ -4149,7 +4149,7 @@ export function dealDamageToTargetEffect(game: Game, amount: number, selectionOn
             target = target.issuer;
         if(selectionOnResolve){
             if(issuer instanceof Player === false) 
-                throw new GameError("Issuer should be a player to select target for dealDamageToTargetEffect.", toSerializedTranslation("error.behaviorError", { error: "Issuer should be a player to select target for dealDamageToTargetEffect."}));
+                throw GameError.behavior("Issuer should be a player to select target for dealDamageToTargetEffect.");
             const targets = selectors[0]!.selector(issuer, data.it);
             if(targets.length === 0)
                 return false;
@@ -4162,7 +4162,7 @@ export function dealDamageToTargetEffect(game: Game, amount: number, selectionOn
             target = selectionResult.selected[0];
         }
         if(!(target instanceof Entity))
-            throw new GameError(`Invalid target for dealDamageToTargetEffect (${target}), all: ${data.targets}, source: ${data.it.slug}, issuer: ${issuer.id}, resolve on: ${selectionOnResolve}, selectors: ${selectors.length}`, toSerializedTranslation("error.behaviorError", { error: `Invalid target for dealDamageToTargetEffect (${target}), all: ${data.targets}, source: ${data.it.slug}, issuer: ${issuer.id}, resolve on: ${selectionOnResolve}, selectors: ${selectors.length}`}));
+            throw GameError.behavior(`Invalid target for dealDamageToTargetEffect (${target}), all: ${data.targets}, source: ${data.it.slug}, issuer: ${issuer.id}, resolve on: ${selectionOnResolve}, selectors: ${selectors.length}`);
         game.entityHandler.dealDamage(byGame ? "game" : data.issuer, target, data.cardAndBox, amount);
         return true;
     };
@@ -4240,7 +4240,7 @@ export function putMonsterUnderThisEffect(game: Game): SyncEffectFunction {
         const holder = holderOf(data);
         const monster = data.next as Monster;
         if(!(monster instanceof Monster))
-            throw new GameError("Invalid target for putMonsterUnderThisEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid target for putMonsterUnderThisEffect"}));
+            throw GameError.behavior("Invalid target for putMonsterUnderThisEffect");
         // A target no longer valid as this resolves (attacked since, gone, dead) is left where it is.
         if(monster.isEngagedInCombat || !game.monsters.includes(monster) || monster.isDead || (holder.tags.underThis?.length ?? 0) > 0)
             return false;
@@ -4262,7 +4262,7 @@ export function putMonsterFromUnderThisIntoSlotEffect(game: Game): AsyncEffectFu
         if(!monsterCard || !monsters.includes(monsterCard))
             return false;
         if(data.issuer instanceof Player === false)
-            throw new GameError("Issuer should be a player for putMonsterFromUnderThisIntoSlotEffect", toSerializedTranslation("error.behaviorError", { error: "Issuer should be a player for putMonsterFromUnderThisIntoSlotEffect"}));
+            throw GameError.behavior("Issuer should be a player for putMonsterFromUnderThisIntoSlotEffect");
         if(game.encounters.coverableSlots.length === 0)
             return false;
         holder.tags.underThis = holder.tags.underThis.filter((c: Card) => c !== monsterCard);
@@ -4271,7 +4271,7 @@ export function putMonsterFromUnderThisIntoSlotEffect(game: Game): AsyncEffectFu
         await game.encounters.selectValidIndexAndDraw(game, data.issuer, data);
         const placed = game.monsters.find(m => m.card === monsterCard);
         if(!placed)
-            throw new GameError("Invalid number of monsters found for putMonsterFromUnderThisIntoSlotEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid number of monsters found for putMonsterFromUnderThisIntoSlotEffect"}));
+            throw GameError.behavior("Invalid number of monsters found for putMonsterFromUnderThisIntoSlotEffect");
         game.entityHandler.playerMustAttack(game.currentPlayer, [placed], data.it, false);
         return true;
     };
@@ -4286,7 +4286,7 @@ export function lookAndReorderTopCardsEffect(game: Game, numberCards: number, de
         if(issuerType === "diceOwner") {
             const roll = data.next as DiceRoll;
             if(!roll || !(roll instanceof DiceRoll) || !roll.issuer)
-                throw new GameError("Invalid dice roll for lookAndReorderTopCardsEffect", toSerializedTranslation("error.behaviorError", { error: "Invalid dice roll for lookAndReorderTopCardsEffect"}));
+                throw GameError.behavior("Invalid dice roll for lookAndReorderTopCardsEffect");
             issuer = roll.issuer;
         }
         if (issuer instanceof Player === false) return false;
@@ -4294,7 +4294,7 @@ export function lookAndReorderTopCardsEffect(game: Game, numberCards: number, de
         if(deckName === undefined) {
             const deck = data.next as Deck<Card>;
             if(!deck)
-                throw new GameError("No deck provided for lookAndReorderTopCardsEffect", toSerializedTranslation("error.behaviorError", { error: "No deck provided for lookAndReorderTopCardsEffect"}));
+                throw GameError.behavior("No deck provided for lookAndReorderTopCardsEffect");
             deckName = deck._type;
         }
         if(deckNameParam === "selectOnResolve")
@@ -4383,7 +4383,7 @@ export function eachOtherPlayerLootsGivesYouOneEffect(game: Game, amount: number
 export function putThisIntoDiscardEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if(data.it instanceof MonsterCard === false && data.it instanceof RoomCard === false)
-            throw new GameError("Card is not a monster card for putThisIntoDiscardEffect", toSerializedTranslation("error.behaviorError", { error: "Card is not a monster card for putThisIntoDiscardEffect"}));
+            throw GameError.behavior("Card is not a monster card for putThisIntoDiscardEffect");
         const before = data.it instanceof MonsterCard ? data.it.afterEffect : undefined;
         if(data.it instanceof MonsterCard)
             data.it.afterEffect = "nothing"; // card placement is handled by the effect itself.
@@ -4447,7 +4447,7 @@ export function dealDamageNotEngagedInCombatEffect(game: Game, amount: number, t
 export function putThisOnBottomOfLootDeckEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if(data.it instanceof LootCard === false)
-            throw new GameError("Card is not a loot card for putThisOnBottomOfLootDeckEffect", toSerializedTranslation("error.behaviorError", { error: "Card is not a loot card for putThisOnBottomOfLootDeckEffect"}));
+            throw GameError.behavior("Card is not a loot card for putThisOnBottomOfLootDeckEffect");
         if(data.it.parentCard)
             return false; // a copy (e.g. Blank Card) can't be put in a deck, so "if you do" fails.
         const it = data.it;
@@ -4492,9 +4492,9 @@ export function giveThisToPlayerOnLeftEffect(game: Game): SyncEffectFunction {
         if (data.issuer instanceof Player === false) return false;
         const targetPlayer = game.turnHandler.getPlayerTo(data.issuer, "left")!;
         if(data.it instanceof LootCard === false)
-            throw new GameError("Card is not a loot card for giveThisToPlayerOnLeftEffect", toSerializedTranslation("error.behaviorError", { error: "Card is not a loot card for giveThisToPlayerOnLeftEffect"}));
+            throw GameError.behavior("Card is not a loot card for giveThisToPlayerOnLeftEffect");
         if(!targetPlayer || !(targetPlayer instanceof Player))
-            throw new GameError("Target player is not valid for giveThisToPlayerOnLeftEffect", toSerializedTranslation("error.behaviorError", { error: "Target player is not valid for giveThisToPlayerOnLeftEffect"}));
+            throw GameError.behavior("Target player is not valid for giveThisToPlayerOnLeftEffect");
         // A copy of a loot card (e.g. played with Strange Marble; copies can't be discarded) ceases to exist as it
         // leaves the stack (Rulebook, Copying a Loot): there is no card to give.
         if (!data.it.canBeDiscarded)

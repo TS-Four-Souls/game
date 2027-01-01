@@ -484,13 +484,13 @@ export function temporaryStatModifierEffect(
                 break;
             case "selectionOnResolve":
                 if(!onResolveTargets)
-                    throw new GameError("selectionOnResolve targetType requires an onResolveTargets function.", toSerializedTranslation("error.behaviorError", {error: "selectionOnResolve targetType requires an onResolveTargets function."}));
+                    throw GameError.behavior("selectionOnResolve targetType requires an onResolveTargets function.");
                 if(data.issuer instanceof Player === false)
-                    throw new GameError("selectionOnResolve targetType can only be used when issuer is a Player.", toSerializedTranslation("error.behaviorError", {error: "selectionOnResolve targetType can only be used when issuer is a Player."}));
+                    throw GameError.behavior("selectionOnResolve targetType can only be used when issuer is a Player.");
                 target = (await data.selectAndRecord(game, data.issuer, 1, 1, onResolveTargets.selector(data.issuer, data.it), toSerializedTranslation("pending.targetForThisEffect"), data.serializedCardAndBox, true, true)).selected[0];
                 break;
             default:
-                throw new GameError(`Invalid targetType ${targetType} for temporaryStatModifierEffect.`, toSerializedTranslation("error.behaviorError", {error: `Invalid targetType ${targetType} for temporaryStatModifierEffect.`}));
+                throw GameError.behavior(`Invalid targetType ${targetType} for temporaryStatModifierEffect.`);
         }
         if(!target || !(target instanceof Entity))
             return false;
@@ -877,7 +877,7 @@ export function permanentStatModifierEffect(
 ): SyncEffectFunction {
     return (data: EffectData) => {
         if (amount < 0)
-            throw new GameError("permanentStatModifierEffect amount must be non-negative.", toSerializedTranslation("error.behaviorError", {error: "permanentStatModifierEffect amount must be non-negative."}));
+            throw GameError.behavior("permanentStatModifierEffect amount must be non-negative.");
         // Apply the stat modification
         const target = chosenEntityOrIssuer(data);
         // A monster that left its slot before this resolved ("Each time this kills a player, … This gains +1 [atk]", on the
@@ -902,7 +902,7 @@ export function rollAndMayChangeNextRollForThis(game: Game): SyncParsedEffect {
     return {
         effectFunction:(data: EffectData): boolean => {
             if(!(data.issuer instanceof Player))
-                throw new GameError("rollAndMayChangeNextRollForThis issuer should be a player.", toSerializedTranslation("error.behaviorError", {error: "rollAndMayChangeNextRollForThis issuer should be a player."}));
+                throw GameError.behavior("rollAndMayChangeNextRollForThis issuer should be a player.");
             let offEndTurn: (() => void) | null = null;
             let offRoll: (() => void) | null = null;
 
@@ -913,7 +913,7 @@ export function rollAndMayChangeNextRollForThis(game: Game): SyncParsedEffect {
                         return; // only your own next roll uses it up
                     const effect:EffectFunction = async (effectData: EffectData): Promise<boolean> => {
                         if(!(data.issuer instanceof Player))
-                            throw new GameError("rollAndMayChangeNextRollForThis issuer should be a player.", toSerializedTranslation("error.behaviorError", {error: "rollAndMayChangeNextRollForThis issuer should be a player."}));
+                            throw GameError.behavior("rollAndMayChangeNextRollForThis issuer should be a player.");
                         if (diceRoll.issuer !== data.issuer) return false;
                         if( savedRoll === diceRoll) return false;
                         if(savedRoll.value !== diceRoll.value)
@@ -1041,7 +1041,7 @@ export function chooseMonsterWhenAnotherPlayerAttacksMonsterEffect(game: Game): 
                 const monsters = game.encounters.monsters.filter(m => game.actions.canDeclareAttackOnEntity(eventIssuer, m, false) === true);
                 if(monsters.length === 0) return false;
                 if(!data.issuer || !(data.issuer instanceof Player))
-                    throw new GameError("chooseMonsterWhenAnotherPlayerAttacksMonsterEffect issuer should be a player.", toSerializedTranslation("error.behaviorError", {error: "chooseMonsterWhenAnotherPlayerAttacksMonsterEffect issuer should be a player."}));
+                    throw GameError.behavior("chooseMonsterWhenAnotherPlayerAttacksMonsterEffect issuer should be a player.");
                 const selected = (await data.selectAndRecord(game, data.issuer, 0, 1, monsters, toSerializedTranslation("pending.monsterToBeAttacked"), data.serializedCardAndBox, true, true)).selected;
                 if(selected.length === 0) return false;
                 const newMonster = selected[0]!;
@@ -1070,7 +1070,7 @@ export function rollXChoose1Effect(game: Game, x: number, exactlyOnce: boolean, 
                 // "You" on a monster's card is the active player.
                 const chooser = chooserType === "issuer" ? (data.issuer instanceof Player ? data.issuer : game.currentPlayer) : game.turnHandler.getPlayerTo(eventIssuer, "left");
                 if(!(chooser instanceof Player))
-                    throw new GameError("rollXChoose1Effect issuer should be a player.", toSerializedTranslation("error.behaviorError", {error: "rollXChoose1Effect issuer should be a player."}));
+                    throw GameError.behavior("rollXChoose1Effect issuer should be a player.");
                 const newValue = (await data.selectAndRecord(game, chooser, 1, 1, values, toSerializedTranslation("pending.resultOfDiceRoll"), data.serializedCardAndBox, true, true)).selected[0]!;
                 diceRoll.value = newValue;
                 return true;
@@ -1130,7 +1130,7 @@ export function noPriorityPassesOnYourTurnEffect(game: Game): SyncEffectFunction
     return (data: EffectData) => {
         const issuer = data.issuer;
         if(!(issuer instanceof Player))
-            throw new GameError("noPriorityPassesOnYourTurnEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "noPriorityPassesOnYourTurnEffect can only be applied to Players."}));
+            throw GameError.behavior("noPriorityPassesOnYourTurnEffect can only be applied to Players.");
 
         // Apply immediately if this effect starts during issuer's turn.
         if (game.currentPlayer === issuer) {
@@ -1157,7 +1157,7 @@ export function noPriorityPassesTillEndOfTurnEffect(game: Game): SyncEffectFunct
         const offEndTurn: (() => void) | null = null;
         const issuer = data.issuer;
         if(!(issuer instanceof Player))
-            throw new GameError("noPriorityPassesTillEndOfTurnEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "noPriorityPassesTillEndOfTurnEffect can only be applied to Players."}));
+            throw GameError.behavior("noPriorityPassesTillEndOfTurnEffect can only be applied to Players.");
 
         // Lasts till end of turn, when every player's turn flags are reset; no card cleaner: the effect of the
         // resolved loot doesn't end when the card leaves the discard (rule 351), and a -1 then would lift another restriction.
@@ -1333,7 +1333,7 @@ export function chickenEffect(game: Game, evasion: number): SyncEffectFunction {
         
         const target = data.next as Player;
         if(!(target instanceof Player))
-            throw new GameError("chickenEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "chickenEffect can only be applied to Players."}));
+            throw GameError.behavior("chickenEffect can only be applied to Players.");
 
         target.changeName(toSerializedTranslation( "name.chicken"), data.it);
         game.entityHandler.makePlayerAttackable(target, evasion, data.cardAndBox);
@@ -1449,7 +1449,7 @@ export function onYourTurnModifier(
 
 export function preventAllDamageAndEndTurnOnRollEffect(game: Game, rollValues: number[]): SyncEffectFunction {
     if(rollValues.length !== 2)
-        throw new GameError("preventAllDamageAndEndTurnOnRollEffect requires exactly 2 roll values.", toSerializedTranslation("error.behaviorError", {error: "preventAllDamageAndEndTurnOnRollEffect requires exactly 2 roll values."}));
+        throw GameError.behavior("preventAllDamageAndEndTurnOnRollEffect requires exactly 2 roll values.");
     const minValue = Math.min(...rollValues);
     const maxValue = Math.max(...rollValues);
     return (data: EffectData) => {
@@ -1564,7 +1564,7 @@ export function attackRollCountsAsMissEffect(game: Game, rollValues: number[]): 
 
 export async function giveCurseToEffect(restEffectFunction: EffectFunction, game: Game, data: EffectData, giveTo: Player): Promise<void> {
     if(!(data.it instanceof MonsterCard))
-            throw new GameError("Curse effect can only be applied by MonsterCards.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied by MonsterCards."}));
+            throw GameError.behavior("Curse effect can only be applied by MonsterCards.");
             
     // Add the curse to their in play area.
     await game.cardHandler.addCurse(giveTo, data.it);
@@ -1579,7 +1579,7 @@ export async function giveCurseToEffect(restEffectFunction: EffectFunction, game
  */
 function discardCurseWhenOwnerDies(game: Game, data: EffectData, owner: Player): void {
     if(!(data.it instanceof MonsterCard))
-        throw new GameError("Curse effect can only be applied by MonsterCards.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied by MonsterCards."}));
+        throw GameError.behavior("Curse effect can only be applied by MonsterCards.");
     const curse = data.it;
     data.it.cleaners.push(game.emitter.on("on:death:before-penalty", (eventData: OnDeathBeforePenaltyData) => {
         if (eventData.eventIssuer !== owner) return;
@@ -1618,7 +1618,7 @@ export function playWithTopLootRevealedAndCanPlayTopEffect(game: Game): SyncEffe
 export function curseEffect(restEffectFunction: SyncEffectFunction, game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if(!(data.issuer instanceof Player))
-            throw new GameError("Curse effect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "Curse effect can only be applied to Players."}));
+            throw GameError.behavior("Curse effect can only be applied to Players.");
 
         discardCurseWhenOwnerDies(game, data, data.issuer);
 
@@ -1638,10 +1638,10 @@ export function firstRollDiceModifier(
     const rollThisTurn = type === "any" ? "rollThisTurn" : "attackRollThisTurn";
     return (data: EffectData) => {
         if (amount < 0)
-            throw new GameError("firstRollDiceModifier amount must be non-negative.", toSerializedTranslation("error.behaviorError", {error: "firstRollDiceModifier amount must be non-negative."}));
+            throw GameError.behavior("firstRollDiceModifier amount must be non-negative.");
         const issuer = data.issuer;
         if(!(issuer instanceof Player))
-            throw new GameError("firstRollDiceModifier can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "firstRollDiceModifier can only be applied to Players."}));
+            throw GameError.behavior("firstRollDiceModifier can only be applied to Players.");
         let active = issuer[rollThisTurn] ===  0;
         if(active)
             modifier(issuer, amount, data.it);
@@ -1802,7 +1802,7 @@ export function gainEternalTillEndOfTurnEffect(game: Game): SyncEffectFunction {
         let turnedEternal: ItemCard[] = [];
         const target = data.next;
         if(!target || !(target instanceof Player))
-            throw new GameError("gainEternalTillEndOfTurnEffect can only target Players.", toSerializedTranslation("error.behaviorError", {error: "gainEternalTillEndOfTurnEffect can only target Players."}));
+            throw GameError.behavior("gainEternalTillEndOfTurnEffect can only target Players.");
         for(const inPlay of target.inPlay)
             if(!inPlay.eternal)
             {
@@ -1833,7 +1833,7 @@ export function offerHighFiveEffect(game: Game, rolls: number[]): SyncEffectFunc
         let offTurnStart: (() => void) | null = null;
         const issuer = data.issuer;
         if(!(issuer instanceof Player))
-            throw new GameError("offerHighFiveEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "offerHighFiveEffect can only be applied to Players."}));
+            throw GameError.behavior("offerHighFiveEffect can only be applied to Players.");
 
         offTurnStart = game.emitter.on("on:turn:start", (eventData: OnTurnStartData) => {
             if (data.issuer === eventData.eventIssuer) return;
@@ -1940,7 +1940,7 @@ export function chosenumberDamageOnRollThisTurnEffect(game: Game, damageAmount: 
         
         const nb = data.next as number;
         if ([1,2,3,4,5,6].includes(nb) === false) {
-            throw new GameError("chosenumberDamageOnRollThisTurnEffect: nb must be a number between 1 and 6.", toSerializedTranslation("error.behaviorError", {error: "chosenumberDamageOnRollThisTurnEffect: nb must be a number between 1 and 6."}));
+            throw GameError.behavior("chosenumberDamageOnRollThisTurnEffect: nb must be a number between 1 and 6.");
         }
         const previouslyRolledDices = game.stack.elements.filter(e => e instanceof DiceRoll);
         offDamage = game.emitter.on("on:dice:resolved", (eventData: OnRollData) => {
@@ -2394,7 +2394,7 @@ export function addToYourRollValueEffect(game: Game, values: number[], rollType:
         offRoll = game.emitter.on("on:dice:being-rolled", ({ diceRoll }) => {
             const eventIssuer = diceRoll.issuer;
             if(!(data.issuer instanceof Player)) {
-                throw new GameError("addToYourRollValueEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "addToYourRollValueEffect can only be applied to Players."}));
+                throw GameError.behavior("addToYourRollValueEffect can only be applied to Players.");
             }
             if (data.issuer !== eventIssuer) return;
             if(rollType === "attack" && !diceRoll.attackRoll) return;
@@ -2402,7 +2402,7 @@ export function addToYourRollValueEffect(game: Game, values: number[], rollType:
             
             const effect = async (effectData: EffectData): Promise<boolean> => {
                 if(!(data.issuer instanceof Player)) {
-                    throw new GameError("addToYourRollValueEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "addToYourRollValueEffect can only be applied to Players."}));
+                    throw GameError.behavior("addToYourRollValueEffect can only be applied to Players.");
                 }
                 const selected = (await data.selectAndRecord(game, data.issuer, (youMay ? 0 : 1), 1, values, toSerializedTranslation("pending.valueToAddToRoll"), data.serializedCardAndBox, true, true)).selected;
                 if(selected.length === 0) return false; // Player chose not to select a value
@@ -2434,7 +2434,7 @@ export function stealCoinOnGainEffect(amount: number, game: Game): SyncEffectFun
             if(source.slug === data.it.slug && source.slug) return; // Avoid infinite loops.
             const effect = (effectData: EffectData): boolean => {
                 if(!(data.issuer instanceof Player)) {
-                    throw new GameError("stealCoinOnGainEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "stealCoinOnGainEffect can only be applied to Players."}));
+                    throw GameError.behavior("stealCoinOnGainEffect can only be applied to Players.");
                 }
                 const stealAmount = Math.min(coinGained[0] ?? 0, amount);
                 if(stealAmount <= 0) return false;
@@ -2460,7 +2460,7 @@ export function statModifierBasedOnCountersEffect(game: Game,
     return (data: EffectData) => {
         const issuer = data.issuer;
         // if(!(issuer instanceof Player))
-        //     throw new GameError("statModifierBasedOnCountersEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "statModifierBasedOnCountersEffect can only be applied to Players."}));
+        //     throw GameError.behavior("statModifierBasedOnCountersEffect can only be applied to Players.");
         const toAdd = Math.floor((data.it.counters.value("normal") ?? 0) / countersPerModifier);
         for (const adder of adders) {
             adder(issuer, toAdd * modifier, data.it);
@@ -2494,7 +2494,7 @@ export function noRechargeCharaDuringRechargeStepEffect(game: Game): SyncEffectF
             const issuer = data.issuer;
             if (issuer !== eventData.eventIssuer) return;
             if(!(issuer instanceof Player)) {
-                throw new GameError("noRechargeCharaDuringRechargeStepEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "noRechargeCharaDuringRechargeStepEffect can only be applied to Players."}));
+                throw GameError.behavior("noRechargeCharaDuringRechargeStepEffect can only be applied to Players.");
             }
             eventData.charactersToRecharge = [];
         });
@@ -2524,7 +2524,7 @@ export function rechargeOneDuringRechargeStepEffect(game: Game, nb: number, targ
         offBeforeRechargeStep = game.emitter.on("on:turn:start:before:recharge:step", ({ eventIssuer, itemsToRecharge }) => {
             const issuer = eventIssuer;
             if (!(issuer instanceof Player)) {
-                throw new GameError("rechargeOneDuringRechargeStepEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "rechargeOneDuringRechargeStepEffect can only be applied to Players."}));
+                throw GameError.behavior("rechargeOneDuringRechargeStepEffect can only be applied to Players.");
             }
             if(target === "issuer" && issuer !== data.issuer) return;
             if(target === "mostitems" && issuer.inPlay.length !== Math.max(...game.players.map(p => p.inPlay.length))) return;
@@ -2831,7 +2831,7 @@ export function lootOnNextRollEffect(game: Game, x: number): SyncEffectFunction 
             return false;
         const guess = data.next;
         if(guess < 1 || guess > 6) {
-            throw new GameError("lootOnNextRollEffect target must be a number between 1 and 6.", toSerializedTranslation("error.behaviorError", {error: "lootOnNextRollEffect target must be a number between 1 and 6."}));
+            throw GameError.behavior("lootOnNextRollEffect target must be a number between 1 and 6.");
         }
         // Listen for the next roll event on this player
         const previouslyRolledDices = game.stack.elements.filter(e => e instanceof DiceRoll);
@@ -2934,9 +2934,9 @@ export function gainAbilitiesUntilEffect(game: Game, triggerEvent: TriggerEvent,
     return async (data: EffectData) => {
         const issuer = data.issuer;
         if(data.it instanceof ItemCard === false)
-            throw new GameError("gainAbilitiesUntilEffect card must be an ItemCard.", toSerializedTranslation("error.behaviorError", {error: "gainAbilitiesUntilEffect card must be an ItemCard."}));
+            throw GameError.behavior("gainAbilitiesUntilEffect card must be an ItemCard.");
         if(issuer instanceof Player === false)
-            throw new GameError("gainAbilitiesUntilEffect issuer must be a Player.", toSerializedTranslation("error.behaviorError", {error: "gainAbilitiesUntilEffect issuer must be a Player."}));
+            throw GameError.behavior("gainAbilitiesUntilEffect issuer must be a Player.");
         
         let offTrigger: (() => void) | null = null;
         // Out of play (its cost destroyed it: "[Paid Effect] Destroy an item you control: … This gains the abilities of
@@ -2947,7 +2947,7 @@ export function gainAbilitiesUntilEffect(game: Game, triggerEvent: TriggerEvent,
             return false;
         const target = (await data.selectAndRecord(game, issuer, 1, 1, targetsSelector.selector(issuer, data.it), toSerializedTranslation("pending.cardToGainAbilities"), data.serializedCardAndBox, true)).selected[0]!;
         if(!target || !(target instanceof ItemCard)) {
-            throw new GameError("gainAbilitiesUntilEffect target must be a Card.", toSerializedTranslation("error.behaviorError", {error: "gainAbilitiesUntilEffect target must be a Card."}));
+            throw GameError.behavior("gainAbilitiesUntilEffect target must be a Card.");
         }
         const copiedRef = game.cardHandler.gainAbilities(issuer, data.it, target, true); // lasts till its end point
         
@@ -3085,7 +3085,7 @@ export function putCounterInsteadOfDestructionEffect(game: Game): SyncEffectFunc
             if (!eventData.cards.includes(data.it)) return;
             // A monster's too (a custom monster's "If this would be destroyed, if it has no counters on it, …").
             if(!(data.issuer instanceof Entity))
-                throw new GameError("putCounterInsteadOfDestructionEffect can only be applied to entities.", toSerializedTranslation("error.behaviorError", {error: "putCounterInsteadOfDestructionEffect can only be applied to entities."}));
+                throw GameError.behavior("putCounterInsteadOfDestructionEffect can only be applied to entities.");
             const item = data.it as ItemCard;
             if(item.counters.value("normal") === 0) 
                 game.cardHandler.addToCounter(data.issuer, item, "normal", 1);
@@ -3186,7 +3186,7 @@ export function ConditionalStatModifierEffect(
             const offEvent = game.emitter.on(triggerEvent, ({ eventIssuer }) => {
                 if (onYourEventOnly && data.issuer !== eventIssuer) return;
                 // if(!(data.issuer instanceof Player)) 
-                //     throw new GameError("ConditionalStatModifierEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "ConditionalStatModifierEffect can only be applied to Players."}));
+                //     throw GameError.behavior("ConditionalStatModifierEffect can only be applied to Players.");
                 applyModifierIfConditionMet(data.issuer);
             });
             offEvents.push(offEvent);
@@ -3303,7 +3303,7 @@ export function ConditionalEffect(
             const offEvent = game.emitter.on(triggerEvent, ({ eventIssuer }) => {
                 if (data.issuer !== eventIssuer) return;
                 if(!(data.issuer instanceof Player)) 
-                    throw new GameError("ConditionalStatModifierEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "ConditionalStatModifierEffect can only be applied to Players."}));
+                    throw GameError.behavior("ConditionalStatModifierEffect can only be applied to Players.");
                 applyModifierIfConditionMet(data.issuer);
             });
             offEvents.push(offEvent);
@@ -3616,7 +3616,7 @@ export function becomeSoulInsteadOfDestructionEffect(game: Game): SyncEffectFunc
             if (!(data.issuer instanceof Player)) return;
             if (!cards.includes(self)) return;
             if(!(self instanceof ItemCard))
-                throw new GameError("becomeSoulInsteadOfDestructionEffect can only be applied to ItemCards.", toSerializedTranslation("error.behaviorError", {error: "becomeSoulInsteadOfDestructionEffect can only be applied to ItemCards."}));
+                throw GameError.behavior("becomeSoulInsteadOfDestructionEffect can only be applied to ItemCards.");
             if (self instanceof RoomCard) {
                 // A room leaves its slot (its abilities stop, the slot is refilled), then is the active player's soul.
                 if (!game.rooms?.removeFromSlot(self)) return;
@@ -3644,7 +3644,7 @@ export function shopItemsCostLessEffect(discount: number, game: Game): SyncEffec
     return (data: EffectData) => {
         const issuer = data.issuer;
         if(!(issuer instanceof Player)) 
-            throw new GameError("shopItemsCostLessEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "shopItemsCostLessEffect can only be applied to Players."}));
+            throw GameError.behavior("shopItemsCostLessEffect can only be applied to Players.");
         issuer.priceModifier -= discount;
         data.it.cleaners.push(() => {
             issuer.priceModifier += discount;
@@ -3658,7 +3658,7 @@ export function voteAdditionalTimeEffect(nb: number, game: Game): SyncEffectFunc
     return (data: EffectData) => {
         const issuer = data.issuer;
         if(!(issuer instanceof Player))
-            throw new GameError("voteAdditionalTimeEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "voteAdditionalTimeEffect can only be applied to Players."}));
+            throw GameError.behavior("voteAdditionalTimeEffect can only be applied to Players.");
         issuer.addAdditionalVotes(nb);
         data.it.cleaners.push(() => {
             issuer.addAdditionalVotes(-nb);
@@ -3719,7 +3719,7 @@ export function itemCostLessToActivateEffect(game: Game, discount: number): Sync
     return (data: EffectData) => {
         let offLoseCoin: (() => void) | null = null;
         if(!(data.issuer instanceof Player))
-            throw new GameError("itemCostLessToActivateEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "itemCostLessToActivateEffect can only be applied to Players."}));
+            throw GameError.behavior("itemCostLessToActivateEffect can only be applied to Players.");
         offLoseCoin = game.emitter.on("on:coin:lost:before", (eventData: OnCoinsLostBeforeData) => {
                 const { eventIssuer, coinToLose, reason } = eventData;
             if (data.issuer !== eventIssuer) return;
@@ -3831,7 +3831,7 @@ export function lootOnPlayerDeathEffect(
                 // Create the effect that will execute when the stack resolves
                 const effect = (effectData: EffectData): boolean => {
                     if (!(effectData.issuer instanceof Player)) 
-                        throw new GameError("lootOnPlayerDeathEffect can only be applied to Players.", toSerializedTranslation("error.behaviorError", {error: "lootOnPlayerDeathEffect can only be applied to Players."}));
+                        throw GameError.behavior("lootOnPlayerDeathEffect can only be applied to Players.");
                     game.loot(effectData.issuer, amount);
                     return true;
                 };

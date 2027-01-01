@@ -65,8 +65,7 @@ const END_PHASE_STEPS: readonly TurnStep[] = ["as:turn:end", "on:turn:end", "til
 export class Game {
   private _turnHandler: TurnHandler = new TurnHandler(this);
   private _loopHandler: LoopHandler = new LoopHandler(this);
-  private _random: () => number = () => {throw new GameError("Random generator not initialized yet.", 
-    toSerializedTranslation("error.behaviorError", {error: "Random generator not initialized yet."}))
+  private _random: () => number = () => {throw GameError.behavior("Random generator not initialized yet.")
   };
   private _seed: string = "";
   private _shop!: Shop;
@@ -1010,7 +1009,7 @@ export class Game {
   async waitUntilSettled(startOfGame: boolean = true): Promise<void> {
     for (let waited = 0; !this.isSettled(startOfGame); waited++) {
       if (waited >= 1000)
-        throw new GameError("The previous request is still in progress.", toSerializedTranslation("error.behaviorError", { error: "The previous request is still in progress." }));
+        throw GameError.behavior("The previous request is still in progress.");
       await new Promise((resolve) => setImmediate(resolve));
     }
   }
@@ -1127,8 +1126,7 @@ export class Game {
   addToStack(item: StackElement): number {
     this.loopHandler.onAddedToStack();
     if (item instanceof EffectOnStack && !item.data.issuer) {
-      throw new GameError("EffectOnStack must have an issuer.",
-        toSerializedTranslation("error.behaviorError", {error: "EffectOnStack must have an issuer."}));
+      throw GameError.behavior("EffectOnStack must have an issuer.");
     }
 //  EffectOnStack can be reordered on the stack by their owner.
     if (item instanceof EffectOnStack) {

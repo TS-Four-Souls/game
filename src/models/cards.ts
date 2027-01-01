@@ -1326,9 +1326,7 @@ function LoadsCardSets(cards: readonly GenericCardType[]) : {nextGlobalId: numbe
                 sets.room.addCard(card_json, globalId++);
                 break;
             default:
-                throw new GameError(`Unknown card type: ${type}. Only loot, treasure, eternal, room, character, monster, bsoul, and room are allowed.`,
-                    toSerializedTranslation("error.behaviorError", {error: `Unknown card type: ${type}. Only loot, treasure, eternal, room, character, monster, bsoul, and room are allowed.`})
-                );
+                throw GameError.behavior(`Unknown card type: ${type}. Only loot, treasure, eternal, room, character, monster, bsoul, and room are allowed.`);
         }
     }
     return {nextGlobalId: globalId, cardSets: sets};
@@ -1539,9 +1537,7 @@ class Deck<T extends Card> {
         const setCardId = this._set.id(card);
         if(cardId !== setCardId)
         {
-            throw new GameError("Card to get from discard does not belong to this deck's card set.",
-                toSerializedTranslation("error.behaviorError", {error: "Card to get from discard does not belong to this deck's card set."})
-            );
+            throw GameError.behavior("Card to get from discard does not belong to this deck's card set.");
         }
         const index = this._discard.indexOf(cardId);
         if(index >= 0)
@@ -1680,9 +1676,7 @@ class Hand {
     addToHand(card: LootCard): void {
         if (card.type !== "loot") {
             print("Error, hand should only contain loot cards.")
-            throw new GameError("Hand can only contain loot cards.",
-                toSerializedTranslation("error.behaviorError", {error: "Hand can only contain loot cards."})
-            );
+            throw GameError.behavior("Hand can only contain loot cards.");
         }
         this._hand.push(card);
     }

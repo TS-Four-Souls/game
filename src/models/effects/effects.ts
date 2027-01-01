@@ -271,9 +271,7 @@ class PassiveEffectHandler extends EffectHandler {
     addEffect(effect: PassiveEffect): void {
         if (effect.type === "passive")
             this._effects.push(effect);
-        else throw new GameError("Cannot put a non-passive effect in a PassiveEffectHandler.",
-            toSerializedTranslation("error.behaviorError", { error: "Cannot put a non-passive effect in a PassiveEffectHandler." })
-        );
+        else throw GameError.behavior("Cannot put a non-passive effect in a PassiveEffectHandler.");
     }
     /** Runs the "when this enters play" / "this enters play deactivated" abilities only. */
     runEnterPlayAbilities(issuerProvider: () => Entity, it: Card): void {
@@ -314,18 +312,13 @@ class ActiveEffectHandler extends EffectHandler {
                 this._effects.push(effect);
                 break;
             default:
-                throw new GameError("Cannot put a passive effect in an ActiveEffectHandler.",
-                    toSerializedTranslation("error.behaviorError", { error: "Cannot put a passive effect in an ActiveEffectHandler." })
-                );
+                throw GameError.behavior("Cannot put a passive effect in an ActiveEffectHandler.");
         }   
     }
 
     getActiveEffect(): Effect {
         if (this._activeEffect === null) {
-            throw new GameError("No active effect found in ActiveEffectHandler.",
-                    toSerializedTranslation("error.behaviorError", { error: "No active effect found in ActiveEffectHandler." })
-
-            );
+            throw GameError.behavior("No active effect found in ActiveEffectHandler.");
         }
         return this._activeEffect;
     }
@@ -343,9 +336,7 @@ class ActiveEffectHandler extends EffectHandler {
     getPaidEffect(index: number): Effect {
         const paidEffects = this._effects[index];
         if (!paidEffects) {
-            throw new GameError(`Paid effect at index ${index} not found.`,
-                toSerializedTranslation("error.behaviorError", { error: `Paid effect at index ${index} not found.` })
-            );
+            throw GameError.behavior(`Paid effect at index ${index} not found.`);
         }
         return paidEffects;
     }
@@ -384,9 +375,7 @@ export class EffectInterface {
     addEffect(effect: Effect | PassiveEffect): void {
         if (effect.type === "passive") {
             if(effect instanceof PassiveEffect === false)
-                throw new GameError(`Effect "${effect.description}" is not a passive effect.`,
-                    toSerializedTranslation("error.behaviorError", { error: `Effect "${effect.description}" is not a passive effect.` })
-                );
+                throw GameError.behavior(`Effect "${effect.description}" is not a passive effect.`);
             this.passiveEffects.addEffect(effect);
         } else {
             // console.log(`Adding effect "${effect.description}" of type "${effect.type}" to card ${this.it.slug}.`);
@@ -394,9 +383,7 @@ export class EffectInterface {
                 // console.log(boxId);
                 for(let i = boxId.startIndex; i < boxId.endIndex + 1; i++) {
                     if(this._mapSepIdToActiveEffectId.has(i))
-                        throw new GameError(`Duplicate separator ID ${boxId} in card ${this.it.slug}. Each effect range separator must be unique.`,
-                            toSerializedTranslation("error.behaviorError", { error: `Duplicate separator ID ${boxId} in card ${this.it.slug}. Each effect range separator must be unique.` })
-                        );
+                        throw GameError.behavior(`Duplicate separator ID ${boxId} in card ${this.it.slug}. Each effect range separator must be unique.`);
                     this._mapSepIdToActiveEffectId.set(i, effect.type === "active" ? "tap" : this.activeEffects.nbPaidEffects);
                 }
             }
@@ -410,9 +397,7 @@ export class EffectInterface {
     getEffectIdAndChooseOneChoiceFromSeparatorId(id: number): { effectId: number | "tap"; choice?: SerializedChooseOne[] } {
         const effectId = this._mapSepIdToActiveEffectId.get(id);
         if (effectId === undefined) {
-            throw new GameError(`Separator ID ${id} not found in effect map for card ${this.it.slug}.`,
-                toSerializedTranslation("error.behaviorError", { error: `Separator ID ${id} not found in effect map for card ${this.it.slug}.` })
-            );
+            throw GameError.behavior(`Separator ID ${id} not found in effect map for card ${this.it.slug}.`);
         }
         const effect = effectId === "tap" ? this.activeEffects.getActiveEffect() : this.activeEffects.getPaidEffect(effectId);
         if(effect.range.length === 1)
@@ -421,9 +406,7 @@ export class EffectInterface {
             if(effect.range[i]!.startIndex <= id && id <= effect.range[i]!.endIndex!){
                 return { effectId, choice: [{description: effect.range[i]!.description.toLowerCase().replaceAll("!",""), visualEffectBox: effect.range[i]!, card: this.it.jsonAPI}] };}
         }
-        throw new GameError(`Separator ID ${effectId} does not fall within any effect range for card ${this.it.slug}.`,
-            toSerializedTranslation("error.behaviorError", { error: `Separator ID ${effectId} does not fall within any effect range for card ${this.it.slug}.` })
-        );
+        throw GameError.behavior(`Separator ID ${effectId} does not fall within any effect range for card ${this.it.slug}.`);
     }
 
     hasTapEffect(): boolean {
