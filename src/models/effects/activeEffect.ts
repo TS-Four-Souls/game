@@ -2533,6 +2533,10 @@ export function lookAtHandAndStealLootEffect(game: Game): AsyncEffectFunction {
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
         let otherPlayer = data.next;
+        // A cost's targets first, unread (the ability copied by "? Card", which pays no cost: "Destroy 2 items you control:
+        // Choose another player. Roll- 1-3: Look at their hand …"): "their" is the player chosen after them.
+        while (otherPlayer !== undefined && !(otherPlayer instanceof Player) && !(otherPlayer instanceof DiceRoll))
+            otherPlayer = data.next;
         if(otherPlayer instanceof DiceRoll)
             otherPlayer = otherPlayer.issuer;
         if(!(otherPlayer instanceof Player))
@@ -4401,9 +4405,16 @@ export function putThisIntoDiscardEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if(data.it instanceof MonsterCard === false && data.it instanceof RoomCard === false)
             throw new GameError("Card is not a monster card for putThisIntoDiscardEffect", toSerializedTranslation("error.behaviorError", { error: "Card is not a monster card for putThisIntoDiscardEffect"}));
+        const before = data.it instanceof MonsterCard ? data.it.afterEffect : undefined;
         if(data.it instanceof MonsterCard)
             data.it.afterEffect = "nothing"; // card placement is handled by the effect itself.
         game.cardHandler.discard(data.it);
+        // Not put there (an eternal event in its slot can't be discarded by an effect): where it goes once it resolved is
+        // as before (it would have been taken out of its slot and put nowhere).
+        if (data.it instanceof MonsterCard && !data.it.isIn("discard")) {
+            data.it.afterEffect = before!;
+            return false;
+        }
         return true;
     };
 }

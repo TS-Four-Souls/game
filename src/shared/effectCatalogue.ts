@@ -957,6 +957,10 @@ function checkEffect(node: EffectNode, ctx: Context, path: (string | number)[], 
             if (ctx.followed === "and" && /^kill / .test(t)) issues.push({ path, message: msg("customIssues.ability.cantBeFollowedByAnd", words("and", "then")) });
             if (ctx.inComposite && /if you do, |otherwise, /.test(t)) issues.push({ path, message: msg("customIssues.ability.alreadyConditional", words("ifYouDo", "otherwise")) });
             if (ctx.followed === "then" && t.includes(", then")) issues.push({ path, message: msg("customIssues.ability.alreadySaysThen", words("then")) });
+            // "Choose a player. Till end of turn, if they would loot …, they loot double that number instead, then …": the
+            // ", then" is read inside its last sentence, a replacement till end of turn. ("Choose another player. They give you
+            // a loot card. Reveal it, then …" is official and fine.)
+            else if (ctx.followed === "then" && t.includes(".") && /^till end of turn\b.*\binstead\b/.test(t.slice(t.lastIndexOf(".") + 1).trim())) issues.push({ path, message: msg("customIssues.ability.severalSentencesBeforeThen", words("then")) });
             if (ctx.followed === "period" && (t.includes(".") || t.includes(", then"))) issues.push({ path, message: msg("customIssues.ability.severalSentences", words("then")) });
             return;
         }

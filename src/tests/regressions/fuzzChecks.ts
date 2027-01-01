@@ -558,6 +558,10 @@ export function turnChangeChecks(game: Game, what: { listenerCard?: WeakMap<obje
                 const text = ((t.visualEffectBox as { description?: string } | undefined)?.description ?? (card?.effectOutcomes ?? []).join(" ")).toLowerCase();
                 // Spelunking Pack's own effect lasts; the "this turn" texts are those of its gained abilities.
                 if (t.card.slug === "rwz-spelunking_pack") continue;
+                // A copied ability's effect is shown with the copier's text, whose "till end of turn" may be another
+                // part's ("Choose one- Rewards are doubled till end of turn. / This copies a ↷ ability …" copying "+1 to
+                // your next roll", which lasts till that roll).
+                if (/\bcopies\b/.test(text)) continue;
                 // "+2 to your next roll" lasts till that roll, whatever turn it is: with no box to tell them apart, a text
                 // that has one too isn't checked.
                 if (/till end of turn|this turn|till the end of the turn/.test(text) && !/next turn|start of your next|next (attack )?roll/.test(text))

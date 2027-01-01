@@ -213,6 +213,20 @@ describe("Forms the fuzz found refused by the parser", () => {
     it("each player doesn't say a leaf with X (\"each player loots X\" is an official text of its own)", () => {
         expect(validateAbility({ kind: "play", effect: { kind: "each", who: "eachPlayer", effect: { kind: "leaf", id: "loot-x-where-x-is-equal-to-the-number-of-loot-cards-in-your-hand" } } }, "loot")).not.toEqual([]);
     });
+
+    // Fuzz set 509062: "Choose a player. Till end of turn, if they would loot …, they loot double that number instead, then
+    // if you have 2 or more loot cards in your hand, …" was refused as it was uploaded.
+    it("a leaf of several sentences isn't followed by \", then\"", async () => {
+        const double: EffectNode = { kind: "leaf", id: "choose-a-player-till-end-of-turn-if-they-would-loot-any-number-o" };
+        const loot: EffectNode = { kind: "leaf", id: "loot-x", n: [1] };
+        const keys = (link: "then" | "period", parts: EffectNode[]) =>
+            validateAbility({ kind: "play", effect: { kind: "sequence", link, parts } }, "loot").map(i => i.message.key);
+        expect(keys("then", [double, loot])).toContain("customIssues.ability.severalSentencesBeforeThen");
+        // Last, or the other way round, it still fits.
+        expect(keys("then", [loot, double])).toEqual([]);
+        const w = await makeWorld();
+        expect(() => makeCard(w.game, "loot", [text("loot", { kind: "play", effect: { kind: "sequence", link: "then", parts: [loot, double] } })])).not.toThrow();
+    });
 });
 
 describe("\"Destroy a soul you control\" as a cost", () => {
@@ -283,6 +297,34 @@ describe("While: what the ability sets up", () => {
         whileConditionEffect(() => holds, [ability], w.game)(new EffectData(item, () => w.p1, []));
         expect(on).toBe(1);
         item.cleanup();
+        expect(on).toBe(0);
+    });
+
+    // Fuzz run of 2027-01-01: "While you have no loot cards in your hand, players have +2 [hp]." turned on while the card
+    // was a copy: the copy's end took the +2 off, and turning off took it off again (a player at -1/-1 [hp]).
+    it("is undone once when the end of a copy of its card already undid what it set up, and set up again if it still holds", async () => {
+        const w = await makeWorld();
+        const item = makeCard(w.game, "item", ["Gain 1¢."]) as ItemCard;
+        w.game.cardHandler.addInPlay(w.p1, item);
+        let on = 0;
+        let holds = false;
+        const ability = () => {
+            on++;
+            item.cleaners.push(() => { on--; });
+            return true;
+        };
+        whileConditionEffect(() => holds, [ability], w.game)(new EffectData(item, () => w.p1, []));
+        expect(on).toBe(0);
+        const { restore } = item.becomesCopyOf(item);
+        holds = true;
+        w.game.dispatch();
+        expect(on).toBe(1);
+        restore(); // runs what was set up during the copy
+        expect(on).toBe(0);
+        w.game.dispatch();
+        expect(on).toBe(1); // still holds: on again
+        holds = false;
+        w.game.dispatch();
         expect(on).toBe(0);
     });
 });

@@ -2132,18 +2132,25 @@ export function whileConditionEffect(holds: (data: EffectData) => boolean, effec
         const turnOff = () => {
             const undo = mine ?? [];
             mine = null;
-            // Taken out in place (cleanup won't run them again): copy restore points are addressed by index.
+            // Taken out in place (cleanup won't run them again): copy restore points are addressed by index. Only those
+            // still there: one no longer there already ran (set up during a copy of the card, undone as the copy ended).
             const list = card.cleaners;
+            const left: (() => void)[] = [];
             for (const cleaner of undo) {
                 const i = list.indexOf(cleaner);
-                if (i >= 0) list[i] = () => {};
+                if (i < 0) continue;
+                list[i] = () => {};
+                left.push(cleaner);
             }
-            for (const cleaner of undo.toReversed()) cleaner();
+            for (const cleaner of left.toReversed()) cleaner();
         };
         const check = () => {
             // Not while the card's abilities are taken off (it leaves play, changes control): its cleaners run then, and
             // turned on again, it would keep what it set up (the next check after it settles is right).
             if (card.isCleaningUp || busy) return;
+            // What it set up was undone meanwhile (a copy of the card ending ran what was set up during it, "+2 [hp]" taken
+            // off then and again as it turned off): it is off, and on again if it still holds.
+            if (mine !== null && mine.length > 0 && mine.every(c => !card.cleaners.includes(c))) mine = null;
             const should = holds(data);
             // Setting it up may emit an event, which checks again: not turned on twice.
             busy = true;
@@ -3166,6 +3173,13 @@ export function ConditionalStatModifierEffect(
             });
             offEvents.push(offEvent);
         }
+        // A room's "you" is the active player: as the turn changes, the one it was given to no longer has it, and the new
+        // active player has it if the condition holds ("While you have 2 loot cards in your hand, you have +4 [atk].").
+        if (data.it instanceof RoomCard)
+            offEvents.push(game.emitter.on("on:turn:start", () => {
+                if (currentlyActive && appliedTo !== data.issuer) unapply();
+                applyModifierIfConditionMet(data.issuer);
+            }));
 
         // Store cleanup function on the card for when it's removed/destroyed
         data.it.cleaners.push(() => {

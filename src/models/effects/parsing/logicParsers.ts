@@ -153,7 +153,9 @@ export function parseThisBecomesAnItemEffect(s: string, game: Game): ParsedEffec
             }
             if (data.it instanceof LootCard === false) return false;
             const card = data.it;
-            const fromDiscard = game.decks.loot.getFromDiscard(card);
+            // Only from the discard: an item already ("Roll 3 times- … 3-6: This becomes an item …" rolled twice) may be
+            // another card's copy meanwhile (an eternal D6), which the loot discard doesn't take.
+            const fromDiscard = card.isIn("discard") && game.decks.loot.getFromDiscard(card);
             if (!fromDiscard && game.cardHandler.movedSincePlayed(card)) return false; // from the discard, or still resolving
             // Out of play again (destroyed, put into a hand or a deck), it is the loot card it was: played again, it does
             // what the loot card says (not entering play at once, as Pills! with a roll of 1 the next time).

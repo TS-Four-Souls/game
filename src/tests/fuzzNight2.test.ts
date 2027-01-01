@@ -1,12 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import type { ItemCard, LootCard, MonsterCard } from "@/models/cards";
+import type { ItemCard, LootCard, MonsterCard, RoomCard } from "@/models/cards";
 import { customCardToEngineJson } from "@/models/customSets";
 import type { Game } from "@/models/game";
 import type { CustomCard } from "@/shared/customCards";
+import * as active from "@/models/effects/activeEffect";
 import { effectParser } from "@/models/effects/parsing/effectParser";
 import { EffectData } from "@/models/types/cardTypes";
 import { EffectInterface } from "@/models/effects/effects";
-import { tagListenerCards } from "./regressions/fuzzChecks";
+import { tagListenerCards, turnChangeChecks } from "./regressions/fuzzChecks";
 import { duplicates } from "./regressions/zones";
 import { setupTestGame } from "./testHelpers";
 
@@ -156,5 +157,96 @@ describe("fuzz night 2027-01-01", () => {
         } finally { game.stateCheckers.delete(checker); }
         expect(added).toBe(true);
         expect(tags.get(heard)).toBeUndefined();
+    });
+
+    it("a room's \"While you have 2 loot cards in your hand, you have +4 [atk].\" is the active player's: it moves as the turn changes", async () => {
+        const den = custom("den", "room", undefined, ["While you have 2 loot cards in your hand, you have +4 [atk]."]);
+        const { game, player1, player2: p2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("den1", den)], rooms: true });
+        const player2 = p2!;
+        await game.resolveEntireStack();
+        const handOf = async (p: typeof player1, n: number) => {
+            while (p.hand.cards.length > n) game.cardHandler.discard(p.hand.cards[0]!);
+            while (p.hand.cards.length < n) game.loot(p, 1);
+            await game.resolveEntireStack();
+        };
+        await handOf(player1, 2);
+        await handOf(player2, 0);
+        const base = [player1.attackPoints, player2.attackPoints];
+        game.rooms!.forceRoomAtSlot(0, game.obtainCard("custom-den1-den") as RoomCard);
+        await game.resolveEntireStack();
+        expect([player1.attackPoints, player2.attackPoints]).toEqual([base[0]! + 4, base[1]!]);
+        await game.endTurn();
+        await game.resolveEntireStack();
+        await handOf(player1, 2);
+        await handOf(player2, 0);
+        // Player 2's turn: player 1 isn't "you" any more.
+        expect(game.currentPlayer).toBe(player2);
+        expect([player1.attackPoints, player2.attackPoints]).toEqual(base);
+        await handOf(player2, 2);
+        expect(player2.attackPoints).toBe(base[1]! + 4);
+    });
+
+    it("an eternal event's \"Roll- … 5-6: Put this into discard and lose 4¢.\" leaves the event in the discard, not nowhere", async () => {
+        const ev = custom("ev", "monster", "bevent", ["Roll-\n1-4: This becomes an item with \"[Tap Effect] Destroy an item or soul.\" and loses all other abilities. Gain it.\n5-6: Put this into discard and lose 4¢."], { eternal: true });
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("ev2", ev)] });
+        await game.resolveEntireStack();
+        const card = game.obtainCard("custom-ev2-ev") as MonsterCard;
+        game.decks.monster.addTopPosition(card);
+        game.random = () => 0.9; // rolls a 6
+        game.actions.declareAttack(player1);
+        await game.actions.declareAttackOnEntity(player1, "topDeck", 0);
+        await drain(game);
+        expect(game.decks.monster.discard).toContain(card);
+        expect(duplicates(game)).toEqual([]);
+    });
+
+    // The fuzz's own check: "Choose one- Rewards are doubled till end of turn. / This copies a ↷ ability of a non-eternal
+    // item." copied "+1 to your next roll", shown with the copier's text: taken for a "till end of turn" effect left over.
+    it("the fuzz doesn't take a copied ability's effect for a \"till end of turn\" one of the copier's text", async () => {
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
+        await game.resolveEntireStack();
+        const item = game.obtainCard("b2-spoon_bender") as ItemCard;
+        item.effectOutcomes = ["[Tap Effect] Choose one-\nRewards are doubled till end of turn.\nThis copies a ↷ ability of a non-eternal item."];
+        game.cardHandler.addInPlay(player1, item);
+        player1.addTemporaryEffect({ card: { globalId: item.globalId, slug: item.slug }, issuer: player1.id } as never);
+        expect(turnChangeChecks(game, { temporary: true })).toEqual([]);
+    });
+
+    // "Roll 3 times- … 3-6: This becomes an item with "Damage you would take is reduced to 3." Gain it.": the item of the
+    // first 6 made an eternal D6 by "each item has ↷ … and eternal" before the next 5 said it again.
+    it("\"This becomes an item with …\" said again by a loot card already an item, now another card's copy, does nothing", async () => {
+        const text = "This becomes an item with \"Damage you would take is reduced to 3.\"\nGain it.";
+        const loot = custom("twice", "loot", undefined, [text]);
+        const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: [customCardToEngineJson("tw1", loot)] });
+        await game.resolveEntireStack();
+        const card = game.obtainCard("custom-tw1-twice") as LootCard;
+        game.cardHandler.addCardToHand(player1, card);
+        await game.actions.playCard(player1, player1.hand.cards.indexOf(card), []);
+        await drain(game);
+        expect(player1.inPlay).toContain(card);
+        card.becomesCopyOf(game.obtainCard("b2-the_d6")!, (c) => game.cardHandler.attachEffectsToCard(c, true), undefined, true);
+        const errors = await quiet(async () => {
+            expect(await effectParser(text, game).effectFunction(new EffectData(card, () => player1, []))).toBe(false);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.inPlay).toContain(card);
+    });
+
+    // "[Tap Effect] Destroy 2 items you control: Choose another player. Roll- 1-3: Look at their hand and steal a loot card
+    // from them. …" copied by "? Card": a copy pays no cost, and the items chosen for it came first among the targets.
+    it("\"Look at their hand and steal a loot card from them\" skips a copied ability's cost targets", async () => {
+        const { game, player1, player2: p2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
+        const player2 = p2!;
+        await game.resolveEntireStack();
+        const items = [game.obtainCard("b2-spoon_bender") as ItemCard, game.decks.treasure.cards[0] as ItemCard];
+        while (player2.hand.cards.length < 1) game.loot(player2, 1);
+        await game.resolveEntireStack();
+        const hand = player1.hand.cards.length;
+        game.select = (async (_p: unknown, _min: number, max: number, options: unknown[]) => ({ selected: options.slice(0, max), remaining: [] })) as never;
+        const errors = await quiet(async () => {
+            expect(await active.lookAtHandAndStealLootEffect(game)(new EffectData(player1.character, () => player1, [...items, player2]))).toBe(true);
+        });
+        expect(errors).toEqual([]);
+        expect(player1.hand.cards.length).toBe(hand + 1);
     });
 });
