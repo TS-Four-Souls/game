@@ -206,6 +206,70 @@ describe("in game", () => {
       for (const id of ["Olga", "Pete"]) expect(view(room.game, id)).toEqual(view(g.room.game, id));
     });
 
+  it("a saved game's logs hold no socket id: the server trusts a request by it (the host's upload, an admin's download)", async () => {
+    const g = await startGame(["Uma", "Vic"]);
+    g.room.game!.gameParameters.setParameterByKey("allowCheatOptions", true);
+    const saved = await g.clients[1]!.call("saveGame");
+    expect(saved.status).toBe(200);
+    // Quoted: "sock-1" is also the start of "sock-12".
+    for (const c of g.clients) {
+      expect(saved.logs).not.toContain(`"${c.id}"`);
+      expect(JSON.stringify(g.room.game!.log)).not.toContain(`"${c.id}"`); // what the room's log files hold (saveGameLogs)
+    }
+  });
+
+  it("a loaded game groups its players by the room's users whatever the save says: an edited save can't let a player resolve for another user's", async () => {
+    const g = await startGame(["Wes", "Xena"]);
+    g.room.game!.gameParameters.setParameterByKey("allowCheatOptions", true);
+    const saved = await g.host.call("saveGame");
+    expect(saved.status).toBe(200);
+    // Edited: both players of one user.
+    const logs = (JSON.parse(saved.logs) as any[]).map((e) =>
+      e.type === "Start" ? { ...e, players: e.players.map((p: any) => ({ ...p, user: "same" })) } : e,
+    );
+
+    const { room, clients } = await makeRoom("Wes", ["Xena"]);
+    expect((await clients[0]!.call("loadGame", JSON.stringify(logs))).status).toBe(200);
+    await until(() => room.game !== undefined && !room.game.isResolvingStartOfGame);
+    await room.game!.waitUntilSettled();
+    const game = room.game!;
+    const size = game.stack.elements.length;
+    expect(size > 0).toBe(true); // the loot step of the player whose turn it is
+    const other = game.currentPlayer.id === "Wes" ? clients[1]! : clients[0]!;
+    expect((await other.call("resolve")).status).not.toBe(200);
+    expect(game.stack.elements.length).toBe(size);
+  });
+
+  it("a user's instances are one user's players in the game (they may resolve for each other), and still are once it is saved and loaded", async () => {
+    const setUp = async () => {
+      const { room, host, clients } = await makeRoom("Yves", ["Zoe"]);
+      expect((await host.call("makeCopyOfPlayer", { name: "Yves" })).status).toBe(200);
+      const copy = room.users[0]!.instances[1]!.name;
+      const picks: [FakeSocket, string, string][] = [[host, "Yves", "b2-isaac"], [host, copy, "b2-judas"], [clients[1]!, "Zoe", "b2-cain"]];
+      for (const [c, name, character] of picks)
+        expect((await c.call("selectCharacter", { name, character: { character, eternal: "random" } })).status).toBe(200);
+      return { room, host, copy };
+    };
+    const grouping = (game: any, copy: string) => {
+      const user = (id: string) => game.entityHandler.getPlayerById(id).user;
+      return { copy: user("Yves") === user(copy), other: user("Yves") === user("Zoe") };
+    };
+
+    const g = await setUp();
+    void g.host.call("start");
+    await until(() => g.room.game !== undefined && !g.room.game.isResolvingStartOfGame);
+    expect(grouping(g.room.game, g.copy)).toEqual({ copy: true, other: false });
+    g.room.game!.gameParameters.setParameterByKey("allowCheatOptions", true);
+    const saved = await g.host.call("saveGame");
+    expect(saved.status).toBe(200);
+
+    const l = await setUp();
+    expect(l.copy).toBe(g.copy);
+    expect((await l.host.call("loadGame", saved.logs)).status).toBe(200);
+    await until(() => l.room.game !== undefined && !l.room.game.isResolvingStartOfGame);
+    expect(grouping(l.room.game, l.copy)).toEqual({ copy: true, other: false });
+  });
+
   it("spectator view does not leak the viewed player's private top-of-treasure-deck peek", async () => {
     const { room } = await startGame(["Mia", "Nick"]);
     const nick = room.game!.entityHandler.getPlayerById("Nick");

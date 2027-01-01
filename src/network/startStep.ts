@@ -63,6 +63,13 @@ const copyName = (room: Room, originalName: string): string => {
   }
 };
 
+/**
+ * Which user of the room a player of its game is (Player.user: a user may resolve for any of their instances): the
+ * user's index in the room. Not the socket id: the game's logs hold it, they reach the players (saveGame) and the log
+ * files, and the server trusts a request by its socket id (the host's upload, an admin's download).
+ */
+const userKey = (index: number): string => `user-${index}`;
+
 export const enterStartStep = (
   socket: Socket,
   room: Room,
@@ -415,8 +422,18 @@ export const enterStartStep = (
                 key: "error.parsingError",
                 interpolates: { error: customSets.error },
               });
+            // The players are the room's users', whatever the save says (anyone can edit one): two users' players
+            // saved as one user's could resolve for each other.
+            const userOf = new Map(
+              room.users.flatMap((user, u) => user.instances.map((instance) => [instance.name, userKey(u)] as const)),
+            );
             const game = await loadGameFromLogs(
-              logs.map((entry) => (entry.type === "CustomSets" ? { ...entry, sets: customSets.sets } : entry)),
+              logs.map((entry) => {
+                if (entry.type === "CustomSets") return { ...entry, sets: customSets.sets };
+                if (entry.type === "Start" && Array.isArray(entry.players))
+                  return { ...entry, players: entry.players.map((player) => ({ ...player, user: userOf.get(player.issuer) })) };
+                return entry;
+              }),
             );
             // Every player of the room must be in the saved game (and only them): otherwise the room
             // would hold a game it cannot show to its users, and every later broadcast would fail.
@@ -493,12 +510,12 @@ export const enterStartStep = (
           user: string;
           team: Team;
         }[] = [];
-        for (const user of room.users) {
+        for (const [u, user] of room.users.entries()) {
           for (const instance of user.instances) {
             playersWithCharacters.push({
               issuer: instance.name,
               character: instance.character.character,
-              user: user.socket.id,
+              user: userKey(u),
               team: instance.team,
             });
           }

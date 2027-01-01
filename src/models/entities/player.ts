@@ -39,6 +39,7 @@ class AttackRequirement {
  * ```
  */
 export class Player extends Entity {
+  /** Which user of the room plays this player: a user may resolve for any of their instances. It is in the game's logs: never a credential (see startStep's userKey). */
   readonly user: string;
 
   /** @private Current number of coins the player has */

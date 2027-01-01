@@ -22,7 +22,8 @@ export type UserRequest =
   | { type: "SetGameParameter"; payload: Requests.SetGameParameter }
   | {
       type: "Start";
-      players: { issuer: string; character: string; team: Team }[];
+      /** user: which user of the room the player is (Player.user), by a key that means nothing outside the game (startStep's userKey). */
+      players: { issuer: string; character: string; user?: string; team: Team }[];
       params: GameParametersJson;
     }
   | { type: "Reset" }
