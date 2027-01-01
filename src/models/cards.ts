@@ -444,8 +444,11 @@ class Card {
      * only a copy of itself: its copies are its count, and another set's card with the same name and text is another card.
      */
     isSameCard(other: Card): boolean {
-        if (isCustomSlug(this.slug) || isCustomSlug(other.slug)) return this.slug === other.slug;
-        return this.getIdentityHash() === other.getIdentityHash();
+        return this.copyKey === other.copyKey;
+    }
+    /** The same for two cards that are copies of one card (isSameCard), to group them. */
+    get copyKey(): string {
+        return isCustomSlug(this.slug) ? `custom:${this.slug}` : `official:${this.getIdentityHash()}`;
     }
     resetEffects(): void {
         this._effectInterface.reset();
@@ -1756,27 +1759,16 @@ function createEmptyDecksCollection(game: Game): DecksCollection {
     };
 }
 
-// Module-level cache for getCardsByCopy results - avoids recomputing across game instances
-const cardSetCopyCache = new WeakMap<CardSet<any>, any[][]>();
-
+/** The set's cards grouped by copies of one card (Card.copyKey), groups and cards in the set's order. */
 function getCardsByCopy<T extends Card>(set: CardSet<T>): T[][] {
-    // Return cached result if available
-    if (cardSetCopyCache.has(set)) {
-        return cardSetCopyCache.get(set)!;
-    }
-    const copies: T[][] = [];
-     for (let i = 0; i < set.length; i++) {
+    const copies = new Map<string, T[]>();
+    for (let i = 0; i < set.length; i++) {
         const card = set.get(i);
-        const copyIndex = copies.findIndex((copyGroup) => copyGroup[0]!.isSameCard(card));
-        if (copyIndex === -1) {
-            copies.push([card]);
-        } else {
-            copies[copyIndex]!.push(card);
-        }
+        const group = copies.get(card.copyKey);
+        if (group === undefined) copies.set(card.copyKey, [card]);
+        else group.push(card);
     }
-    // Cache the result for future calls with the same CardSet
-    cardSetCopyCache.set(set, copies);
-    return copies;
+    return [...copies.values()];
 }
 function LoadDecks(json_array: readonly GenericCardType[], numPlayers: number, parameters: GameParameters, game: Game) : DecksCollection {
     // Create fresh CardSets from JSON to ensure independent card instances

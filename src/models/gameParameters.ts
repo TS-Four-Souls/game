@@ -159,12 +159,15 @@ class DeckParameter {
   }
   createParamForUniqueCards(): void {
     const uniqueCards: { card: Card; count: number }[] = [];
+    const byCopy = new Map<string, { card: Card; count: number }>(); // Card.copyKey: copies of one card
     this._currentCount = 0;
     for (const card of this._source.cards) {
-      let existing = this._type === "character" ? undefined : uniqueCards.find((c) => c.card.isSameCard(card));
+      // Each character is its own parameter (one per visual).
+      let existing = this._type === "character" ? undefined : byCopy.get(card.copyKey);
       if (!existing) {
-        uniqueCards.push({ card, count: 0 });
-        existing = uniqueCards[uniqueCards.length - 1]!;
+        existing = { card, count: 0 };
+        uniqueCards.push(existing);
+        if (this._type !== "character") byCopy.set(card.copyKey, existing);
       }
       this._currentCount++;
       existing.count++;
