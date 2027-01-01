@@ -707,20 +707,25 @@ export class CardHandler {
     return this.destroyAndGetDestroyed(cards) !== null;
   }
 
+  /** Whether the card can be destroyed now (destroyAndGetDestroyed refuses the others). */
+  canBeDestroyed(card: Card | undefined): boolean {
+    if (card === undefined) return false;
+    // Characters can't be destroyed (they aren't Eternal, but they never leave play this way).
+    if (card.eternal === true || card instanceof CharacterCard) return false;
+    if (card.type === "loot" && card.soul === 0 && (card as LootCard).trinket === false) return false;
+    // You can not destroy a card that is already destroyed, or dying (e.g. Punching Bag: its death is on the stack).
+    return !card.isIn("discard", this.decks[card.type])
+      && !this.game.stack.elements.some((e) => e instanceof DeathOnStack && e.receiver === card.entity);
+  }
+
   /**
    * Destroys cards (see destroyCardsOrSouls).
    * @returns the cards actually destroyed: a replacement effect (e.g. "if this would be destroyed, ... instead") may
    * have saved some. null if the destruction is invalid.
    */
   destroyAndGetDestroyed(cards: Card[]): Card[] | null {
-    // Characters can't be destroyed (they aren't Eternal, but they never leave play this way).
-    if (cards.length === 0 || cards.some((card) => card === undefined) || cards.some((card) => card.eternal === true || card instanceof CharacterCard) || cards.some((card) => card.type === "loot" && card.soul === 0 && (card as LootCard).trinket === false))
+    if (cards.length === 0 || !cards.every((card) => this.canBeDestroyed(card)))
       return null;
-    // You can not destroy a card that is already destroyed, or dying (e.g. Punching Bag: its death is on the stack).
-    for(const card of cards)
-      if(card.isIn("discard", this.decks[card.type])
-        || this.game.stack.elements.some((e) => e instanceof DeathOnStack && e.receiver === card.entity))
-        return null;
     // console.log("Destroying cards:", cards.map(c => c.name));
     const eventData = { eventIssuer: null, cards };
     this.game.emit("on:item:destroyed", eventData);

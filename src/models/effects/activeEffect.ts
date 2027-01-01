@@ -253,21 +253,13 @@ export function discardAnotherMonsterSlotEffect(game: Game): AsyncEffectFunction
 export function makePlayerGiveLootCardEffect(game: Game, type: "diceRoll" | "player"): AsyncEffectFunction {
     return async (data: EffectData) => {
         if (data.issuer instanceof Player === false) return false;
-        let targetPlayer;
-        if(type === "diceRoll")
-        {   const dice = data.next as DiceRoll;
-            if (dice instanceof DiceRoll === false)
-            {
-                throw GameError.behavior("Target of makePlayerGiveLootCardEffect is not a dice roll.");
-            }
-            targetPlayer = dice.issuer;
-        }
-        else
-        {
-            targetPlayer = data.next as Player;
-        }
+        // "They must give you a loot card": the player who rolled ("each time a player rolls a 2, they…"), or the player an
+        // earlier part named ("choose the player with the most souls. That player destroys a soul, then they…": parseSequence
+        // hands it on).
+        const subject = data.next;
+        const targetPlayer = type === "diceRoll" && subject instanceof DiceRoll ? subject.issuer : subject;
         if(!(targetPlayer instanceof Player))
-            throw GameError.behavior("Target of makePlayerGiveLootCardEffect must be a Player.");
+            throw GameError.behavior(`Target of makePlayerGiveLootCardEffect must be a ${type === "diceRoll" ? "dice roll or a " : ""}Player.`);
         if(targetPlayer === data.issuer) return true;
         if (targetPlayer.hand.length > 0) {
             const cardToGive = (await data.selectAndRecord(game, targetPlayer, 1, 1, targetPlayer.hand.cards, qq("pending.cardToGive"), data.serializedCardAndBox, true, false)).selected[0]!;
@@ -2758,6 +2750,9 @@ export function cancelAttackAndAttackAgain(game: Game): SyncEffectFunction {
 
 export function rollGainCoinsEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
+        // A monster doesn't roll ("At the end of the turn, ambush, then roll and gain ¢…" on a loot card: a monster once it
+        // ambushed, "you" is the monster).
+        if (data.issuer instanceof Player === false) return false;
         const effects: SyncEffectFunction[] = [];
         for (let i = 0; i < 6; i++) {
             effects.push((data: EffectData) => {
@@ -2766,7 +2761,7 @@ export function rollGainCoinsEffect(game: Game): SyncEffectFunction {
                 return true;
             });
         }
-        const dice = game.rollDice(data.issuer as Player, data.it);
+        const dice = game.rollDice(data.issuer, data.it);
         dice.attachEffect(effects, data.it, [], data.issuer);
         return true;
     };
@@ -4446,10 +4441,12 @@ export function dealDamageNotEngagedInCombatEffect(game: Game, amount: number, t
 
 export function putThisOnBottomOfLootDeckEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
+        // A copy (e.g. Blank Card, or a treasure that became a copy of a loot card turned into an item: not a loot card
+        // object) can't be put in a deck, so "if you do" fails.
+        if(data.it instanceof ItemCard && data.it.parentCard)
+            return false;
         if(data.it instanceof LootCard === false)
             throw GameError.behavior("Card is not a loot card for putThisOnBottomOfLootDeckEffect");
-        if(data.it.parentCard)
-            return false; // a copy (e.g. Blank Card) can't be put in a deck, so "if you do" fails.
         const it = data.it;
         // Put into a hand or a soul since it was played, it is another card now ("Give this to the player to your left.
         // Put this on the bottom …", "This becomes a soul. Gain it, then put this on the bottom …", or looted again before

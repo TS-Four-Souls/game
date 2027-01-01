@@ -669,8 +669,11 @@ export function parseRepeatEffect(s: string, game: Game): AsyncParsedEffect | nu
     return {
         effectFunction: async (data: EffectData): Promise<boolean> => {
             let done = false;
+            // Each time in the ability's context: the player it read ("that player") and the targets it hasn't read, as a
+            // trigger's ("the first time you would gain ¢ on each of your turns, repeat 3 times: gain 1¢ instead" reads
+            // the gain each time; without it, nothing to replace). What it chooses, it chooses each time (parsed so).
             for (let i = 0; i < times; i++)
-                done = (await parsed.effectFunction(new EffectData(data.it, data.issuerProvider, [], data.visualEffectBox))) || done;
+                done = (await parsed.effectFunction(data.withIssuer(data.issuerProvider))) || done;
             return done;
         },
         targetSelectors: noTargets,

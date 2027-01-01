@@ -42,6 +42,7 @@ import {
     selectNonEternalItemFromAnywhere,
     selectNonEternalItemOrASoul,
     selectNonEternalItemYouControl,
+    selectDestroyableItemYouControl,
     selectNonEternalPassiveItem,
     selectNonEternalTapItem,
     selectNumber1to6,
@@ -665,7 +666,7 @@ if (s.startsWith("you may") &&
         return parseRollEffect(s, nr, game);
     if (nr.masked.startsWith("destroy x items you control")) {
         const nbItems = nr.nextNumber();
-        return inSelectionMode(targetsOnActivation({ effectFunction: active.destroyXItemsEffect(game, nbItems), targetSelectors: selectNonEternalItemYouControl(game, nbItems) }), game, selectionOnResolve);
+        return inSelectionMode(targetsOnActivation({ effectFunction: active.destroyXItemsEffect(game, nbItems), targetSelectors: selectDestroyableItemYouControl(game, nbItems) }), game, selectionOnResolve);
     }
     if(nr.masked.startsWith("roll x times"))
     {
@@ -1451,7 +1452,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
         case "you have x+ [dc] and can be attacked":
             return logic.noTargetSyncEffect(room.IssuerIsAttackableEffect(game, nr.nextNumber()));
         case "destroy an item you control":
-            return targetsOnActivation({ effectFunction: active.destroyOneEffect(game, selectNonEternalItemYouControl(game)[0]!, "next"), targetSelectors: selectNonEternalItemYouControl(game) });
+            return targetsOnActivation({ effectFunction: active.destroyOneEffect(game, selectDestroyableItemYouControl(game)[0]!, "next"), targetSelectors: selectDestroyableItemYouControl(game) });
         case "each player loses x¢":
             return logic.noTargetSyncEffect(active.eachPlayerLosesCoinsEffect(game, nr.nextNumber()));
         case "kill all players":

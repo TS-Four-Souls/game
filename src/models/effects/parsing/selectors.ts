@@ -142,6 +142,9 @@ export const selectItemYouControl = (game: Game, min: number = 1, max: number = 
     [createSelector(toSerializedTranslation("selector.itemYouControl"), YourItemSelector((player: Player, card: ItemCard) => true, false, game), min, max)];
 export const selectNonEternalItemYouControl = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.nonEternalItemYouControl"), YourItemSelector((player: Player, card: ItemCard) => card.eternal === false, false, game), min, max)];
+/** To destroy: not an item that can't be destroyed now (a dying Punching Bag), which a cost would then fail to pay. */
+export const selectDestroyableItemYouControl = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
+    [createSelector(toSerializedTranslation("selector.nonEternalItemYouControl"), YourItemSelector((player: Player, card: ItemCard) => card.eternal === false && game.cardHandler.canBeDestroyed(card), false, game), min, max)];
 export const selectEternalItemYouControl = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
     [createSelector(toSerializedTranslation("selector.eternalItemYouControl"), YourItemSelector((player: Player, card: ItemCard) => card.eternal === true, false, game), min, max)];
 export const selectAnotherItemYouControl = (game: Game, min: number = 1, max: number = min): TargetsSelector[] =>
