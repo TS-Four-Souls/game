@@ -222,4 +222,68 @@ describe("Card.zone in a game", () => {
             expect(zoneMarkerProblems(game)).toEqual([]);
         });
     });
+
+    describe("moveCard: a card taken out of its zone as the game does, then put where it goes", () => {
+        it("a loot card from the deck to a hand, then to the bottom of the loot deck", async () => {
+            const { game, player1 } = await setup();
+            const loot = game.decks.loot.cards[2] as LootCard;
+            expect(game.cardHandler.moveCard(loot, { kind: "hand", player: player1 })).toBe(true);
+            expect(loot.isIn("hand", player1)).toBe(true);
+            expect(game.decks.loot.cards).not.toContain(loot);
+            expect(game.cardHandler.moveCard(loot, { kind: "hand", player: player1 })).toBe(false); // already there
+            expect(game.cardHandler.moveCard(loot, { kind: "bottom" })).toBe(true);
+            expect(player1.hand.cards).not.toContain(loot);
+            expect(game.decks.loot.cards.at(-1)).toBe(loot);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
+
+        it("an item to another player's play area, or a soul to another player's souls: a change of control", async () => {
+            const { game, player1, player2 } = await setup();
+            const item = game.decks.treasure.cards[0] as ItemCard;
+            expect(game.cardHandler.moveCard(item, { kind: "inplay", player: player1 })).toBe(true);
+            const version = item.zoneVersion;
+            expect(game.cardHandler.moveCard(item, { kind: "inplay", player: player2 })).toBe(true);
+            expect(item.isIn("inplay", player2)).toBe(true);
+            expect(player1.inPlay).not.toContain(item);
+            expect(item.zoneVersion).toBe(version); // the same object
+            expect(game.cardHandler.moveCard(item, { kind: "inplay", player: player2 })).toBe(false);
+            const soul = game.decks.monster.cards.find(c => c.soul > 0)!;
+            expect(game.cardHandler.moveCard(soul, { kind: "soul", player: player1 })).toBe(true);
+            const soulVersion = soul.zoneVersion;
+            expect(game.cardHandler.moveCard(soul, { kind: "soul", player: player2 })).toBe(true);
+            expect(player2.souls).toContain(soul);
+            expect(player1.souls).not.toContain(soul);
+            expect(soul.zoneVersion).toBe(soulVersion);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
+
+        it("an item in play as a copy of a loot card leaves play, then goes to the bottom of its own deck", async () => {
+            const { game, player1 } = await setup();
+            const item = game.decks.treasure.draw() as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            item.becomesCopyOf(game.decks.loot.cards[0] as LootCard, (c) => game.cardHandler.attachEffectsToCard(c, true));
+            expect(item.type).toBe("loot");
+            expect(game.cardHandler.moveCard(item, { kind: "bottom" })).toBe(true);
+            expect(game.decks.treasure.cards.at(-1)).toBe(item);
+            expect(player1.inPlay).not.toContain(item);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
+
+        it("to the discard, then outside the game; a player's character stays where it is", async () => {
+            const { game, player1 } = await setup();
+            const item = game.decks.treasure.draw() as ItemCard;
+            game.cardHandler.addInPlay(player1, item);
+            expect(game.cardHandler.moveCard(item, { kind: "discard" })).toBe(true);
+            expect(item.isIn("discard", game.decks.treasure)).toBe(true);
+            expect(player1.inPlay).not.toContain(item);
+            expect(game.cardHandler.moveCard(item, { kind: "discard" })).toBe(false);
+            expect(game.cardHandler.moveCard(item, { kind: "outside" })).toBe(true);
+            expect(item.isIn("outside")).toBe(true);
+            expect(game.decks.treasure.discard).not.toContain(item);
+            for (const to of [{ kind: "discard" }, { kind: "bottom" }, { kind: "outside" }] as const)
+                expect(game.cardHandler.moveCard(player1.character, to)).toBe(false);
+            expect(player1.character.isIn("character", player1)).toBe(true);
+            expect(zoneMarkerProblems(game)).toEqual([]);
+        });
+    });
 });

@@ -928,6 +928,10 @@ A loot card being played is in a "stack" zone, whose holder is its `LootCardEffe
 as it resolves (to the discard, into play as a trinket, or nowhere when its effect placed it) or is cancelled. Put
 elsewhere meanwhile, it is a plain move: its effect stays on the stack, and knows the card moved (`EffectData.itMoved`).
 The fuzz check also fails a card still marked "stack" once nothing is pending.
+`cardHandler.moveCard(card, to)` moves a card as the game does: `takeFromZone`, then the method that puts a card where
+`to` says (a hand, play, souls, the discard, the top or bottom of its deck, outside the game). Between two players' play
+areas or souls, the move is a change of control (`give`). Use it where the card may be anywhere; where something happens
+between leaving and entering (a card becoming a soul), use `takeFromZone` and the add method.
 
 Done since: "up to X" targets followed by ", then" or "and" (§4.1, `END_OF_CHOICE`); a character in the card maker
 refuses what moves "this" (`validateCard`'s `character`, `customIssues.abilities.characterStays`); the unused custom

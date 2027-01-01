@@ -4363,20 +4363,11 @@ export function returnThisLootToHand(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         if(data.issuer instanceof Player === false) return false;
         if(data.it instanceof LootCard === false) return false;
-        // A trinket in play leaves play first, so its cleaners (end-of-turn listeners...) run.
-        if(data.issuer.inPlay.includes(data.it))
-        {
-            game.cardHandler.removeInPlay(data.issuer, data.it);
-            game.cardHandler.addCardToHand(data.issuer, data.it);
-            return true;
-        }
+        // A trinket in play leaves play first, so its cleaners (end-of-turn listeners...) run; or it is in the loot discard.
         // Anywhere else (given to another player, or a copy of another card meanwhile, while this waited on the stack):
-        // nothing to return. Not taken from the loot discard then: a card that is now a copy of an eternal item isn't a loot card there.
-        if(data.it.isIn("discard", game.decks.loot) && game.decks.loot.getFromDiscard(data.it))
-        {
-            game.cardHandler.addCardToHand(data.issuer, data.it);
-            return true;
-        }
+        // nothing to return. Not from another discard then: a card that is now a copy of an eternal item isn't a loot card there.
+        if (data.it.isIn("inplay", data.issuer) || data.it.isIn("discard", game.decks.loot))
+            return game.cardHandler.moveCard(data.it, { kind: "hand", player: data.issuer });
         return false;
     };
 }
@@ -4479,15 +4470,10 @@ export function putThisOnBottomOfLootDeckEffect(game: Game): SyncEffectFunction 
         if (it.heldBy("hand", "soul"))
             return false;
         data.it.afterEffect = "nothing"; // card placement is handled by the effect itself.
-        // A trinket in play leaves play first: its abilities stop ("each time you would die, put this on the bottom …").
-        const holder = it.heldBy("inplay");
-        if (holder !== undefined)
-            game.cardHandler.removeInPlay(holder, it);
-        // Already moved, it is taken from there: discarded once resolved ("Roll-\n2-6: Put this on the bottom …" and
-        // "At the end of the turn this was played, …" resolve after it), or put there by a roll made 3 times.
-        game.decks.loot.getFromDiscard(it);
-        game.decks.loot.getCard(c => c === it);
-        game.cardHandler.addBottomPosition("loot", data.it);
+        // Taken from where it is: a trinket in play leaves play first, its abilities stop ("each time you would die, put
+        // this on the bottom …"); already moved, it is taken from there: discarded once resolved ("Roll-\n2-6: Put this on
+        // the bottom …" and "At the end of the turn this was played, …" resolve after it), or put there by a roll made 3 times.
+        game.cardHandler.moveCard(it, { kind: "bottom" });
         
         return true;
     };
