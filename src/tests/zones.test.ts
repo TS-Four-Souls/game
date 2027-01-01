@@ -3,13 +3,13 @@ import type { ItemCard, LootCard } from "@/models/cards";
 import { destroyThisEffect } from "@/models/effects/activeEffect";
 import type { Game } from "@/models/game";
 import { EffectData } from "@/models/types/cardTypes";
-import { makeZone, NOWHERE, ZoneArray, ZoneMarker } from "@/models/zones";
+import { makeZone, NOWHERE, ZoneArray, ZoneMarker, zoneConflicts } from "@/models/zones";
 import { zoneMarkerProblems } from "./regressions/zones";
 import { setupTestGame } from "./testHelpers";
 
 /** Card.zone: each card knows where it is, and a card that changed zones is a new object (Card.zoneVersion). */
 
-const card = () => ({ zoneMarker: new ZoneMarker() });
+const card = () => { const c = { zoneMarker: undefined as unknown as ZoneMarker }; c.zoneMarker = new ZoneMarker(c); return c; };
 
 describe("ZoneMarker", () => {
     it("goes up as the card changes zones, not as it changes control", () => {
@@ -25,7 +25,8 @@ describe("ZoneMarker", () => {
         c.zoneMarker.leave(p1);
         c.zoneMarker.enter(p2);
         expect(c.zoneMarker.version).toBe(inPlay);
-        c.zoneMarker.enter(p1);
+        c.zoneMarker.enter(p1); // put into p1 while still in p2 (a mistake, see below): taken out of p2 first
+        expect(zoneConflicts.splice(0)).toHaveLength(1);
         c.zoneMarker.leave(p2); // left after: it stays where it was put
         expect(c.zoneMarker.zone).toBe(p1);
         expect(c.zoneMarker.version).toBe(inPlay);
@@ -51,6 +52,27 @@ describe("ZoneMarker", () => {
         expect(array.pop()).toBe(a);
         expect(a.zoneMarker.zone).toBe(NOWHERE);
         expect(array.filter(() => true)).not.toBeInstanceOf(ZoneArray);
+    });
+
+    it("a card put into a zone is taken out of the one it was in: it is in one zone only", () => {
+        const hand = ZoneArray.create(makeZone("hand", {}));
+        const [a, b] = [card(), card()];
+        // Taken from a deck, a discard or outside the game: leaving those has no effect, the card is simply taken out.
+        const discard = ZoneArray.create(makeZone("discard", {}), [a]);
+        hand.push(a);
+        expect([...discard]).toEqual([]);
+        expect([...hand]).toEqual([a]);
+        expect(zoneConflicts).toEqual([]);
+        // Still in play: the game must take it out (its abilities end...). It is taken out all the same, and recorded.
+        const inPlay = ZoneArray.create(makeZone("inplay", {}), [b]);
+        hand.push(b);
+        expect([...inPlay]).toEqual([]);
+        expect(b.zoneMarker.zone).toBe(hand.zone);
+        expect(zoneConflicts.splice(0)).toEqual([expect.stringContaining("put into hand while still in inplay")]);
+        // Put in again where it already is: still once.
+        hand.push(a);
+        expect([...hand]).toEqual([b, a]);
+        expect(zoneConflicts.splice(0)).toEqual([expect.stringContaining("put into hand while still in hand")]);
     });
 });
 
@@ -80,6 +102,45 @@ describe("Card.zone in a game", () => {
         expect(item.isIn("discard", game.decks.treasure)).toBe(true);
         expect(game.getOwner(item)).toBeNull();
         expect(item.zoneVersion).not.toBe(version);
+        expect(zoneMarkerProblems(game)).toEqual([]);
+    });
+
+    it("a card put into play, a hand or souls from a deck or a discard leaves it", async () => {
+        const { game, player1 } = await setup();
+        const item = game.decks.treasure.cards[3] as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        expect(game.decks.treasure.cards).not.toContain(item);
+        const loot = game.decks.loot.cards[0] as LootCard;
+        game.cardHandler.discard(loot);
+        game.cardHandler.addCardToHand(player1, loot);
+        expect(game.decks.loot.discard).not.toContain(loot);
+        expect(player1.hand.cards).toContain(loot);
+        expect(zoneMarkerProblems(game)).toEqual([]);
+    });
+
+    it("discarding a card takes it out of the zone it is in, as the game does", async () => {
+        const { game, player1, player2 } = await setup();
+        const soul = game.decks.monster.cards.find(c => { const s = c.json.rewards?.soul; return typeof s === "number" && s > 0; })!;
+        game.cardHandler.addSoul(player2, soul);
+        game.cardHandler.discard(soul);
+        expect(player2.souls).not.toContain(soul);
+        expect(soul.isIn("discard", game.decks.monster)).toBe(true);
+        // A player's character never leaves play.
+        game.cardHandler.discard(player1.character);
+        expect(player1.character.isIn("character", player1)).toBe(true);
+        expect(zoneMarkerProblems(game)).toEqual([]);
+    });
+
+    it("a card in play as a copy of a card of another type goes to its own discard as it is discarded", async () => {
+        const { game, player1 } = await setup();
+        const item = game.decks.treasure.draw() as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        const loot = game.decks.loot.cards[0] as LootCard;
+        item.becomesCopyOf(loot, (c) => game.cardHandler.attachEffectsToCard(c, true));
+        expect(item.type).toBe("loot"); // a copy of the loot card...
+        game.cardHandler.discard(item); // ...till it leaves play: it is the treasure again
+        expect(item.isIn("discard", game.decks.treasure)).toBe(true);
+        expect(player1.inPlay).not.toContain(item);
         expect(zoneMarkerProblems(game)).toEqual([]);
     });
 

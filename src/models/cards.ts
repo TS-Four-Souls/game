@@ -12,7 +12,7 @@ import { type CardSetsCollection, type DecksCollection, type DeckType, type Deck
 import type { Game } from './game';
 import { isCustomSlug } from '@/shared/customCards';
 import { cardTextRegions, textRegionCount } from '@/shared/cardTextRegions';
-import { makeZone, ZoneArray, ZoneMarker, type PlayerZoneKind, type Zone, type ZoneKind } from './zones';
+import { holdZone, makeZone, ZoneArray, ZoneMarker, type PlayerZoneKind, type Zone, type ZoneKind } from './zones';
 
 export type EffectRange = DescriptiveVisualEffectBox[];
 export type CardEffectsRanges = EffectRange[];
@@ -39,7 +39,7 @@ class Card {
     protected _flippedEffectInterface: EffectInterface;
     protected _outsideGame: boolean = false;
     /** Where the card is (see Zone): set by the zone that holds it. */
-    readonly zoneMarker = new ZoneMarker();
+    readonly zoneMarker: ZoneMarker = new ZoneMarker(this);
     protected _souls: number = 0;
     protected _charged: boolean = true;
     /** "shop": a treasure in a shop slot, in play but no player's (its "enters play" abilities applied when revealed). */
@@ -1359,6 +1359,21 @@ class Deck<T extends Card> {
         order.forEach((id) => {
             this._set.get(id).zoneMarker.enter(this.zone);
         });
+        // A card put elsewhere while still here is taken out (see ZoneMarker.enter). An empty deck is only refilled
+        // from its discard at the next draw: the discard may be what the card is put into.
+        holdZone(this.zone, card => {
+            const index = this._order.indexOf((card as T).id);
+            if (index < 0 || this._set.get((card as T).id) !== card) return;
+            this._order.splice(index, 1);
+            card.zoneMarker.leave(this.zone);
+            this._game.cardHandler.ensureEffectsAttached(card as T);
+        });
+        holdZone(this.discardZone, card => {
+            const index = this._discard.indexOf((card as T).id);
+            if (index < 0 || this._set.get((card as T).id) !== card) return;
+            this._discard.splice(index, 1);
+            card.zoneMarker.leave(this.discardZone);
+        });
     }
 
     get nextId(): number {
@@ -1496,6 +1511,9 @@ class Deck<T extends Card> {
         assertCardMatchesDeck(this._type, card);
         card.counters.clear(); // a card in a deck isn't in play: no counters.
         if (card.inShop) card.owner = undefined;
+        // Already in this deck: it moves (a card is in one place only).
+        const already = card.isIn("deck", this) ? this._order.indexOf(card.id) : -1;
+        if (already >= 0) this._order.splice(already, 1);
         if(positionFromTop > this._order.length)
             this.resetDiscard();
         const posFromEnd = Math.max(this._order.length - positionFromTop, 0);
@@ -1575,9 +1593,11 @@ class Deck<T extends Card> {
 
     resetDiscard(): void {
         this.shuffleDiscard();
-        for (const id of this._discard) this._set.get(id).zoneMarker.enter(this.zone);
-        this._order = this._discard.concat(this._order);
+        const ids = this._discard;
         this._discard = [];
+        for (const id of ids) this._set.get(id).zoneMarker.leave(this.discardZone);
+        this._order = ids.concat(this._order);
+        for (const id of ids) this._set.get(id).zoneMarker.enter(this.zone);
     }
     getCardFromSlug(slug: string, globalId?: number) : T|undefined {
         const res = this.getCard((card) =>
@@ -1647,13 +1667,18 @@ class Hand {
     constructor(owner?: object) {
         this._hand = ZoneArray.create(makeZone("hand", owner));
     }
-    /** These cards are now this hand's (e.g. hands passed around): each one changed zones. */
+    /** These cards are now this hand's, in place of its own (e.g. hands passed around): each one changed zones. */
     setCards(cards: readonly LootCard[]): void {
+        this._hand.splice(0);
         this._hand = ZoneArray.create(this._hand.zone, cards);
+    }
+    /** Takes every card out of this hand (e.g. hands passed around), in order. */
+    takeAll(): LootCard[] {
+        return this._hand.splice(0);
     }
     /** Whose hand it is now: its cards changed zones. */
     setOwner(owner: object): void {
-        this._hand = ZoneArray.create(makeZone("hand", owner), this._hand);
+        this._hand = ZoneArray.create(makeZone("hand", owner), this._hand.splice(0));
     }
     get length(): number {
         return this._hand.length;

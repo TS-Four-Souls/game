@@ -812,7 +812,6 @@ describe("Unboxing Treasure ", () => {
             // Refill the shop from the known top of the treasure deck: a random shop item with an enters-play trigger would leave it on the stack.
             game.shop.flush();
             const slugs = game.shop.cardsOnTop.map(card => card?.slug!);
-            game.cardHandler.addInPlay(player1, item);
             await game.activateItem(player1, item, [], 0);
             expect(player1.inPlay.length).toBe(1);
 

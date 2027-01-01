@@ -21,6 +21,7 @@ import {
     type Extra, type RoundTripCounts,
 } from "./regressions/fuzzChecks";
 import { allZones } from "./regressions/zones";
+import { zoneConflicts } from "@/models/zones";
 import { randomSelect, randomSelectMultiple, setupTestGame } from "./testHelpers";
 
 /**
@@ -248,6 +249,8 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     const counts: RoundTripCounts = { done: 0, inconclusive: 0 };
     let step = 0;
     let lastAction = "";
+    // A card put into a zone while still in another (see ZoneMarker.enter) as the game was set up.
+    for (const c of zoneConflicts.splice(0)) problems.push(`${c} | before the game`);
     await isolated(game, logged, async () => {
         const initialCards = new Set(allZones(game).map(([, c]) => c));
         const bots = game.players.map(p => new Bot(game, p));
@@ -349,6 +352,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
             for (const p of [...await roundTripChecks(game, counts), ...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`)]) report(p);
         }
     });
+    for (const c of zoneConflicts.splice(0)) problems.push(`${c} | step ${step} (after the last check)`);
     const used = allZones(game).filter(([zone, c]) => isCustom(c) && !zone.startsWith("deck:")).length;
     return { problems, steps: step, round: game.turnHandler.round, used, total: customCards.size, won: game.won, trace };
 }
@@ -513,5 +517,6 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40,
             if (errors.length > 0) { problems.push(...errors.map(e => `step ${step}: LOGGED ERROR ${e} | last=${lastAction}`)); break; }
         }
     });
+    for (const c of zoneConflicts.splice(0)) problems.push(`${c} | a replay`);
     return problems;
 }

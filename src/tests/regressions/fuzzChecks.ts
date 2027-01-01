@@ -7,6 +7,7 @@ import { GameEventEmitter } from "@/models/eventEmmitter";
 import { DiceRoll } from "@/models/stackElement";
 import * as helper from "@/utils/gameRequestHelpers";
 import { allZones, duplicates, zoneMarkerProblems } from "./zones";
+import { zoneConflicts } from "@/models/zones";
 
 /**
  * The random-play fuzzes' checks and extra requests (invariant_fuzz.test.ts, customSetBotGames.test.ts): what must hold
@@ -132,6 +133,7 @@ export function alwaysChecks(game: Game): string[] {
         if (typeof n === "number" && n < 0) out.push(`NEGATIVE counters ${c.slug} in ${zone}: ${n}`);
     }
     out.push(...zoneMarkerProblems(game));
+    out.push(...zoneConflicts.splice(0)); // a card put into a zone while still in another (see ZoneMarker.enter)
     return out;
 }
 

@@ -156,11 +156,11 @@ describe("Bonus Soul effects", () => {
         game.cardHandler.addInPlay(player1, guppyItem2);
         expect(player1.totalSouls).toBe(initSoul + 1);
 
-        // only one player gets the soul bonus
+        // only one player gets the soul bonus: given both items, the other player doesn't
         const player2souls = player2.totalSouls;
-        game.cardHandler.addInPlay(player2, guppyItem1);
+        game.cardHandler.give(player1, player2, guppyItem1);
         expect(player2.totalSouls).toBe(player2souls);
-        game.cardHandler.addInPlay(player2, guppyItem2);
+        game.cardHandler.give(player1, player2, guppyItem2);
         expect(player2.totalSouls).toBe(player2souls);
 
     });

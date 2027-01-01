@@ -31,6 +31,11 @@ import { Slots } from "./slots";
 export class Encounters extends Slots<MonsterCard> {
     /** @private Array of active Monster entities (one per slot, undefined if event or empty) */
     _monstersInPlay: (Monster | undefined)[];
+    /**
+     * Slots whose card left as its monster died, to be a new monster in another slot (Ballos): left empty, not refilled
+     * till that death finishes (takeKilled).
+     */
+    private readonly _leftByDying = new Set<number>();
 
     /** @private Reference to the game instance */
     _game: Game; // Game type
@@ -72,7 +77,7 @@ export class Encounters extends Slots<MonsterCard> {
         eventsBottom ||= this._game.isSettingUp;
         for (let i = 0; i < this._slots.length; i++) {
             // An indomitable card goes to a new slot instead, so keep drawing until this slot is filled.
-            while (this._slots[i]!.length == 0) {
+            while (this._slots[i]!.length == 0 && !this._leftByDying.has(i)) {
                 let card = this._deck.draw();
                 if (eventsBottom) {
                     for (let i = 0; i < this._deck.length; i++) {
@@ -177,6 +182,24 @@ export class Encounters extends Slots<MonsterCard> {
     }
 
     /**
+     * Takes a card off the top of its slot without revealing the covered card nor refilling the slot yet: see
+     * revealOrRefillTaken. undefined if the card isn't on top of a slot.
+     */
+    private takeTopUntilResolved(card: MonsterCard): TakenTop | undefined {
+        const index = this._slots.findIndex(slot => slot[slot.length - 1] === card);
+        if (index < 0) return undefined;
+        this.takeTop(index);
+        const slot = this._slots[index]!;
+        return { index, slot, top: slot[slot.length - 1] };
+    }
+
+    /** The slot a card was taken off (takeTopUntilResolved) is revealed or refilled, unless that happened meanwhile. */
+    private revealOrRefillTaken(taken: TakenTop): void {
+        const slot = this._slots[taken.index];
+        if (slot === taken.slot && slot[slot.length - 1] === taken.top) this.revealOrRefill(taken.index);
+    }
+
+    /**
      * Updates a slot whose top card just left: reveals the covered card, or refills the slot if it is empty.
      */
     private revealOrRefill(index: number): void {
@@ -262,15 +285,21 @@ export class Encounters extends Slots<MonsterCard> {
                 if (!(data.issuer instanceof Player))
                     throw new GameError("Event encounter effect issuer is not a player",
                         toSerializedTranslation("error.eventEncounterIssuerNotPlayer"));
+                // The slot a curse left as it was given (see below).
+                let taken: TakenTop | undefined;
                 if (event.isCurse) {
                     const selection = await data.selectAndRecord(this._game, this._game.currentPlayer, 1, 1, this._game.players, toSerializedTranslation("pending.playerToReceiveEvent", { card: event.nameKey }), data.serializedCardAndBox, true, true);
                     const owner = selection.selected[0];
                     if (!owner) return false;
+                    // It leaves its slot as it becomes the player's curse (a card is in one place only); the slot is
+                    // revealed or refilled once the event resolved, as for any event.
+                    taken = this.takeTopUntilResolved(event);
                     await this._game.cardHandler.addCurse(owner, event);
                 } else {
                     await event.onPlay(data.issuer, data.targets);
                 }
                 await this._game.executeWhenStackSubset(stackIds, () => {
+                    if (taken !== undefined) this.revealOrRefillTaken(taken);
                     if (event.tags.eventEncounter !== encounter) return; // revealed again meanwhile: a new encounter
                     // Still in its slot: not already moved (e.g. cancelled meanwhile by Dead Weight, which discards it).
                     if (event.afterEffect !== "handled" && this.removeFromSlot(event) && event.afterEffect === "discard")
@@ -399,7 +428,18 @@ export class Encounters extends Slots<MonsterCard> {
             throw new GameError("No selection made for searchForBloatEffect.",
                 toSerializedTranslation("error.behaviorError", { error: "No selection made for searchForBloatEffect." }));
         const index = this.flushableIndexOf(selection as MonsterCard);
-        if (card) this._deck.addTopPosition(card); // only now: it stays where it is while the slot is chosen
+        if (card) {
+            // Only now: it stays where it is while the slot is chosen. Its old slot (its dead copy's, Ballos) is revealed
+            // or refilled as its death finishes (takeKilled).
+            const oldIndex = this._slots.findIndex(slot => slot.includes(card));
+            if (oldIndex >= 0) {
+                const old = this._slots[oldIndex]!;
+                old.splice(old.indexOf(card), 1);
+                const dying = this._monstersInPlay[oldIndex];
+                if (dying?.card === card && dying.isDead) this._leftByDying.add(oldIndex);
+            }
+            this._deck.addTopPosition(card);
+        }
         return this.drawAndGetSlot(index);
     }
 
@@ -417,10 +457,11 @@ export class Encounters extends Slots<MonsterCard> {
             this.placeInSlot(index, monsterCard);
             return;
         }
-        const previousCard = this._slots[index]![0]!;
+        // The slot's cards leave it first (a card is in one place only): they go under the deck.
+        const previous = this._slots[index]!.splice(0);
         this._slots[index] = this.newSlot(index, [monsterCard]);
         this.createMonsterAtSlot(index);
-        this._deck.addBottomPosition(previousCard);
+        for (const card of previous) if (card !== monsterCard) this._deck.addBottomPosition(card);
     }
 
     /**
@@ -453,6 +494,12 @@ export class Encounters extends Slots<MonsterCard> {
         const index = this._slots[slotIndex]?.indexOf(monster.card) ?? -1;
         if (index >= 0 && index === this._slots[slotIndex]!.length - 1) {
             this.takeTop(slotIndex);
+            return slotIndex;
+        }
+        // Its card left its slot as it died, to be a new monster in another slot (Ballos): its slot, still waiting for
+        // the end of its death, is revealed or refilled now.
+        if (slotIndex >= 0 && index < 0 && monster.card.entity !== monster && monster.card.entity instanceof Monster) {
+            this._leftByDying.delete(slotIndex);
             return slotIndex;
         }
         if (monster.card.entity === monster) // else it is back in play as a new monster (e.g. Ragling drawn again): it stays
@@ -525,3 +572,5 @@ export class Encounters extends Slots<MonsterCard> {
     }
 }
 
+/** A slot whose top card was taken off, with what was left on it (see takeTopUntilResolved). */
+interface TakenTop { index: number; slot: readonly MonsterCard[]; top: MonsterCard | undefined }

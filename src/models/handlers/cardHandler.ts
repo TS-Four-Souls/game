@@ -37,7 +37,7 @@ import { type CounterType, type PendingSelectionReason, type SerializedTranslati
 import { toSerializedTranslation } from "@/utils/translation";
 import { bSoulEffectParser } from "../effects/bonusSoulEffects";
 import { TargetBuilder } from "../targetBuilder";
-import { makeZone, ZoneArray } from "../zones";
+import { makeZone, NOWHERE, ZoneArray } from "../zones";
 import { CardType, MonsterCardSubtype, type GenericCardType, type MonsterCardType, type TreasureCardType } from "@/types/cardTypes";
 
 /**
@@ -395,9 +395,58 @@ export class CardHandler {
         return;
       }
     }
-    this.game.obtainCard(card.slug, card.globalId, card.type); // make sure the card is removed from other places.
+    if (card.isIn("discard")) return; // already there: it stays where it is in the discard
+    // A player's character never leaves play (it isn't destroyed either: destroyAndGetDestroyed).
+    if (card.isIn("character")) return;
+    this.takeFromZone(card);
+    // The discard of what it is once out of its zone: a copy of another card (becomesCopyOf) ends as it leaves play.
     const deck: Deck<Card> = this.decks[card.type];
     deck.addDiscardTop(card);
+  }
+
+  /**
+   * Takes a card out of the zone it is in (see Card.zone), as the game does: leaving play, a hand, souls, curses or a slot
+   * has its effects (its abilities end, the slot is refilled...). The first step of moving a card: it is then in no zone
+   * until it is put somewhere. A player's character stays (a player always has one), and so does a card in no zone.
+   * @returns whether the card left a zone.
+   */
+  takeFromZone(card: Card): boolean {
+    const zone = card.zone;
+    switch (zone.kind) {
+      case "hand":
+        this.removeCardFromHand(zone.holder as Player, card as LootCard);
+        break;
+      case "inplay":
+        this.removeInPlay(zone.holder as Player, card as ItemCard);
+        break;
+      case "soul":
+        this.removeSoul(zone.holder as Player, card);
+        break;
+      case "curse":
+        this.removeCurse(zone.holder as Player, card as MonsterCard);
+        break;
+      case "slot":
+        (zone.holder as { removeCard(card: Card): boolean }).removeCard(card);
+        break;
+      case "deck": {
+        // Drawn from where it is: an empty deck gets its discard shuffled in, as when drawing.
+        const deck = zone.holder as Deck<Card>;
+        deck.getCard(c => c === card);
+        break;
+      }
+      case "discard":
+        (zone.holder as Deck<Card>).getFromDiscard(card);
+        break;
+      case "outside":
+        this.obtainCardFromOutsideGame(card.slug, card.globalId);
+        break;
+      case "bsoul":
+        card.zoneMarker.leave(zone);
+        break;
+      default:
+        return false;
+    }
+    return card.zone === NOWHERE;
   }
 
 

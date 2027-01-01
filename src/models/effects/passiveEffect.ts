@@ -1559,7 +1559,7 @@ function discardCurseWhenOwnerDies(game: Game, data: EffectData, owner: Player):
         const effect = (): boolean => {
             if (!owner.curses.includes(curse)) return false; // already gone
             game.cardHandler.discard(curse); // first: "if this would be put into discard, instead..." (Curse Of The Soulless) still applies
-            game.cardHandler.removeCurse(owner, curse);
+            if (owner.curses.includes(curse)) game.cardHandler.removeCurse(owner, curse); // not discarded (discard takes it out of its curses)
             return true;
         };
         addPassiveEffectToStack(game, effect, new EffectData(curse, () => owner, [], data.visualEffectBox), "Curse: when you die, put this into discard.");
@@ -3606,9 +3606,10 @@ export function becomeSoulInsteadOfDestructionEffect(game: Game): SyncEffectFunc
                 game.cardHandler.addSoul(data.issuer, self);
                 return;
             }
+            // It leaves play first (a card is in one place only), then is the player's soul.
+            game.cardHandler.takeFromZone(self);
             self.soul = 1;
             game.cardHandler.addSoul(data.issuer, self);
-            game.cardHandler.removeInPlay(data.issuer, self);
         });
         // Store cleanup function on the card for when it's removed/destroyed
         data.it.cleaners.push(() => {

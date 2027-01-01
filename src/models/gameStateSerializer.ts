@@ -359,10 +359,11 @@ export class GameStateSerializer {
         capabilities: {
           targetableDeck: this.game.actions.canDeclareAttackOnEntity(player, "topDeck", false),
         },
-        inPlay: this.game.encounters._slots.filter(s => s.length > 0).map((m, index) => (
-          { card: m[m.length - 1]!, 
-            monster: this.game.encounters.monsterIn(index), 
-            covered: this.game.encounters._slots[index]!.slice(0, -1).map(c => c.jsonAPI) })).map((m) => ({
+        // Each slot's own monster and covered cards: an empty slot (its card left as its monster died, Ballos) isn't shown.
+        inPlay: this.game.encounters._slots.map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.length > 0).map(({ slot, index }) => (
+          { card: slot[slot.length - 1]!,
+            monster: this.game.encounters.monsterIn(index),
+            covered: slot.slice(0, -1).map(c => c.jsonAPI) })).map((m) => ({
 
           top: {
             ... (m.card.jsonAPI),

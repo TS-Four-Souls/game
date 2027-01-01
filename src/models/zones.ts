@@ -2,6 +2,9 @@
  * Where a card is. Each card knows its zone (Card.zone), set by the container that holds it as the card enters or
  * leaves it, so finding where a card is (its owner, whether it is in play) needs no search.
  *
+ * A card is in one zone only. Its container (an array of cards, a deck) holds the zone (holdZone): a card put into a zone
+ * while still in another is taken out of that one first (see ZoneMarker.enter).
+ *
  * A card that changes zones is a new object (rules): Card.zoneVersion goes up each time, and an ability compares it
  * with the version it saw as it was activated or triggered (EffectData.itMoved). Passing from a player's play area,
  * souls or curses to another's is a change of control only: the version stays.
@@ -37,6 +40,46 @@ export function makeZone(kind: ZoneKind, holder?: object, index?: number): Zone 
 /** Passing between two zones of these kinds is a change of control: the card is the same object. */
 const CONTROL_KINDS: ReadonlySet<ZoneKind> = new Set(["inplay", "soul", "curse"]);
 
+/**
+ * Zones a card leaves with no effect of its own (drawn from a deck, taken from a discard or from outside the game, a bonus
+ * soul gained): put elsewhere, it is simply taken out of them.
+ */
+const PASSIVE_KINDS: ReadonlySet<ZoneKind> = new Set(["deck", "discard", "outside", "bsoul"]);
+
+/** Takes a card out of the container holding a zone, with no other game effect. */
+type Take = (card: Zoned) => void;
+const takers = new WeakMap<Zone, Take>();
+
+/** The container holding zone takes a card out of it with take (see ZoneMarker.enter). Its latest container holds it. */
+export function holdZone(zone: Zone, take: Take): void {
+    takers.set(zone, take);
+}
+
+/**
+ * A card put into a zone while still in one the game must take it out of (leaving a hand, play, souls, curses, a slot or
+ * a character has effects): it is taken out of it all the same, with no effect, which the game didn't mean. Recorded here
+ * in tests (the suite and the fuzz fail on it), logged otherwise.
+ */
+export const zoneConflicts: string[] = [];
+
+/** A zone's kind, with whose it is (a player's id, a deck's type) and its slot. */
+function zoneName(zone: Zone): string {
+    const holder = zone.holder as { id?: unknown; _type?: unknown } | undefined;
+    const whose = holder?.id ?? holder?._type;
+    return `${zone.kind}${whose !== undefined ? ` ${String(whose)}` : ""}${zone.index !== undefined ? `[${zone.index}]` : ""}`;
+}
+
+function reportConflict(card: Zoned | undefined, from: Zone, to: Zone): void {
+    const named = card as { slug?: string; globalId?: number } | undefined;
+    const frames = (new Error().stack ?? "").split("\n").slice(1)
+        .filter(l => l.includes("/src/") && !l.includes("/models/zones.ts"))
+        .slice(0, 6)
+        .map(l => l.trim().replace(/^at (async )?/, "").replace(/\(?[^\s(]*\/src\//, "").replace(/\)$/, ""));
+    const message = `ZONE CONFLICT ${named?.slug ?? "a card"}#${named?.globalId ?? "?"} put into ${zoneName(to)} while still in ${zoneName(from)}: ${frames.join(" < ")}`;
+    if (process.env.NODE_ENV === "test") zoneConflicts.push(message);
+    else console.error(message);
+}
+
 /** What a card keeps of its zone (see Card). */
 export class ZoneMarker {
     zone: Zone = NOWHERE;
@@ -46,8 +89,12 @@ export class ZoneMarker {
     private _left: Zone | undefined;
     private _versionBeforeLeaving = 0;
 
+    /** card: the card this marker is of, which its container takes out (see holdZone). */
+    constructor(private readonly card?: Zoned) {}
+
     enter(zone: Zone): void {
         if (this.zone === zone) return;
+        if (this.zone !== NOWHERE) this.takeOut(zone);
         const from = this.zone !== NOWHERE ? this.zone : this._left;
         const changeOfControl = from !== undefined && from.kind === zone.kind && CONTROL_KINDS.has(zone.kind);
         if (!changeOfControl) this.version++;
@@ -58,7 +105,7 @@ export class ZoneMarker {
         if (!changeOfControl) this.onMoved?.(zone);
     }
 
-    /** Leaves zone, if the card is still there (put elsewhere first, it stays where it was put). */
+    /** Leaves zone, if the card is still there (put elsewhere first, it is no longer there: see enter). */
     leave(zone: Zone): void {
         if (this.zone !== zone) return;
         this._left = zone;
@@ -66,9 +113,18 @@ export class ZoneMarker {
         this.zone = NOWHERE;
         this.version++;
     }
+
+    /** Put into to while still in its zone: it is taken out of that one first (a card is in one zone only). */
+    private takeOut(to: Zone): void {
+        const from = this.zone;
+        if (!PASSIVE_KINDS.has(from.kind)) reportConflict(this.card, from, to);
+        if (this.card !== undefined) takers.get(from)?.(this.card);
+        // Its container doesn't hold it after all, or takes no card out (a character: a player always has one).
+        if (this.zone === from) this.leave(from);
+    }
 }
 
-interface Zoned { readonly zoneMarker: ZoneMarker }
+export interface Zoned { readonly zoneMarker: ZoneMarker }
 
 /**
  * An array of cards that marks the cards it holds (see Zone): push, unshift, splice, pop and shift. Other methods
@@ -82,17 +138,23 @@ export class ZoneArray<T extends Zoned> extends Array<T> {
     static create<T extends Zoned>(zone: Zone, cards: readonly T[] = []): ZoneArray<T> {
         const array = new ZoneArray<T>();
         Object.defineProperty(array, "zone", { value: zone, enumerable: false });
+        holdZone(zone, card => {
+            const index = array.indexOf(card as T);
+            if (index >= 0) array.splice(index, 1);
+        });
         array.push(...cards);
         return array;
     }
 
     override push(...cards: T[]): number {
+        this.dropHeld(cards);
         const length = super.push(...cards);
         for (const c of cards) c.zoneMarker?.enter(this.zone);
         return length;
     }
 
     override unshift(...cards: T[]): number {
+        this.dropHeld(cards);
         const length = super.unshift(...cards);
         for (const c of cards) c.zoneMarker?.enter(this.zone);
         return length;
@@ -115,6 +177,16 @@ export class ZoneArray<T extends Zoned> extends Array<T> {
         for (const c of removed) if (!cards.includes(c)) c.zoneMarker?.leave(this.zone);
         for (const c of cards) if (!removed.includes(c)) c.zoneMarker?.enter(this.zone);
         return removed;
+    }
+
+    /** Cards put in while already here (a mistake): each is here once, where it is put now. */
+    private dropHeld(cards: readonly T[]): void {
+        for (const c of cards) {
+            const index = c.zoneMarker?.zone === this.zone ? this.indexOf(c) : -1;
+            if (index < 0) continue;
+            reportConflict(c, this.zone, this.zone);
+            super.splice(index, 1);
+        }
     }
 
     /** Moves the card at from to to: it stays in this zone. */

@@ -918,6 +918,13 @@ last commit of `custom` (`~/fos-snap/fuzz`, refreshed before each night: work in
 goes over 400 effects (`MAX_STACK`: most often a loop in a design, each step slower than the last) is stopped and listed
 apart, "BIG STACK" with the cards on top, to look at by hand.
 
+**A card is in one zone** (`src/models/zones.ts`): each container (an array of cards, a deck) holds its zone (`holdZone`),
+and a card put into a zone while still in another is taken out of that one first. Leaving a deck, a discard, outside the
+game or the bonus souls has no effect of its own: that is a plain move. Leaving a hand, play, souls, curses, a slot or a
+character has effects the game must run (`cardHandler.takeFromZone`, which `discard` uses): the card is taken out all the
+same, and the mistake is a "ZONE CONFLICT" with its stack (a fuzz problem; a failing test, `setupEnv.ts`; a server log).
+A duplicate is found as it is made, not steps later.
+
 Done since: "up to X" targets followed by ", then" or "and" (§4.1, `END_OF_CHOICE`); a character in the card maker
 refuses what moves "this" (`validateCard`'s `character`, `customIssues.abilities.characterStays`); the unused custom
 keys removed from en.json.

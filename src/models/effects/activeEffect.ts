@@ -2660,7 +2660,8 @@ export function becomesCopyOfEternalItemLosesEternalEffect(game: Game): SyncEffe
 export function passHandsLeftEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
         // Only the loot cards move: free plays and the cards played this turn stay with each player.
-        const cards = game.players.map(p => [...p.hand._hand]);
+        // Every hand is taken first: a card is in one hand at a time.
+        const cards = game.players.map(p => p.hand.takeAll());
         game.players.forEach((p, i) => {
             const previous = game.players[(i - 1 + game.players.length) % game.players.length]!;
             p.hand.setCards(cards[game.players.indexOf(previous)]!);

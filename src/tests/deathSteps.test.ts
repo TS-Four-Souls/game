@@ -230,7 +230,7 @@ describe("A dying monster, still in its slot till its death finishes", () => {
         await game.encounters.selectValidIndexAndDraw(game, player1, new EffectData(ballos, () => player1, []), false, [ballos], ballos);
 
         await active.putTopMonsterInAnotherSlotEffect(game)(new EffectData(fatty, () => player1, []));
-        expect(game.encounters.slots[0]).toEqual([ballos]); // the dying one isn't covered
+        expect(game.encounters.slots[0]).toEqual([]); // its card left it (in one slot only): it waits, empty and not covered, for the death to finish
         expect(game.encounters.slots[1]!.length).toBe(3);
     });
 
@@ -248,7 +248,7 @@ describe("A dying monster, still in its slot till its death finishes", () => {
 
         const butt = game.obtainCard("rwz-greed_butt") as LootCard;
         const monster = game.cardHandler.ambush(ballos, butt);
-        expect(game.encounters.slots[0]).toEqual([ballos]); // the dying one isn't covered
+        expect(game.encounters.slots[0]).toEqual([]); // its card left it (in one slot only): it waits, empty and not covered, for the death to finish
         expect(game.encounters.slots[1]!.at(-2)).toBe(ballos);
         expect(monster).toBe(game.monsters[1]);
 
