@@ -479,11 +479,16 @@ export class ActionHandler {
         player.hand.removeFreeCard(card, true);
       else if(index !== "topLootCard" )
         this.game.cardHandler.removeCardFromHand(player, card, true);
+      else
+        player.hand.notePlayed(card); // the turn's plays count it ("players can't play more than one loot card each turn")
       const playedCard: LootCard = card;
       // A cost refused all the same (it was checked above) gives the card back: taken, it would be in no zone at all.
       const putBack = (error: unknown): never => {
         if (error instanceof GameError) {
-          if (index === "topLootCard") this.game.decks.loot.addTopPosition(card);
+          if (index === "topLootCard") {
+            player.hand.forgetPlayed(card);
+            this.game.decks.loot.addTopPosition(card);
+          }
           else player.hand.unplay(card, from);
         }
         throw error;

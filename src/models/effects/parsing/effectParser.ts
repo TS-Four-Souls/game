@@ -1531,6 +1531,7 @@ function parseStandardSyncEffect(s: string, game: Game, nr: NumberRobustString, 
                     false, // any player: others can change it too
                 ));
         case "this gains x [atk]":
+            return logic.noTargetSyncEffect(passive.permanentStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], nr.nextNumber(), game, true));
         case "x [atk]":
             return logic.noTargetSyncEffect(passive.permanentStatModifierEffect([game.entityHandler.addAttack.bind(game.entityHandler)], nr.nextNumber(), game));
         case "play with the top card of the loot deck revealed till end of turn. you may play the top card of the loot deck till end of turn":

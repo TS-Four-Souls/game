@@ -835,16 +835,27 @@ export function lvlXaddListenerEffect(
 
         const activate = (): void => {
             if (active) return;
-            const before = data.it.cleaners.length;
+            const before = new Set(data.it.cleaners);
             for (const func of functions)
                 func(data);
-            levelCleaners = data.it.cleaners.splice(before);
+            // Left on the card where they are (cleanup() runs them as it leaves play; copy restore points are addressed by
+            // index): a "while …" ability among them, not finding its own there, took itself for undone and set up twice.
+            levelCleaners = data.it.cleaners.filter(c => !before.has(c));
             active = true;
         };
 
         const deactivate = (): void => {
             if (!active) return;
-            for (const cleaner of levelCleaners.toReversed())
+            // Taken out in place, as whileConditionEffect's turnOff does: only those still on the card (cleanup() ran the others).
+            const list = data.it.cleaners;
+            const left: (() => void)[] = [];
+            for (const cleaner of levelCleaners) {
+                const i = list.indexOf(cleaner);
+                if (i < 0) continue;
+                list[i] = () => {};
+                left.push(cleaner);
+            }
+            for (const cleaner of left.toReversed())
                 cleaner();
             levelCleaners = [];
             active = false;
@@ -870,16 +881,22 @@ export function lvlXaddListenerEffect(
 }
 
 // REPLACEMENT EFFECT: Continuous stat modification - does not use the stack.
+/** @param ofThis "this gains …": on a monster card, that monster (see below), else who issued it. */
 export function permanentStatModifierEffect(
     adders: ((player: Player, value: number, source: Card) => void)[],
     amount: number,
-    game: Game
+    game: Game,
+    ofThis: boolean = false
 ): SyncEffectFunction {
     return (data: EffectData) => {
         if (amount < 0)
             throw GameError.behavior("permanentStatModifierEffect amount must be non-negative.");
-        // Apply the stat modification
-        const target = chosenEntityOrIssuer(data);
+        // A monster's "this" is that monster, whoever issued it ("At the end of each turn, this gains +1 [atk]": the active
+        // player). None once its card isn't a monster in play (it died, another monster covered it before this resolved):
+        // nothing gains it, and no cleaner is left on a card whose abilities are off.
+        const thisMonster = ofThis && data.it instanceof MonsterCard ? game.monsters.find(m => m.card === data.it) ?? null : undefined;
+        if (thisMonster === null) return false;
+        const target = thisMonster ?? chosenEntityOrIssuer(data);
         // A monster that left its slot before this resolved ("Each time this kills a player, … This gains +1 [atk]", on the
         // stack as it is put into discard): it gains nothing, as its cleaners already ran and none would undo the gain.
         // By its card: put in the monster deck meanwhile ("When this dies, repeat 3 times: This gains +3 [atk]. … put this
@@ -2181,10 +2198,12 @@ export function whileConditionEffect(holds: (data: EffectData) => boolean, effec
             }
         };
         game.stateCheckers.add(check);
-        // Pushed before what the ability sets up: cleanup() runs it once that is undone.
+        // Pushed before what the ability sets up: cleanup() runs it once that is undone. Run on its own (an LV ability whose
+        // level dropped, set up before this turned on), it undoes that too; as all the card's abilities are taken off
+        // (cleanup(), a change of control), turnOff finds none of it on the card: it ran already.
         card.cleaners.push(() => {
             game.stateCheckers.delete(check);
-            mine = null;
+            turnOff();
         });
         check();
         return true;
@@ -2679,6 +2698,9 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
         for (const item of goldenItems) {
             goldenCopies.push(game.cardHandler.gainAbilities(issuer, data.it, item, false, saved?.get(item)));
         }
+        // Those gained later (an item given a gold counter meanwhile...) are undone after the cleaner below, not before
+        // it: what undoes only what this set up (a "while …" that stops holding, a level lost) wouldn't reach them.
+        const gainedFirst = new Set(goldenCopies);
         let offCounterChange: (() => void) | null = null;
 
         offCounterChange = game.emitter.on("on:counter:modified", ({ eventIssuer, receiver, counterName, previousValue, newValue }) => {
@@ -2727,6 +2749,9 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
             offCopyChanged = null;
             offEnterPlay?.();
             offEnterPlay = null;
+            // As the card's abilities are all taken off (cleanup(), a change of control), these ran already: nothing to do.
+            for (const copied of goldenCopies)
+                if (!gainedFirst.has(copied)) game.cardHandler.removeGainedAbilities(copied);
             // Some copies may be torn down already (their cleaners may run before this one): their counters stay readable.
             const counters = new Map<ItemCard, Map<CounterType, number>>();
             for (const copied of goldenCopies)

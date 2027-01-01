@@ -1708,10 +1708,20 @@ class Hand {
      * hand at that position or as a free card, and not played this turn.
      */
     unplay(card: LootCard, from: { position: number } | { free: FreeLootCard }): void {
-        const played = this._cardPlayedThisTurn.lastIndexOf(card);
-        if (played >= 0) this._cardPlayedThisTurn.splice(played, 1);
+        this.forgetPlayed(card);
         if ("free" in from) this._freeCards.push(from.free);
         else this._hand.splice(Math.min(from.position, this._hand.length), 0, card);
+    }
+
+    /** A card played from elsewhere (the top of the loot deck): played this turn all the same. */
+    notePlayed(card: LootCard): void {
+        this._cardPlayedThisTurn.push(card);
+    }
+
+    /** A play refused once the card was taken: it wasn't played this turn. */
+    forgetPlayed(card: LootCard): void {
+        const played = this._cardPlayedThisTurn.lastIndexOf(card);
+        if (played >= 0) this._cardPlayedThisTurn.splice(played, 1);
     }
 
     newTurn(){
