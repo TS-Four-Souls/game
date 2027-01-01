@@ -229,7 +229,7 @@ describe("A flipped card with a \"choose one-\" ability (Polar Star / Booster V2
     });
 
     // The abilities must match the side shown: each active ability's text is one of the card's current effect texts.
-    const consistent = (card: { activeEffectList: { description: string }[]; effectOutcomes: string[] }) =>
+    const consistent = (card: { activeEffectList: readonly { description: string }[]; effectOutcomes: string[] }) =>
         card.activeEffectList.every(e => card.effectOutcomes.includes(e.description));
 
     it("flipping while a copy is active (a changed number till end of turn), then ending the copy, keeps the abilities on the right side", async () => {

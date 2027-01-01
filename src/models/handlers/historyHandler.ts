@@ -80,6 +80,30 @@ export type UserRequest =
   | { type: "LeaveRoom" }
   | { type: "LoadGame"; payload: Requests.LoadGame };
 
+/** Requests that are not game actions (see isGameAction). */
+const NOT_GAME_ACTIONS: ReadonlySet<string> = new Set([
+  "Join",
+  "Rejoin",
+  "SetGameParameter",
+  "Start",
+  "Reset",
+  "Rollback",
+  "InsertStackElementBefore",
+  "DebugListLoot",
+  "DebugListMonsterDeck",
+  "DebugListCardsICanRemove",
+  "DebugListTreasure",
+  "DebugListDices",
+  "debugListRooms",
+  "ReportBug",
+  "IsGameOngoing",
+  "CreateRoom",
+  "JoinRoom",
+  "Contact",
+  "LeaveRoom",
+  "LoadGame",
+]);
+
 /**
  *
  * @param request
@@ -87,28 +111,7 @@ export type UserRequest =
  */
 function isGameAction(entry: HistoricEntry): boolean {
   if (isPrivateData(entry) || isStackElementJson(entry)) return false;
-  return ![
-    "Join",
-    "Rejoin",
-    "SetGameParameter",
-    "Start",
-    "Reset",
-    "Rollback",
-    "InsertStackElementBefore",
-    "DebugListLoot",
-    "DebugListMonsterDeck",
-    "DebugListCardsICanRemove",
-    "DebugListTreasure",
-    "DebugListDices",
-    "debugListRooms",
-    "ReportBug",
-    "IsGameOngoing",
-    "CreateRoom",
-    "JoinRoom",
-    "Contact",
-    "LeaveRoom",
-    "LoadGame",
-  ].includes(entry.type);
+  return !NOT_GAME_ACTIONS.has(entry.type);
 }
 // Important historic information: purchase, DebugLoot, DebugListLoot, DebugListTreasure, DebugGainTreasure, GiveCoins, AttackMonster, EndTurn
 export type PrivateData =
@@ -149,13 +152,11 @@ const isPrivateData = (entry: HistoricEntry): entry is PrivateData => {
   );
 };
 
+const STACK_ELEMENT_TYPES: ReadonlySet<string> = new Set(["death", "damage", "effect", "LootCardEffect", "diceRoll", "lootStep", "endOfTurn", "diceWillRoll"]);
+
 export const isStackElementJson = (
   entry: HistoricEntry,
-): entry is StackElementJson => {
-  return ["death", "damage", "effect", "LootCardEffect", "diceRoll", "lootStep", "endOfTurn", "diceWillRoll"].includes(
-    entry.type,
-  );
-};
+): entry is StackElementJson => STACK_ELEMENT_TYPES.has(entry.type);
 
 export type HistoricEntry = UserRequest | StackElementJson | PrivateData;
 export class HistoricHandler {
@@ -221,9 +222,14 @@ export class HistoricHandler {
     return this._history[this._history.length - 1]!;
   }
 
+  /** The last 20 stack elements resolved or put on the stack (the state sent to each player shows them). */
   get history(): StackElementJson[] {
-    return this._history.filter(isStackElementJson).slice(-20);
-    // return this._history.filter((e) => !isPrivateData(e));
+    const last: StackElementJson[] = [];
+    for (let i = this._history.length - 1; i >= 0 && last.length < 20; i--) {
+      const entry = this._history[i]!;
+      if (isStackElementJson(entry)) last.push(entry);
+    }
+    return last.reverse();
   }
 
   /**

@@ -1045,7 +1045,8 @@ export class Game {
     // Serializing the state for clients prunes outdated attack requirements and ends a combat left without attacks.
     // Do it here, so a replay (which serializes nothing) changes the game at the same moments as the live game.
     for (const player of this._encounters !== undefined ? this.players : []) { // nothing to clean during setup
-      player.clearOutdatedAttackRequirements(this.attackableEntities);
+      // Only a requirement to attack can be outdated: without one, no list of what can be attacked to build.
+      if (player.mustAttackEntity.length > 0) player.clearOutdatedAttackRequirements(this.attackableEntities);
       this.entityHandler.endCombatIfInvalid(player);
     }
     this.checkState();

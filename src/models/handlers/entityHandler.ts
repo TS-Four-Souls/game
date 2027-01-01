@@ -744,10 +744,12 @@ export class EntityHandler {
     if(this.declaringAttack)
       return;
     // Out of play, it is out of the combat (the monster attacked put into discard mid-attack: "put each monster into discard").
-    const inPlay = new Set<Entity>(this.entities);
-    for (const entity of this._entitiesInCombat.filter(e => !inPlay.has(e))) {
-      if (entity.isEngagedInCombat) entity.combatEnded();
-      this.removeEntityInCombat(entity);
+    if (this._entitiesInCombat.length > 0) {
+      const inPlay = new Set<Entity>(this.entities);
+      for (const entity of this._entitiesInCombat.filter(e => !inPlay.has(e))) {
+        if (entity.isEngagedInCombat) entity.combatEnded();
+        this.removeEntityInCombat(entity);
+      }
     }
     if(player.isEngagedInCombat && player.clearOutdatedAttackRequirements(this.game.attackableEntities) && this.entitiesInCombat.length === 1)
       {

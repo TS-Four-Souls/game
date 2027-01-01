@@ -8,7 +8,11 @@ interface ListenerEntry {
 }
 
 export class GameEventEmitter {
-  private listeners: Map<TriggerEvent, ListenerEntry[]> = new Map();
+  /**
+   * Each event's listeners, in the order they are called. A list is never changed, only replaced (on, off, reorder): an
+   * emit calls the listeners there were as it started, whatever they subscribe or unsubscribe meanwhile.
+   */
+  private listeners: Map<TriggerEvent, readonly ListenerEntry[]> = new Map();
   private nextListenerId = 1;
   private currentEmittingEvent: TriggerEvent | null = null;
   private currentListenerId: number | null = null;
@@ -28,13 +32,10 @@ export class GameEventEmitter {
     event: T, 
     callback: (data: TriggerEventDataMap[T]) => void
   ): () => void {
-    if (!this.listeners.has(event)) {
-      this.listeners.set(event, []);
-    }
-    this.listeners.get(event)!.push({
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), {
       id: this.nextListenerId++,
       callback: callback as (data: any) => void,
-    });
+    }]);
     
     // Return unsubscribe function
     return () => this.off(event, callback);
@@ -50,7 +51,7 @@ export class GameEventEmitter {
     const entries = this.listeners.get(event);
     if (entries) {
       const idx = entries.findIndex((entry) => entry.callback === callback);
-      if (idx !== -1) entries.splice(idx, 1);
+      if (idx !== -1) this.listeners.set(event, entries.toSpliced(idx, 1));
     }
   }
 
@@ -119,14 +120,13 @@ export class GameEventEmitter {
   ): number {
     // console.log(`Event emitted: ${event}`
     //   , data.card ? `for ${data.card.name}` : '');
-    const cbs = this.listeners.get(event) || [];
-    // Create a shallow copy to avoid issues if callbacks modify listeners during iteration
-    const cbsCopy = cbs.slice();
+    const cbs = this.listeners.get(event);
+    if (cbs === undefined || cbs.length === 0) return 0;
     const previousEvent = this.currentEmittingEvent;
     const previousListenerId = this.currentListenerId;
     this.currentEmittingEvent = event;
     try {
-      for (const cb of cbsCopy) {
+      for (const cb of cbs) {
         this.currentListenerId = cb.id;
         cb.callback(data);
       }
@@ -134,6 +134,6 @@ export class GameEventEmitter {
       this.currentEmittingEvent = previousEvent;
       this.currentListenerId = previousListenerId;
     }
-    return cbsCopy.length;
+    return cbs.length;
   }
 }

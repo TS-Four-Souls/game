@@ -16,6 +16,10 @@ import { holdZone, makeZone, ZoneArray, ZoneMarker, type PlayerZoneKind, type Zo
 
 export type EffectRange = DescriptiveVisualEffectBox[];
 export type CardEffectsRanges = EffectRange[];
+/** An option of "choose one-" as chooseOneOptionBox compares it. */
+const normalizeOption = (s: string): string => s.toLowerCase().replaceAll("!", "").replaceAll("-", "").trim();
+/** chooseOneOptionBox: the texts of each ability's boxes, normalized once (a card's ranges are replaced, never changed). */
+const NORMALIZED_RANGES = new WeakMap<CardEffectsRanges, string[][]>();
 /** Its own abilities a card keeps while it is a copy (see Card._keptAbilities), with the cleaners their subscription added. */
 type KeptAbilities = { effectInterface: EffectInterface, subscribed: boolean, cleaners: Set<() => void> };
 
@@ -177,16 +181,20 @@ class Card {
      * card's "Gain 1¢." and an option "Gain 1¢.").
      */
     chooseOneOptionBox(option: string, options: readonly string[]): VisualEffectBox {
-        const normalize = (s: string): string => s.toLowerCase().replaceAll("!", "").replaceAll("-", "").trim();
-        const wanted = options.map(normalize);
-        const range = this._separatorIds.find(r => r.length === wanted.length && r.every((e, i) => normalize(e.description) === wanted[i]));
-        const box = range?.[wanted.indexOf(normalize(option))];
+        let normalized = NORMALIZED_RANGES.get(this._separatorIds);
+        if (normalized === undefined) {
+            normalized = this._separatorIds.map(r => r.map(e => normalizeOption(e.description)));
+            NORMALIZED_RANGES.set(this._separatorIds, normalized);
+        }
+        const wanted = options.map(normalizeOption);
+        const index = normalized.findIndex(r => r.length === wanted.length && r.every((text, i) => text === wanted[i]));
+        const box = index < 0 ? undefined : this._separatorIds[index]![wanted.indexOf(normalizeOption(option))];
         return box ? { startIndex: box.startIndex, endIndex: box.endIndex } : this.visualEffectBoxFromDescription(option);
     }
     get counters(): CounterHandler {
         return this._counterHandler;
     }
-    get activeEffectList(): ActiveEffectEntry[] {
+    get activeEffectList(): readonly ActiveEffectEntry[] {
         if(this instanceof LootCard && this.trinket && !this.canBeActivated)
             return [];
         if(this instanceof MonsterCard && this.isCurse)

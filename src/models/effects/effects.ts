@@ -363,6 +363,8 @@ export class EffectInterface {
     protected _issuer: Player | undefined;
     protected it: Card;
     protected _mapSepIdToActiveEffectId: Map<number, number | "tap"> = new Map(); // Maps separator IDs to paid effect indices
+    /** activeEffectList, built again after an ability is added or they are all taken off. */
+    private _activeEffectList: readonly ActiveEffectEntry[] | null = null;
     constructor(it: Card) {
         this.activeEffects = new ActiveEffectHandler();
         this.passiveEffects = new PassiveEffectHandler();
@@ -373,6 +375,7 @@ export class EffectInterface {
         this.activeEffects = new ActiveEffectHandler();
         this.passiveEffects = new PassiveEffectHandler();
         this._mapSepIdToActiveEffectId = new Map(); // the abilities attached again use the same text boxes
+        this._activeEffectList = null;
     }
 
     runEnterPlayAbilities(issuerProvider: () => Entity, it: Card): void {
@@ -397,6 +400,7 @@ export class EffectInterface {
                     this._mapSepIdToActiveEffectId.set(i, effect.type === "active" ? "tap" : this.activeEffects.nbPaidEffects);
                 }
             }
+            this._activeEffectList = null;
             this.activeEffects.addEffect(effect);
         }
     }
@@ -469,26 +473,22 @@ export class EffectInterface {
         return paid instanceof Promise ? paid.then(checkPayment) : checkPayment(paid);
     }
 
-    get activeEffectList(): ActiveEffectEntry[] {
-        // const effects: ActiveEffectEntry[] = [];
-        // if (this.activeEffects.hasTapEffect())
-        //     effects.push({visualEffectBox: {startIndex: 0, endIndex: 0}, index: "tap" as const, description: this.activeEffects.getActiveEffect().description });
-        // for (const [index, effect] of this.activeEffects.effectNames.entries())
-        //     effects.push({ visualEffectBox: { startIndex: 0, endIndex: 0 }, index: index, description: effect });
-        // return effects;
+    /**
+     * The abilities a player can activate: one entry per text box of the ↷ ability and of each $ ability. Built once until
+     * the abilities change (the state sent to each player reads it for every item, at every update): not to be changed.
+     */
+    get activeEffectList(): readonly ActiveEffectEntry[] {
+        if (this._activeEffectList !== null) return this._activeEffectList;
         const effects: ActiveEffectEntry[] = [];
-        if (this.activeEffects.hasTapEffect())
-            for( const boxId of this.activeEffects.getActiveEffect().range)
-        {
-            // const boxId = this.activeEffects.getActiveEffect().range[0]!;
-            effects.push({ visualEffectBox: { startIndex: boxId.startIndex, endIndex: boxId.endIndex }, index: "tap" as const, description: this.activeEffects.getActiveEffect().description });
+        if (this.activeEffects.hasTapEffect()) {
+            const tap = this.activeEffects.getActiveEffect();
+            for (const box of tap.range)
+                effects.push({ visualEffectBox: { startIndex: box.startIndex, endIndex: box.endIndex }, index: "tap" as const, description: tap.description });
         }
-        for (const [index, effect] of this.activeEffects.effectNames.entries())
-        {
-            for( const boxId of this.activeEffects.getPaidEffect(index).range)
-            // const boxId = this.activeEffects.getActiveEffect().range[0]!;
-                effects.push({ visualEffectBox: { startIndex: boxId.startIndex, endIndex: boxId.endIndex }, index: index, description: effect });
-        }
+        for (const [index, description] of this.activeEffects.effectNames.entries())
+            for (const box of this.activeEffects.getPaidEffect(index).range)
+                effects.push({ visualEffectBox: { startIndex: box.startIndex, endIndex: box.endIndex }, index, description });
+        this._activeEffectList = effects;
         return effects;
     }
 

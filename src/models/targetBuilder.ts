@@ -692,40 +692,17 @@ export class TargetBuilder {
     * It returns true if the payment can be made, or a string error message if it cannot.
     */
     static verifyPaiementCanBeMade(game: Game, player: Player, card: ItemCard, s: string): Capability {
-        s = s.trim().toLowerCase();
-        // A ↷ ability whose first line is a cost ("[Tap Effect] Remove 1 counter from this:\n…") pays it as a $ ability does.
-        if (s.startsWith("[tap effect]") && s.split("\n")[0]!.trim().endsWith(":"))
-            s = "[paid effect]" + s.substring("[tap effect]".length);
-        const coins = parseNumber(s, /^\[paid effect\] pay\s+(\d+)\u00A2:?/u);
-        if (coins !== null) {
-            if (!game.canLoseCoins(player, coins, false, "paiement")) {
-                return toSerializedTranslation("capability.notEnoughCoin");
-            }
-        }
-        const health = parseNumber(s, /^\[paid effect\] pay\s+(\d+)\s*\[hp\]/u);
-        if (health !== null) {
-            if (player.currentHealthPoints < health) {
-                return toSerializedTranslation("capability.notEnoughHealth");
-            }
-        }
-        let countersToRemove = parseNumber(s, /^\[paid effect\] remove (\d+) counters? from this\.?/u)
-            ?? parseNumber(s, /^\[(?:paid|tap) effect\] remove (\d+) or more counters from this:/u);
-        if (countersToRemove === null)
-            countersToRemove = /^\[paid effect\] remove a counter from this.?/.test(s) ? 1 : null;
-        if( countersToRemove !== null)
-            if (card.counters.value("normal") === 0 || card.counters.value("normal") < countersToRemove) {
-                return toSerializedTranslation("capability.notEnoughCounter");
-            }
-        let lootsToDiscard = parseNumber(s, /^\[paid effect\] discard (\d+) loot cards?\.?/u);
-        if(lootsToDiscard === null)
-            lootsToDiscard = /^\[paid effect\] discard a loot card\.?/.test(s) ? 1 : null;
-        if (lootsToDiscard !== null) {
-            // A loot card being played has left the hand when its cost is paid: the other cards pay it.
-            if (player.hand.cards.filter(c => c !== card).length < lootsToDiscard) {
-                return toSerializedTranslation("capability.notEnoughLoot");
-            }
-        }
-        if(s.startsWith("[paid effect] destroy this")) {
+        const cost = parseCost(s);
+        if (cost.coins !== null && !game.canLoseCoins(player, cost.coins, false, "paiement"))
+            return toSerializedTranslation("capability.notEnoughCoin");
+        if (cost.health !== null && player.currentHealthPoints < cost.health)
+            return toSerializedTranslation("capability.notEnoughHealth");
+        if (cost.counters !== null && (card.counters.value("normal") === 0 || card.counters.value("normal") < cost.counters))
+            return toSerializedTranslation("capability.notEnoughCounter");
+        // A loot card being played has left the hand when its cost is paid: the other cards pay it.
+        if (cost.loots !== null && player.hand.cards.filter(c => c !== card).length < cost.loots)
+            return toSerializedTranslation("capability.notEnoughLoot");
+        if (cost.destroyThis) {
             // "This" in an ability a card has from another card (Golden Trinket having Pageant Boy's) is the card that
             // has it: that card is destroyed, and it must still be in play (it may have left play in response).
             let holder: Card = card;
@@ -738,7 +715,7 @@ export class TargetBuilder {
             if (holder instanceof LootCard && !game.cardHandler.isInPlay(holder))
                 return toSerializedTranslation("capability.cannotActivate");
         }
-        if(s.startsWith("[paid effect] give another non-eternal item you control") && player.inPlay.filter(i => i !== card && !i.eternal).length === 0)
+        if (cost.giveItem && player.inPlay.filter(i => i !== card && !i.eternal).length === 0)
             return toSerializedTranslation("capability.noItemToGive");
         
         return true;
@@ -954,4 +931,48 @@ export class TargetBuilder {
 export function parseNumber(text: string, re: RegExp): number | null {
     const m = text.trim().match(re);
     return m ? Number(m[1]) : null;
+}
+
+/** What an ability's cost asks that can be checked before it is paid (TargetBuilder.verifyPaiementCanBeMade). */
+export interface CostRequirements {
+    coins: number | null;
+    health: number | null;
+    /** Counters removed from the card. */
+    counters: number | null;
+    /** Loot cards discarded. */
+    loots: number | null;
+    /** "Destroy this". */
+    destroyThis: boolean;
+    /** "Give another non-eternal item you control". */
+    giveItem: boolean;
+}
+
+const COSTS = new Map<string, CostRequirements>();
+
+/**
+ * Reads the cost at the start of an ability's text, once per text: the state sent to each player checks the cost of every
+ * ability they could use, at every update.
+ */
+export function parseCost(text: string): CostRequirements {
+    const cached = COSTS.get(text);
+    if (cached !== undefined) return cached;
+    let s = text.trim().toLowerCase();
+    // A ↷ ability whose first line is a cost ("[Tap Effect] Remove 1 counter from this:\n…") pays it as a $ ability does.
+    if (s.startsWith("[tap effect]") && s.split("\n")[0]!.trim().endsWith(":"))
+        s = "[paid effect]" + s.substring("[tap effect]".length);
+    const cost: CostRequirements = {
+        coins: parseNumber(s, /^\[paid effect\] pay\s+(\d+)\u00A2:?/u),
+        health: parseNumber(s, /^\[paid effect\] pay\s+(\d+)\s*\[hp\]/u),
+        counters: parseNumber(s, /^\[paid effect\] remove (\d+) counters? from this\.?/u)
+            ?? parseNumber(s, /^\[(?:paid|tap) effect\] remove (\d+) or more counters from this:/u)
+            ?? (/^\[paid effect\] remove a counter from this.?/.test(s) ? 1 : null),
+        loots: parseNumber(s, /^\[paid effect\] discard (\d+) loot cards?\.?/u)
+            ?? (/^\[paid effect\] discard a loot card\.?/.test(s) ? 1 : null),
+        destroyThis: s.startsWith("[paid effect] destroy this"),
+        giveItem: s.startsWith("[paid effect] give another non-eternal item you control"),
+    };
+    // Custom cards bring texts of their own: a server running for long sees many.
+    if (COSTS.size >= 5000) COSTS.clear();
+    COSTS.set(text, cost);
+    return cost;
 }
