@@ -1223,7 +1223,7 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"], customCards: ids.map(id => customCardToEngineJson("isaac4", card(id))) });
         await game.resolveEntireStack();
         const items = ids.map(id => game.obtainCard(`custom-isaac4-${id}`) as ItemCard);
-        items.forEach((item, i) => game.cardHandler.addInPlay(i % 2 === 0 ? player1 : player2, item));
+        items.forEach((item, i) => game.cardHandler.addInPlay(i % 2 === 0 ? player1 : player2!, item));
         expect(items.filter(i => !i.isCopyOfAnotherCard)).toHaveLength(1); // the first: it made the others D6s
         expect(() => game.cardHandler.destroyCardsOrSouls([items[0]!])).not.toThrow();
         const left = items.slice(1);
