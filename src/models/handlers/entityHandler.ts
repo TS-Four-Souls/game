@@ -15,13 +15,13 @@ import { Entity, type DamageDealer } from "@/models/entities/entity";
 import { Monster } from "@/models/entities/monster";
 import { Player } from "@/models/entities/player";
 import { Game } from "@/models/game";
-import { GameError } from "@/models/GameError";
+import { GameError, refusal, type Refusal } from "@/models/GameError";
 import { DamageOnStack, DeathOnStack, DiceRoll } from "@/models/stackElement";
 import { EffectData } from "@/models/types/cardTypes";
 import { toSerializedTranslation } from "@/utils/translation";
 import { AnimatedList } from "../entities/animated";
 import { DeathPenaltyValues } from "../handlers/deathHandler";
-import type { Capability, VisualEffectBox } from "@/shared/api";
+import type { VisualEffectBox } from "@/shared/api";
 
 /**
  *  Type representing sources of damage - either a card ability or a dice roll
@@ -481,17 +481,21 @@ export class EntityHandler {
     this.game.dispatch();
   }
 
-  forcedAttackSatisfied(player: Player, shouldThrow: boolean = true): Capability {
+  /**
+   * Why the player may not end their turn yet, if so: an attack they must make, and can, is left. A requirement that can't
+   * be met any more is cleared here.
+   */
+  whyForcedAttackUnsatisfied(player: Player): Refusal | undefined {
     const canDeclareAttack = this.game.actions.canDeclareAttack(player, false);
     // Check if there's a forced attack constraint
     if (!player.hasAttackRequirement) {
-      return true; // No constraint, all good
+      return undefined; // No constraint, all good
     }
 
     // Check if player is dead - constraint doesn't apply
     if (player.isDead) {
       player.clearAttackRequirement();
-      return true;
+      return undefined;
     }
 
     const requirement = player.mustAttackEntity!;
@@ -505,26 +509,20 @@ export class EntityHandler {
 
     if (validMonsters.length === 0) {
       player.clearAttackRequirement(); // All monsters gone, constraint lifted
-      return true;
+      return undefined;
     }
 
     if (validMonsters.every(req => (req.checkAttackRemaining === true && player.attackThisTurn <= 0)))
-      return true;
+      return undefined;
 
     // Forced attacks only apply "if able": a player who cannot attack any required target must not be stuck (e.g. Krampus).
     if (canDeclareAttack !== true)
-      return true;
+      return undefined;
     if (!validMonsters.some(req => req.targets === "topDeck" || req.targets === "any" || req.targets.some(target => player.canAttackThisEntity(target) === true)))
-      return true;
+      return undefined;
 
     // At least one monster constraint remains - must be satisfied
-    if (shouldThrow) {
-      throw new GameError(
-        "You must attack the required monster(s).",
-        toSerializedTranslation("error.mustAttackRequiredMonsters")
-      );
-    }
-    return toSerializedTranslation("error.mustAttackRequiredMonsters");
+    return refusal("You must attack the required monster(s).", toSerializedTranslation("error.mustAttackRequiredMonsters"));
   }
 
   /** Adds an entity to the combat list (idempotent). */

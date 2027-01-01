@@ -409,6 +409,16 @@ export class EffectInterface {
         throw GameError.behavior(`Separator ID ${effectId} does not fall within any effect range for card ${this.it.slug}.`);
     }
 
+    /**
+     * Whether the text box is the whole of that ability (its only box, not one of its "choose one" options): choosing it
+     * chooses the ability and nothing more, as getEffectIdAndChooseOneChoiceFromSeparatorId answers ({ effectId }).
+     */
+    isWholeAbilityBox(id: number, effectId: number | "tap"): boolean {
+        if (this._mapSepIdToActiveEffectId.get(id) !== effectId) return false;
+        const effect = effectId === "tap" ? this.activeEffects.getActiveEffect() : this.activeEffects.getPaidEffect(effectId);
+        return effect.range.length === 1;
+    }
+
     hasTapEffect(): boolean {
         return this.activeEffects.hasTapEffect();
     }

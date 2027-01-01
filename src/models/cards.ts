@@ -885,6 +885,11 @@ export class ItemCard extends Card {
     return this._effectInterface.getEffectIdAndChooseOneChoiceFromSeparatorId(id);
   }
 
+  /** Whether the text box is the whole of that ability (EffectInterface.isWholeAbilityBox). */
+  isWholeAbilityBox(id: number, effectId: number | "tap"): boolean {
+    return this._effectInterface.isWholeAbilityBox(id, effectId);
+  }
+
   get cost(): string {
     return this._cost;
   }

@@ -234,7 +234,8 @@ export class Bot {
      */
     static feasible(action: Action, game: Game): boolean {
         try {
-            return action.isFeasible(game);
+            // It only reads the game: an item's walks through its targets, made to list its abilities, are canActivate's.
+            return TargetBuilder.withWalksRemembered(game, () => action.isFeasible(game));
         } catch (error) {
             if (!(error instanceof GameError)) console.error(`Could not check a bot action (${action.type}):`, error);
             return false;

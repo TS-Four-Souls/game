@@ -49,12 +49,14 @@ export class GameStateSerializer {
    * what they show alike computed once: whether a card can be activated by its owner, an entity's attack and evasion,
    * the discard piles, the stack. Building a state changes nothing they depend on (it takes the player's animations), so
    * the first state's parts are the others'. They are shared objects: whoever changes a state's part builds their own.
+   * Each walk through an ability's targets is made once too (TargetBuilder.withWalksRemembered): whether an item can be
+   * activated, then each of its abilities listed, ask the same walks.
    */
   public shared<T>(build: () => T): T {
     if (this.parts !== undefined) return build();
     this.parts = new Map();
     try {
-      return build();
+      return TargetBuilder.withWalksRemembered(this.game, build);
     } finally {
       this.parts = undefined;
     }
@@ -98,6 +100,10 @@ export class GameStateSerializer {
    * @returns complete state of the game.
    */
   public detailedStateJSON(player: Player): api.DetailedState {
+    return this.shared(() => this.stateFor(player));
+  }
+
+  private stateFor(player: Player): api.DetailedState {
     // Rotate the array until the player is at the front
     const players = [...this.game.players];
     const playerIndex = players.findIndex(p => p.id === player.id);

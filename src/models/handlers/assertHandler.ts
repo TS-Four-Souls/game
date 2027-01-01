@@ -3,7 +3,7 @@ import type { Entity } from "../entities/entity";
 import { Player } from "../entities/player";
 import { Game } from "../game";
 import { ReplacementOnStack } from "../stackElement";
-import { GameError } from "@/models/GameError";
+import { GameError, refusal, type Refusal } from "@/models/GameError";
 import { assertCardMatchesDeck, Card, type DeckType } from "@/models/cards";
 import type { Capability, SerializedTranslation } from "@/shared/api";
 
@@ -13,7 +13,11 @@ export class AssertHandler {
 
     constructor(game: Game) {
         this._game = game;
+        this.whyNot = new AssertionChecks(game);
     }
+
+    /** Each assertion's check, answering why not (a "can I?" check chains them: ActionHandler). */
+    readonly whyNot: AssertionChecks;
 
     get game(): Game {
         return this._game;
@@ -35,104 +39,62 @@ export class AssertHandler {
 
 
   currentTurnIsPlayerTurn(player: Player, shouldThrow: boolean = true): Capability {
-    if (this.game.currentPlayer !== player) {
-      if (shouldThrow) {
-        throw new GameError("Not your turn", toSerializedTranslation("error.notYourTurn"));
-      }
-      return toSerializedTranslation("error.notYourTurn");
-    }
-    return true;
+    const refused = this.whyNot.currentTurnIsPlayerTurn(player);
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   currentPlayerIsNotEngagedInCombat(shouldThrow: boolean = true): Capability {
-    if (this.game.currentPlayer!.isEngagedInCombat) {
-      if (shouldThrow) {
-        throw new GameError("You are currently engaged in combat", toSerializedTranslation("error.alreadyEngagedInCombat"));
-      }
-      return toSerializedTranslation("error.alreadyEngagedInCombat");
-    }
-    return true;
+    const refused = this.whyNot.currentPlayerIsNotEngagedInCombat();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   currentPlayerIsEngagedInCombat(shouldThrow: boolean = true): Capability {
-    if (!this.game.currentPlayer!.isEngagedInCombat) {
-      if (shouldThrow) {
-        throw new GameError("You are not currently engaged in combat", toSerializedTranslation("error.notEngagedInCombat"));
-      }
-      return toSerializedTranslation("error.notEngagedInCombat");
-    }
-    return true;
+    const refused = this.whyNot.currentPlayerIsEngagedInCombat();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   noEntityIsEngagedInCombat(shouldThrow: boolean = true): Capability {
-    if (this.game.entitiesInCombat.length > 0) {
-      if (shouldThrow) {
-        throw new GameError("An entity is currently engaged in combat", toSerializedTranslation("error.entityEngagedInCombat"));
-      }
-      return toSerializedTranslation("error.entityEngagedInCombat");
-    }
-    return true;
+    const refused = this.whyNot.noEntityIsEngagedInCombat();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   currentPlayerIsEngagedInPurchase(shouldThrow: boolean = true): Capability {
-    if (!this.game.currentPlayer!.isEngagedInPurchase) {
-      if (shouldThrow) {
-        throw new GameError("You are not currently engaged in purchase", toSerializedTranslation("error.notEngagedInPurchase"));
-      }
-      return toSerializedTranslation("error.notEngagedInPurchase");
-    }
-    return true;
+    const refused = this.whyNot.currentPlayerIsEngagedInPurchase();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   currentPlayerIsNotEngagedInPurchase(shouldThrow: boolean = true): Capability {
-    if (this.game.currentPlayer!.isEngagedInPurchase) {
-      if (shouldThrow) {
-        throw new GameError("You are currently engaged in purchase", toSerializedTranslation("error.alreadyEngagedInPurchase"));
-      }
-      return toSerializedTranslation("error.alreadyEngagedInPurchase");
-    }
-    return true;
+    const refused = this.whyNot.currentPlayerIsNotEngagedInPurchase();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
+
   playerIdAvailable(id: string, shouldThrow: boolean = true): Capability {
-    if (this.game.players.some((p) => p.id === id)) {
-      if (shouldThrow) {
-        throw new GameError(`Player ${id} already exists`, toSerializedTranslation("error.playerAlreadyExists", { player: id }));
-      }
-      return toSerializedTranslation("error.playerAlreadyExists", { player: id });
-    }
-    return true;
+    const refused = this.whyNot.playerIdAvailable(id);
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   emptyStack(shouldThrow: boolean = true): Capability {
-    if (!this.game.stack.isEmpty() || this.game.hasPendingSelections) {
-      if (shouldThrow) {
-        throw new GameError(`Stack is not empty.`, toSerializedTranslation("error.stackIsNotEmpty"));
-      }
-      return toSerializedTranslation("error.stackIsNotEmpty");
-    }
-    return true;
+    const refused = this.whyNot.emptyStack();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
-  
+
   /**
    * Check is the game is started and not finished.
    * @throws if the game is not started, or if the game is over.
    * @returns the current number of rounds.
    */
   gameOngoing(shouldThrow: boolean = true): number | SerializedTranslation {
-    if (!this.game.turnHandler.isInitialized) {
-      if (shouldThrow) {
-        throw new GameError("Game not started", toSerializedTranslation("error.gameNotStarted"));
-      }
-      return toSerializedTranslation("error.gameNotStarted");
-    }
-    if(this.game.isGameOver)
-    {
-      if (shouldThrow) {
-        throw new GameError("Game is over. You must leave.", toSerializedTranslation("error.gameOver"))
-      }
-      return toSerializedTranslation("error.gameOver");
-    }
-    return this.game.turnHandler.round;
+    const refused = this.whyNot.gameOngoing();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? this.game.turnHandler.round;
   }
 
   /**
@@ -140,101 +102,64 @@ export class AssertHandler {
    * after the whole setup (starting resources, first turn), so accepting them earlier would desync rollbacks.
    */
   startOfGameResolved(shouldThrow: boolean = true): Capability {
-    if (this.game.isResolvingStartOfGame) {
-      if (shouldThrow)
-        throw new GameError("The game is still being set up.", toSerializedTranslation("error.gameNotStarted"));
-      return toSerializedTranslation("error.gameNotStarted");
-    }
-    return true;
+    const refused = this.whyNot.startOfGameResolved();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   gameNotStarted(shouldThrow: boolean = true): Capability {
-    if (this.game.turnHandler.isInitialized) {
-      if (shouldThrow) {
-        throw new GameError("Game already started", toSerializedTranslation("error.gameAlreadyStarted"));
-      }
-      return toSerializedTranslation("error.gameAlreadyStarted");
-    }
-    return true;
+    const refused = this.whyNot.gameNotStarted();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   stackNotEmpty(shouldThrow: boolean = true): Capability {
-    if (this.game.stack.size === 0) {
-      if (shouldThrow) {
-        throw new GameError("The stack is empty", toSerializedTranslation("error.stackIsEmpty"));
-      }
-      return toSerializedTranslation("error.stackIsEmpty");
-    }
-    return true;
+    const refused = this.whyNot.stackNotEmpty();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
+
   entityIsInPlay(entity: Entity, shouldThrow: boolean = true): Capability {
-    if (!this.game.entities.includes(entity)) {
-      if (shouldThrow) {
-        throw new GameError("Entity is not currently in play.", toSerializedTranslation("error.entityNotInPlay"));
-      }
-      return toSerializedTranslation("error.entityNotInPlay");
-    }
-    return true;
+    const refused = this.whyNot.entityIsInPlay(entity);
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   minimumPlayerCount(shouldThrow: boolean = true): Capability {
-    if (this.game.players.length < 2) {
-      if (shouldThrow) {
-        throw new GameError("At least 2 players are required to start the game", toSerializedTranslation("error.atLeast2PlayersRequired"));
-      }
-      return toSerializedTranslation("error.atLeast2PlayersRequired");
-    }
-    return true;
+    const refused = this.whyNot.minimumPlayerCount();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   isAlive(ent: Entity, shouldThrow: boolean = true): Capability {
-    if (ent.isDead) {
-      if (shouldThrow) {
-        throw new GameError(`${ent.id} is already dead`, toSerializedTranslation("error.entityAlreadyDead", { entityId: ent.id }));
-      }
-      return toSerializedTranslation("error.entityAlreadyDead", { entityId: ent.id });
-    }
-    return true;
+    const refused = this.whyNot.isAlive(ent);
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   positiveNumber(nb: number, shouldThrow: boolean = true): Capability {
-    if (nb < 0) {
-      if (shouldThrow) {
-        throw new GameError("Number is negative.", toSerializedTranslation("error.numberIsNegative"));
-      }
-      return toSerializedTranslation("error.numberIsNegative");
-    }
-    return true;
+    const refused = this.whyNot.positiveNumber(nb);
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   noOngoingAttack(shouldThrow: boolean = true): Capability {
-    if(this.game.entitiesInCombat.length > 1) {
-      if (shouldThrow) {
-        throw new GameError("An attack is ongoing", toSerializedTranslation("error.attackIsOngoing"));
-      }
-      return toSerializedTranslation("error.attackIsOngoing");
-    }
-    return true;
+    const refused = this.whyNot.noOngoingAttack();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   /** Replacement effects wait on the stack for their order (see Game.emitReplaceable): nothing can be put above them. */
   noReplacementsToOrder(shouldThrow: boolean = true): Capability {
-    if (this.game.stack.peek() instanceof ReplacementOnStack) {
-      if (shouldThrow)
-        throw new GameError("Replacement effects must be ordered and resolved first.", toSerializedTranslation("error.replacementEffectsToOrder"));
-      return toSerializedTranslation("error.replacementEffectsToOrder");
-    }
-    return true;
+    const refused = this.whyNot.noReplacementsToOrder();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   noPendingSelection(shouldThrow: boolean = true): Capability {
-    if (this.game.hasPendingSelections) {
-      if (shouldThrow) {
-        throw new GameError("Pending selection need to be resolved", toSerializedTranslation("error.pendingSelectionNeedsResolution"));
-      }
-      return toSerializedTranslation("error.pendingSelectionNeedsResolution");
-    }
-    return true;
+    const refused = this.whyNot.noPendingSelection();
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   cardMatchesDeck<T extends DeckType>(
@@ -245,14 +170,110 @@ export class AssertHandler {
   }
 
   canResolveNow(shouldThrow: boolean = true): Capability {
-    if(new Date().getTime() - this.lastTimedAction < 1000 * this.game.gameParameters.resolveCooldown.value) {
-      if (shouldThrow) {
-        throw new GameError(`You must wait ${this.game.gameParameters.resolveCooldown.value} seconds between actions.`,
-          toSerializedTranslation("error.waitBetweenActions", { seconds: this.game.gameParameters.resolveCooldown.value })
-        );
-      }
-      return toSerializedTranslation("error.waitBetweenActions", { seconds: this.game.gameParameters.resolveCooldown.value });
-    }
-    return true;
+    const refused = this.whyNot.canResolveNow(this.lastTimedAction);
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
+  }
+}
+
+/**
+ * Each assertion's check: undefined when it holds, else why not. The assertions (AssertHandler) answer or throw it; a
+ * "can I?" check chains them (ActionHandler): `no.emptyStack() ?? no.noPendingSelection()` is the first refusal.
+ */
+export class AssertionChecks {
+  constructor(private readonly game: Game) {}
+
+  currentTurnIsPlayerTurn(player: Player): Refusal | undefined {
+    return this.game.currentPlayer !== player ? refusal("Not your turn", toSerializedTranslation("error.notYourTurn")) : undefined;
+  }
+
+  currentPlayerIsNotEngagedInCombat(): Refusal | undefined {
+    return this.game.currentPlayer!.isEngagedInCombat
+      ? refusal("You are currently engaged in combat", toSerializedTranslation("error.alreadyEngagedInCombat")) : undefined;
+  }
+
+  currentPlayerIsEngagedInCombat(): Refusal | undefined {
+    return !this.game.currentPlayer!.isEngagedInCombat
+      ? refusal("You are not currently engaged in combat", toSerializedTranslation("error.notEngagedInCombat")) : undefined;
+  }
+
+  noEntityIsEngagedInCombat(): Refusal | undefined {
+    return this.game.entitiesInCombat.length > 0
+      ? refusal("An entity is currently engaged in combat", toSerializedTranslation("error.entityEngagedInCombat")) : undefined;
+  }
+
+  currentPlayerIsEngagedInPurchase(): Refusal | undefined {
+    return !this.game.currentPlayer!.isEngagedInPurchase
+      ? refusal("You are not currently engaged in purchase", toSerializedTranslation("error.notEngagedInPurchase")) : undefined;
+  }
+
+  currentPlayerIsNotEngagedInPurchase(): Refusal | undefined {
+    return this.game.currentPlayer!.isEngagedInPurchase
+      ? refusal("You are currently engaged in purchase", toSerializedTranslation("error.alreadyEngagedInPurchase")) : undefined;
+  }
+
+  playerIdAvailable(id: string): Refusal | undefined {
+    return this.game.players.some((p) => p.id === id)
+      ? refusal(`Player ${id} already exists`, toSerializedTranslation("error.playerAlreadyExists", { player: id })) : undefined;
+  }
+
+  emptyStack(): Refusal | undefined {
+    return !this.game.stack.isEmpty() || this.game.hasPendingSelections
+      ? refusal(`Stack is not empty.`, toSerializedTranslation("error.stackIsNotEmpty")) : undefined;
+  }
+
+  gameOngoing(): Refusal | undefined {
+    if (!this.game.turnHandler.isInitialized) return refusal("Game not started", toSerializedTranslation("error.gameNotStarted"));
+    return this.game.isGameOver ? refusal("Game is over. You must leave.", toSerializedTranslation("error.gameOver")) : undefined;
+  }
+
+  startOfGameResolved(): Refusal | undefined {
+    return this.game.isResolvingStartOfGame ? refusal("The game is still being set up.", toSerializedTranslation("error.gameNotStarted")) : undefined;
+  }
+
+  gameNotStarted(): Refusal | undefined {
+    return this.game.turnHandler.isInitialized ? refusal("Game already started", toSerializedTranslation("error.gameAlreadyStarted")) : undefined;
+  }
+
+  stackNotEmpty(): Refusal | undefined {
+    return this.game.stack.size === 0 ? refusal("The stack is empty", toSerializedTranslation("error.stackIsEmpty")) : undefined;
+  }
+
+  entityIsInPlay(entity: Entity): Refusal | undefined {
+    return !this.game.entities.includes(entity) ? refusal("Entity is not currently in play.", toSerializedTranslation("error.entityNotInPlay")) : undefined;
+  }
+
+  minimumPlayerCount(): Refusal | undefined {
+    return this.game.players.length < 2
+      ? refusal("At least 2 players are required to start the game", toSerializedTranslation("error.atLeast2PlayersRequired")) : undefined;
+  }
+
+  isAlive(ent: Entity): Refusal | undefined {
+    return ent.isDead ? refusal(`${ent.id} is already dead`, toSerializedTranslation("error.entityAlreadyDead", { entityId: ent.id })) : undefined;
+  }
+
+  positiveNumber(nb: number): Refusal | undefined {
+    return nb < 0 ? refusal("Number is negative.", toSerializedTranslation("error.numberIsNegative")) : undefined;
+  }
+
+  noOngoingAttack(): Refusal | undefined {
+    return this.game.entitiesInCombat.length > 1 ? refusal("An attack is ongoing", toSerializedTranslation("error.attackIsOngoing")) : undefined;
+  }
+
+  noReplacementsToOrder(): Refusal | undefined {
+    return this.game.stack.peek() instanceof ReplacementOnStack
+      ? refusal("Replacement effects must be ordered and resolved first.", toSerializedTranslation("error.replacementEffectsToOrder")) : undefined;
+  }
+
+  noPendingSelection(): Refusal | undefined {
+    return this.game.hasPendingSelections
+      ? refusal("Pending selection need to be resolved", toSerializedTranslation("error.pendingSelectionNeedsResolution")) : undefined;
+  }
+
+  /** lastTimedAction: as AssertHandler.lastTimedAction. */
+  canResolveNow(lastTimedAction: number): Refusal | undefined {
+    const seconds = this.game.gameParameters.resolveCooldown.value;
+    return new Date().getTime() - lastTimedAction < 1000 * seconds
+      ? refusal(`You must wait ${seconds} seconds between actions.`, toSerializedTranslation("error.waitBetweenActions", { seconds })) : undefined;
   }
 }

@@ -734,13 +734,54 @@ export class TargetBuilder {
         effectId: number | "tap" = "tap",
         visualEffectId?: number
     ): Capability {
+        const remembered = TargetBuilder.remembered?.game === game && item ? TargetBuilder.remembered.walks : undefined;
+        const key = remembered && TargetBuilder.walkKey(player, item, effectId, visualEffectId);
+        const known = remembered?.get(item)?.get(key!);
+        if (known !== undefined) return known;
+        let answer: Capability;
         try {
-            return TargetBuilder.walkToValidTargets(game, player, item, effectId, visualEffectId);
+            answer = TargetBuilder.walkToValidTargets(game, player, item, effectId, visualEffectId);
         } catch (error) {
             if (!(error instanceof GameError))
                 console.error(`Could not check the targets of ${item?.slug} (${String(effectId)}):`, error);
-            return toSerializedTranslation("capability.noValidTargets");
+            answer = toSerializedTranslation("capability.noValidTargets");
         }
+        if (remembered) {
+            let ofItem = remembered.get(item);
+            if (ofItem === undefined) remembered.set(item, (ofItem = new Map()));
+            ofItem.set(key!, answer);
+        }
+        return answer;
+    }
+
+    /**
+     * Runs f with each walk of validTargetExists remembered: f only reads the game (the states built for players, a bot
+     * weighing an action), so a player's walk through an ability's targets answers the same each time. The state asks it
+     * for an item in canActivate, then for each ability it lists; a bot in isFeasible, then in canActivate.
+     */
+    static withWalksRemembered<T>(game: Game, f: () => T): T {
+        if (TargetBuilder.remembered?.game === game) return f();
+        const outer = TargetBuilder.remembered;
+        TargetBuilder.remembered = { game, walks: new Map() };
+        try {
+            return f();
+        } finally {
+            TargetBuilder.remembered = outer;
+        }
+    }
+    private static remembered: { game: Game; walks: Map<ItemCard, Map<string, Capability>> } | undefined;
+
+    /**
+     * The walk asked: the player's, through that ability. A text box that is the ability's only one (not a "choose one"
+     * option, chosen first) walks as the ability does without a box (walkToValidTargets): the same walk.
+     */
+    private static walkKey(player: Player, item: ItemCard, effectId: number | "tap", visualEffectId: number | undefined): string {
+        try {
+            if (visualEffectId !== undefined && item.isWholeAbilityBox(visualEffectId, effectId)) visualEffectId = undefined;
+        } catch {
+            // No such ability: the walk answers it, as asked.
+        }
+        return `${player.id}|${String(effectId)}|${visualEffectId ?? ""}`;
     }
 
     /** The most selectors validTargetExists walks through for one ability (each "choose one" option tried counts). */

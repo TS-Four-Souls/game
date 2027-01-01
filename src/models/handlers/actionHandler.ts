@@ -1,5 +1,5 @@
 import { Game } from "../game";
-import { GameError } from "@/models/GameError";
+import { GameError, refusal, type Refusal } from "@/models/GameError";
 import { Player } from "../entities/player";
 import type { Capability, IdentifierType } from "@/shared/api";
 import type { Entity } from "../entities/entity";
@@ -22,47 +22,49 @@ export class ActionHandler {
   get game(): Game {
     return this._game;
   }
+
+  /**
+   * A "can I?" check's first refusal, if any (a value, not a thrown error: see Refusal); the check throws it itself when
+   * asked to. What check throws (a card's listener, an engine error) is let through with shouldThrow; otherwise it
+   * refuses with its translation, or "unknown reason" (logged with logUnexpected, when it has no translation).
+   */
+  private refusalOf(shouldThrow: boolean, check: () => Refusal | undefined, logUnexpected?: string): Refusal | undefined {
+    try {
+      return check();
+    } catch (e) {
+      if (shouldThrow) throw e;
+      if (e instanceof GameError && e.translation !== undefined) return refusal(e.message, e.translation);
+      if (logUnexpected !== undefined) console.error(logUnexpected, e);
+      return refusal(String(e), toSerializedTranslation("capability.unknownReason"));
+    }
+  }
+
     /**
      * Validates whether a player can declare an attack right now.
      */
     canDeclareAttack(player: Player, shouldThrow: boolean = false): Capability {
-      try {
-        this.game.assert.currentTurnIsPlayerTurn(player);
-        this.game.assert.noOngoingAttack();
-        this.game.assert.currentPlayerIsNotEngagedInPurchase();
-        this.game.assert.currentPlayerIsNotEngagedInCombat();
-        this.game.assert.isAlive(player);
-        this.game.assert.emptyStack();
-        this.game.assert.noPendingSelection();
-  
-        if (player.isEngagedInCombat) {
-          throw new GameError("You are already engaged in combat.", toSerializedTranslation("capability.youAlreadyInCombat"));
-        }
+      const refused = this.refusalOf(shouldThrow, () => {
+        const no = this.game.assert.whyNot;
+        const general = no.currentTurnIsPlayerTurn(player) ?? no.noOngoingAttack() ?? no.currentPlayerIsNotEngagedInPurchase()
+          ?? no.currentPlayerIsNotEngagedInCombat() ?? no.isAlive(player) ?? no.emptyStack() ?? no.noPendingSelection();
+        if (general) return general;
+        if (player.isEngagedInCombat)
+          return refusal("You are already engaged in combat.", toSerializedTranslation("capability.youAlreadyInCombat"));
         if (player.attackThisTurn <= 0 && !player.hasMandatoryAttackRequirement && !player.hasFreeAttackRemaining)
-          throw new GameError("You have no remaining attacks this turn.", toSerializedTranslation("capability.noAttacksRemainingForPlayer"));
-        // if(player.hasAttackRequirement)
-        //   console.log("Player has attack requirement.");
-        // if(player.hasFreeAttackRemaining)
-        //   console.log("Player has free attack remaining.");
-        // if(player.attackThisTurn > 0)
-        //   console.log("Player has attacks remaining this turn.", player.attackThisTurn);
+          return refusal("You have no remaining attacks this turn.", toSerializedTranslation("capability.noAttacksRemainingForPlayer"));
         const canDeclareAttackData = {
           eventIssuer: player,
           canDeclare: [true],
           reason: Array<SerializedTranslation>(0),
         };
         this.game.emit("on:can:declare:attack", canDeclareAttackData, false);
-        if (!canDeclareAttackData.canDeclare[0]) {
-          throw new GameError("", canDeclareAttackData.reason[0]!);
-        }
-      } catch (e) {
-        if (shouldThrow) throw e;
-        if (e instanceof GameError && e.translation !== undefined) {
-          return e.translation;
-        }
-        return toSerializedTranslation("capability.unknownReason");
-      }
-      return true;
+        // A card's ability that forbids it gives the reason (e.g. a tax on attacking): no message of its own.
+        if (!canDeclareAttackData.canDeclare[0])
+          return refusal("", canDeclareAttackData.reason[0] ?? toSerializedTranslation("capability.unknownReason"));
+        return undefined;
+      });
+      if (refused && shouldThrow) throw GameError.refused(refused);
+      return refused?.translation ?? true;
     }
   
     /**
@@ -86,41 +88,23 @@ export class ActionHandler {
      */
     canDeclareAttackOnEntity(player: Player,
       entity: Entity | "topDeck", shouldThrow: boolean = false): Capability {
-      try {
-        this.game.assert.emptyStack();
-        if (entity !== "topDeck" && !entity.attackable) {
-          throw new GameError("This entity cannot be attacked.", toSerializedTranslation("capability.entityNotAttackable"));
-        }
-        this.game.assert.currentTurnIsPlayerTurn(player);
-        this.game.assert.noOngoingAttack();
-        this.game.assert.isAlive(player);
-        this.game.assert.emptyStack();
-        if (!player.isEngagedInCombat) {
-          throw new GameError("You have not declared an attack.", toSerializedTranslation("capability.attackNotDeclared"));
-        }
-        const isCombatOngoing = this.game.entitiesInCombat.length >= 2;
-        if (isCombatOngoing) {
-          throw new GameError("Another entity is already engaged in combat.", toSerializedTranslation("capability.anotherEntityInCombat"));
-        }
-        if(entity !== "topDeck" && this.game.attackableEntities.includes(entity) === false)
-        {
-          throw new GameError("This entity cannot be attacked.", toSerializedTranslation("capability.entityNotAttackable"));
-        }
+      const refused = this.refusalOf(shouldThrow, () => {
+        const no = this.game.assert.whyNot;
+        const notAttackable = () => refusal("This entity cannot be attacked.", toSerializedTranslation("capability.entityNotAttackable"));
+        const general = no.emptyStack() ?? (entity !== "topDeck" && !entity.attackable ? notAttackable() : undefined)
+          ?? no.currentTurnIsPlayerTurn(player) ?? no.noOngoingAttack() ?? no.isAlive(player);
+        if (general) return general;
+        if (!player.isEngagedInCombat)
+          return refusal("You have not declared an attack.", toSerializedTranslation("capability.attackNotDeclared"));
+        if (this.game.entitiesInCombat.length >= 2)
+          return refusal("Another entity is already engaged in combat.", toSerializedTranslation("capability.anotherEntityInCombat"));
+        if (entity !== "topDeck" && this.game.attackableEntities.includes(entity) === false)
+          return notAttackable();
         const playerCanAttackData = player.canAttackThisEntity(entity);
-        if (playerCanAttackData !== true) {
-          throw new GameError("Entity cannot be attacked.", playerCanAttackData);
-        }
-      } catch (e) {
-        if (shouldThrow) throw e;
-        if (e instanceof GameError && e.translation !== undefined) {
-          return e.translation;
-        }else
-        {
-          console.error("Error in canDeclareAttackOnEntity:", e);
-        }
-        return toSerializedTranslation("capability.unknownReason");
-      }
-      return true;
+        return playerCanAttackData !== true ? refusal("Entity cannot be attacked.", playerCanAttackData) : undefined;
+      }, "Error in canDeclareAttackOnEntity:");
+      if (refused && shouldThrow) throw GameError.refused(refused);
+      return refused?.translation ?? true;
     }
 
     /**
@@ -207,27 +191,15 @@ export class ActionHandler {
    * Validates whether the player can perform a combat attack roll.
    */
   canRollDice(player: Player, shouldThrow: boolean = false): Capability {
-    try {
-      this.game.assert.currentTurnIsPlayerTurn(player);
-      this.game.assert.isAlive(player);
-      this.game.assert.noPendingSelection();
-      this.game.assert.currentPlayerIsEngagedInCombat();
-      this.game.assert.emptyStack();
-      
-      const entity = [...this.game.entitiesInCombat].find(
-        (e) => e !== player
-      );
-      if (!entity) {
-        throw new GameError("No entity is currently engaged in combat.", toSerializedTranslation("capability.noEntityEngagedInCombat"));
-      }
-    } catch (e) {
-      if (shouldThrow) throw e;
-      if (e instanceof GameError && e.translation !== undefined) {
-        return e.translation;
-      }
-      return toSerializedTranslation("capability.unknownReason");
-    }
-    return true;
+    const refused = this.refusalOf(shouldThrow, () => {
+      const no = this.game.assert.whyNot;
+      return no.currentTurnIsPlayerTurn(player) ?? no.isAlive(player) ?? no.noPendingSelection() ?? no.currentPlayerIsEngagedInCombat()
+        ?? no.emptyStack()
+        ?? (this.game.entitiesInCombat.some((e) => e !== player) ? undefined
+          : refusal("No entity is currently engaged in combat.", toSerializedTranslation("capability.noEntityEngagedInCombat")));
+    });
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   async useCard(
@@ -380,25 +352,14 @@ export class ActionHandler {
      * Validates if the active player can legally end the turn.
      */
     canEndTurn(player: Player, shouldThrow: boolean = false): Capability {
-      try {
-        this.game.assert.gameOngoing();
-        this.game.assert.currentTurnIsPlayerTurn(player);
-        this.game.assert.currentPlayerIsNotEngagedInPurchase();
-        this.game.assert.currentPlayerIsNotEngagedInCombat();
-        this.game.assert.emptyStack();
-        this.game.assert.noOngoingAttack();
-        this.game.assert.noEntityIsEngagedInCombat();
-        this.game.assert.noPendingSelection();
-        this.game.entityHandler.forcedAttackSatisfied(player);
-      }
-      catch (e) {
-        if (shouldThrow) throw e;
-        if (e instanceof GameError && e.translation !== undefined) {
-          return e.translation;
-        }
-        return toSerializedTranslation("capability.unknownReason");
-      }
-      return true;
+      const refused = this.refusalOf(shouldThrow, () => {
+        const no = this.game.assert.whyNot;
+        return no.gameOngoing() ?? no.currentTurnIsPlayerTurn(player) ?? no.currentPlayerIsNotEngagedInPurchase()
+          ?? no.currentPlayerIsNotEngagedInCombat() ?? no.emptyStack() ?? no.noOngoingAttack() ?? no.noEntityIsEngagedInCombat()
+          ?? no.noPendingSelection() ?? this.game.entityHandler.whyForcedAttackUnsatisfied(player);
+      });
+      if (refused && shouldThrow) throw GameError.refused(refused);
+      return refused?.translation ?? true;
     }
   
     /**
@@ -406,45 +367,32 @@ export class ActionHandler {
      * If card is a free card, no loot play is required.
      */
     canPlayCard(player: Player, shouldThrow: boolean = false, card?: LootCard): Capability {
-      try {
-        this.game.assert.gameOngoing();
-        this.game.assert.noPendingSelection();
-        this.game.assert.noReplacementsToOrder();
-        if (!player.canIUseLootThisTurn) {
-          throw new GameError(`You cannot play loot cards during ${this.game.currentPlayer.id}'s turn.`, toSerializedTranslation("error.cannotPlayLootCardsDuringOtherPlayerTurn", { player: this.game.currentPlayer.id }));
-        }
+      const refused = this.refusalOf(shouldThrow, () => {
+        const no = this.game.assert.whyNot;
+        const general = no.gameOngoing() ?? no.noPendingSelection() ?? no.noReplacementsToOrder();
+        if (general) return general;
+        if (!player.canIUseLootThisTurn)
+          return refusal(`You cannot play loot cards during ${this.game.currentPlayer.id}'s turn.`, toSerializedTranslation("error.cannotPlayLootCardsDuringOtherPlayerTurn", { player: this.game.currentPlayer.id }));
         const isFree = card !== undefined && player.hand.isFree(card);
-        if (!isFree && player.remainingLootPlay <= 0) {
-          throw new GameError("You have no remaining loot play this turn.", toSerializedTranslation("error.noRemainingLootPlayThisTurn")  );
-        }
-      } catch (e) {
-        if (shouldThrow) throw e;
-        if (e instanceof GameError && e.translation !== undefined) {
-          return e.translation;
-        }
-        return toSerializedTranslation("capability.unknownReason");
-      }
-      return true;
+        return !isFree && player.remainingLootPlay <= 0
+          ? refusal("You have no remaining loot play this turn.", toSerializedTranslation("error.noRemainingLootPlayThisTurn")) : undefined;
+      });
+      if (refused && shouldThrow) throw GameError.refused(refused);
+      return refused?.translation ?? true;
     }
   
     /**
      * Validates whether stack resolution is currently allowed.
      */
     canResolve(player: Player, shouldThrow: boolean = false): Capability {
-      try {
-        if(this.game.currentPlayer.user !== player.user)
-          throw new GameError("", toSerializedTranslation("error.onlyCurrentPlayerCanResolveStack"));
-        this.game.assert.gameOngoing();
-        this.game.assert.stackNotEmpty();
-        this.game.assert.noPendingSelection();
-      } catch (e) {
-        if (shouldThrow) throw e;
-        if (e instanceof GameError && e.translation !== undefined) {
-          return e.translation;
-        }
-        return toSerializedTranslation("capability.unknownReason");
-      }
-      return true;
+      const refused = this.refusalOf(shouldThrow, () => {
+        if (this.game.currentPlayer.user !== player.user)
+          return refusal("", toSerializedTranslation("error.onlyCurrentPlayerCanResolveStack"));
+        const no = this.game.assert.whyNot;
+        return no.gameOngoing() ?? no.stackNotEmpty() ?? no.noPendingSelection();
+      });
+      if (refused && shouldThrow) throw GameError.refused(refused);
+      return refused?.translation ?? true;
     }
     /**
      * Plays one loot card from hand and pushes its effect on stack.
@@ -626,27 +574,15 @@ export class ActionHandler {
 
   /** Validates whether current player can declare purchase mode. */
   canDeclarePurchase(player: Player, shouldThrow: boolean = false): Capability {
-    try {
-      this.game.assert.gameOngoing();
-      this.game.assert.currentTurnIsPlayerTurn(player);
-      this.game.assert.isAlive(player);
-      this.game.assert.currentPlayerIsNotEngagedInCombat();
-      this.game.assert.currentPlayerIsNotEngagedInPurchase();
-      this.game.assert.emptyStack();
-      this.game.assert.noPendingSelection();
-      if (player.remainingPurchaseThisTurn <= 0) {
-        throw new GameError(
-          "You have no remaining purchase this turn.", toSerializedTranslation("capability.noRemainingPurchase")
-        );
-      } 
-    } catch (error) {
-      if (shouldThrow) throw error;
-      if (error instanceof GameError && error.translation !== undefined) {
-        return error.translation;
-      }
-      return toSerializedTranslation("capability.unknownReason");
-    }
-    return true;
+    const refused = this.refusalOf(shouldThrow, () => {
+      const no = this.game.assert.whyNot;
+      return no.gameOngoing() ?? no.currentTurnIsPlayerTurn(player) ?? no.isAlive(player) ?? no.currentPlayerIsNotEngagedInCombat()
+        ?? no.currentPlayerIsNotEngagedInPurchase() ?? no.emptyStack() ?? no.noPendingSelection()
+        ?? (player.remainingPurchaseThisTurn <= 0
+          ? refusal("You have no remaining purchase this turn.", toSerializedTranslation("capability.noRemainingPurchase")) : undefined);
+    });
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   /** Enters purchase mode and consumes one purchase allowance. */
@@ -688,31 +624,21 @@ export class ActionHandler {
    * With no shop slots, it checks the top of the deck instead.
    */
   canPurchase(player: Player, index: number | "top" = this.game.shop.itemsInShop.length > 0 ? 0 : "top", shouldThrow: boolean = false): Capability {
-    try {
-      this.game.assert.gameOngoing();
-      this.game.assert.currentTurnIsPlayerTurn(player);
-      this.game.assert.isAlive(player);
-      this.game.assert.currentPlayerIsEngagedInPurchase();
-      this.game.assert.noPendingSelection();
-      this.game.assert.emptyStack();
+    const refused = this.refusalOf(shouldThrow, () => {
+      const no = this.game.assert.whyNot;
+      const general = no.gameOngoing() ?? no.currentTurnIsPlayerTurn(player) ?? no.isAlive(player) ?? no.currentPlayerIsEngagedInPurchase()
+        ?? no.noPendingSelection() ?? no.emptyStack();
+      if (general) return general;
       if (index !== "top" && (index < 0 || index >= this.game.shop.itemsInShop.length))
-        throw new GameError("Invalid shop index.",
-          toSerializedTranslation("error.invalidShopIndex"));
+        return refusal("Invalid shop index.", toSerializedTranslation("error.invalidShopIndex"));
       const price = this.game.shop.priceAt(index, player);
-      if (player.coins < price!) {
-        throw new GameError(
-          `Purchase failed. You need ${price! - player.coins} more coins.\n`,
-          toSerializedTranslation("error.purchaseFailedNeedMoreCoins", { value: price! - player.coins })
-        );
-      }
-    } catch (error) {
-      if (shouldThrow) throw error;
-      if (error instanceof GameError && error.translation !== undefined) {
-        return error.translation;
-      }
-      return toSerializedTranslation("capability.unknownReason");
-    }
-    return true;
+      return player.coins < price!
+        ? refusal(`Purchase failed. You need ${price! - player.coins} more coins.\n`,
+          toSerializedTranslation("error.purchaseFailedNeedMoreCoins", { value: price! - player.coins }))
+        : undefined;
+    });
+    if (refused && shouldThrow) throw GameError.refused(refused);
+    return refused?.translation ?? true;
   }
 
   /** Purchases a shop slot (or top deck) item if affordable. */
