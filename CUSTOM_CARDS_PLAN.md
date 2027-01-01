@@ -909,11 +909,14 @@ new bug, with its cards and the command that replays it; a bug already reported 
 catalogue or the generator changes every seed's set), in `~/.fos-fuzz/corpus/`; once fixed, the entry moves to
 `src/tests/fuzzCorpus/` (committed; `fuzzCorpus.test.ts` plays one short focus game of each). A night starts with 12
 focus games of every entry: each player has a copy of every custom item in play from the start (eternal in one game out of
-two, so that nothing takes it away) and its custom loot cards in hand. The report's first section lists the committed
+two, so that nothing takes it away) and its custom loot cards in hand; every third is a mix game, about half of the
+entry's cards in another random set (the same cards with others: another path to the same bug). The report's first section lists the committed
 entries with a problem again (regressions), the open ones still failing, and the open ones whose games all passed.
 `scripts/fuzzForever.sh` runs nights one after the other (3 h each, 8 workers, `nice -n 19`) from a git worktree of the
 last commit of `custom` (`~/fos-snap/fuzz`, refreshed before each night: work in progress never changes a night), until
-`~/.fos-fuzz/stop` exists; a file `~/.fos-fuzz/pause…` holds new batches (a test run can pause it).
+`~/.fos-fuzz/stop` exists; a file `~/.fos-fuzz/pause…` holds new batches (a test run can pause it). A game whose stack
+goes over 400 effects (`MAX_STACK`: most often a loop in a design, each step slower than the last) is stopped and listed
+apart, "BIG STACK" with the cards on top, to look at by hand.
 
 Done since: "up to X" targets followed by ", then" or "and" (§4.1, `END_OF_CHOICE`); a character in the card maker
 refuses what moves "this" (`validateCard`'s `character`, `customIssues.abilities.characterStays`); the unused custom

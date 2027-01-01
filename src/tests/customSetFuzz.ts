@@ -43,6 +43,21 @@ const idle = async () => { for (let i = 0; i < 50; i++) await new Promise((resol
  * loaded from its log with its custom set: each player's view and the decks must be the same.
  */
 
+/** See CustomFuzzOptions.maxStack. */
+export const MAX_STACK = 400;
+
+/** "BIG STACK …" with the cards of the effects on top (what loops), or null while the stack is under the limit. */
+export function bigStack(game: Game, max: number): string | null {
+    const elements = game.stack.elements;
+    if (elements.length <= max) return null;
+    const cards = new Map<string, number>();
+    for (const e of elements.slice(-100)) {
+        const card = (e as unknown as { data?: { it?: Card } }).data?.it?.slug ?? e.debugLogs.split(" ").slice(0, 3).join(" ");
+        cards.set(card, (cards.get(card) ?? 0) + 1);
+    }
+    return `BIG STACK over ${max} effects (a loop? look at it by hand): the last 100 from ${[...cards].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([c, n]) => `${c} x${n}`).join(", ")}`;
+}
+
 export interface CustomFuzzOptions {
     steps: number;
     rounds: number;
@@ -56,6 +71,11 @@ export interface CustomFuzzOptions {
     roundTrips: boolean;
     /** Each action taken, in the result. */
     trace: boolean;
+    /**
+     * A stack of more than this many effects stops the game, reported as "BIG STACK" (most often a loop in a card's design:
+     * a game then spends minutes on it, each step slower than the last): to look at by hand.
+     */
+    maxStack?: number;
     /** Ids of the set's cards left out (fuzzNight's shrinking). Never the character or its eternal card. */
     without?: readonly string[];
     /** Another game of the same set (fuzzNight's shrinking): 0, the default, is the seed's own game. */
@@ -69,7 +89,7 @@ export interface CustomFuzzOptions {
     focus?: { eternal: boolean };
 }
 
-export const DEFAULT_OPTIONS: CustomFuzzOptions = { steps: 1500, rounds: 12, extra: 0.05, cheats: 0.02, serializeEach: true, roundTrips: true, trace: false };
+export const DEFAULT_OPTIONS: CustomFuzzOptions = { steps: 1500, rounds: 12, extra: 0.05, cheats: 0.02, serializeEach: true, roundTrips: true, trace: false, maxStack: MAX_STACK };
 
 export interface CustomFuzzResult {
     problems: string[];
@@ -237,6 +257,8 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
         const report = (kind: string) => problems.push(`${kind} | step ${step} turn ${game.turnHandler.turnId} last=${lastAction}`);
         /** The checks after a step; false when the game must stop. */
         const check = (): boolean => {
+            const big = bigStack(game, options.maxStack ?? Infinity);
+            if (big !== null) { report(big); return false; }
             const found = alwaysChecks(game);
             found.push(...logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e)).map(e => `LOGGED ERROR ${e}`));
             // What the server sends each player must build and serialize (a throw there stops every update).
@@ -485,6 +507,8 @@ export async function replayCustomSetGame(seed: number, steps = 400, every = 40,
                 if (!(e instanceof GameError)) { problems.push(`step ${step}: CRASH ${(e as Error).stack?.split("\n").slice(0, 6).join(" <- ")} | last=${lastAction}`); break; }
             }
             await idle();
+            const big = bigStack(game, MAX_STACK);
+            if (big !== null) { problems.push(`step ${step}: ${big} | last=${lastAction}`); break; }
             const errors = logged.splice(0).filter(e => !endedByAnEmptyDeck(game, e));
             if (errors.length > 0) { problems.push(...errors.map(e => `step ${step}: LOGGED ERROR ${e} | last=${lastAction}`)); break; }
         }

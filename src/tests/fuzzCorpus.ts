@@ -1,7 +1,10 @@
 import fs from "fs";
 import path from "path";
+import { validateCustomSet } from "@/models/customSets";
 import type { CustomSetManifest } from "@/shared/customCards";
 import { type CustomFuzzOptions, DEFAULT_OPTIONS, playCustomSetGame, replayCustomSetGame } from "./customSetFuzz";
+import { random } from "./randomAbilities";
+import { randomCustomSet } from "./randomCustomSet";
 
 /**
  * The fuzz corpus: the sets of the games that had a problem, kept as they were (a set doesn't depend on the generator
@@ -12,6 +15,8 @@ import { type CustomFuzzOptions, DEFAULT_OPTIONS, playCustomSetGame, replayCusto
  * Focus games (playCorpusEntry): the entry's cards kept in play from the start (each player has a copy of every custom
  * item, eternal in one game out of two: nothing takes it away), each game another of the set (variant) — an engine fix
  * changes the game a seed plays, so the game that failed isn't played again as such, its cards are, in many games.
+ * Mix games (every third variant): about half of the entry's cards in another random set, in place of cards of the same
+ * kind: the same cards with others, for another path to the same bug.
  */
 export interface CorpusEntry {
     /** The file's name, without ".json". */
@@ -42,8 +47,27 @@ export const COMMITTED_CORPUS = path.join(import.meta.dir, "fuzzCorpus");
 export const isReplayEntry = (entry: CorpusEntry) => entry.signatures.some(s => s.startsWith("REPLAY "));
 
 /**
+ * About half of the entry's cards (those not left out), each in place of a card of the same type and subtype of the set of
+ * `seed` (its id kept: the character's eternal card is found by its id), in a set named after the entry.
+ */
+export function mixManifest(entry: CorpusEntry, seed: number): CustomSetManifest {
+    const r = random(seed * 31 + 7);
+    const base = randomCustomSet(seed);
+    const kindOf = (c: CustomSetManifest["cards"][number]) => `${c.type}/${(c as { subtype?: string }).subtype ?? ""}`;
+    const picked = entry.manifest.cards.filter(c => !(entry.without ?? []).includes(c.id) && r() < 0.5);
+    const taken = new Set<string>();
+    const cards = base.cards.map(c => {
+        const from = picked.find(p => !taken.has(p.id) && kindOf(p) === kindOf(c));
+        if (from === undefined) return c;
+        taken.add(from.id);
+        return { ...from, id: c.id };
+    });
+    return { ...base, id: entry.manifest.id, cards: cards as CustomSetManifest["cards"] };
+}
+
+/**
  * One of the entry's games, its problems. Variant 0: the game it was found in (with the engine of then; another since a
- * fix, most often); then focus games, eternal items in odd ones. A server-like entry plays server-like games (another seed
+ * fix, most often); then focus games, eternal items in odd ones, every third a mix game (mixManifest). A server-like entry plays server-like games (another seed
  * of the same player count for each variant) of its whole set.
  */
 export async function playCorpusEntry(entry: CorpusEntry, variant: number, options: Partial<CustomFuzzOptions> = {}): Promise<{ problems: string[]; steps: number }> {
@@ -52,6 +76,10 @@ export async function playCorpusEntry(entry: CorpusEntry, variant: number, optio
         return { problems: (await replayCustomSetGame(seed, 400, 40, 0.005, entry.manifest)).map(p => `REPLAY ${p}`), steps: 0 };
     }
     const focus = variant === 0 ? undefined : { eternal: variant % 2 === 1 };
-    const r = await playCustomSetGame(entry.seed, { ...DEFAULT_OPTIONS, ...options, manifest: entry.manifest, without: entry.without ?? [], variant, focus });
+    const mix = variant > 0 && variant % 3 === 0;
+    const mixed = mix ? mixManifest(entry, entry.seed * 1000 + variant) : undefined;
+    // A mix the card maker would refuse (two cards that can't go together): the entry's own set instead.
+    const manifest = mixed !== undefined && validateCustomSet(mixed).success ? mixed : entry.manifest;
+    const r = await playCustomSetGame(entry.seed, { ...DEFAULT_OPTIONS, ...options, manifest, without: manifest !== entry.manifest ? [] : entry.without ?? [], variant, focus });
     return { problems: r.problems, steps: r.steps };
 }

@@ -189,7 +189,10 @@ for (const g of games) {
 }
 
 // Each new signature shrunk on its smallest game, a few at a time (not a stuck or slow game: shrinking replays it).
-const fresh = [...groups.keys()].filter(s => state.signatures[s] === undefined);
+// A game stopped on a stack of over 400 effects (customSetFuzz.ts MAX_STACK): a loop to look at by hand, listed apart.
+const isBigStack = (signature: string) => /\bBIG STACK\b/.test(signature);
+const bigStacks = [...groups.keys()].filter(isBigStack);
+const fresh = [...groups.keys()].filter(s => state.signatures[s] === undefined && !isBigStack(s));
 const shrinkable = fresh.filter(s => !s.startsWith("NO RESULT") && !s.startsWith("SLOW GAME")).slice(0, SHRINKS);
 const shrunk = new Map<string, Shrunk>();
 for (let i = 0; i < shrinkable.length; i += JOBS)
@@ -251,7 +254,12 @@ fresh.forEach((signature, n) => {
     } else lines.push(`- ${s ? "Not shown again on a replay" : "Not shrunk"}: replay with \`${replay(Math.min(...group.seeds))}\``);
     lines.push("");
 });
-const again = [...groups.keys()].filter(s => !fresh.includes(s));
+if (bigStacks.length > 0) {
+    lines.push("## Big stacks (check by hand: a loop in a card's design, or in the engine?)", "");
+    for (const s of bigStacks) lines.push(`- ${groups.get(s)!.example.slice(0, 500)}: ${groups.get(s)!.seeds.length} game(s), replay with \`${replay(Math.min(...groups.get(s)!.seeds))}\``);
+    lines.push("");
+}
+const again = [...groups.keys()].filter(s => !fresh.includes(s) && !isBigStack(s));
 if (again.length > 0) {
     lines.push("## Seen before", "");
     for (const s of again) lines.push(`- ${s}: ${groups.get(s)!.seeds.length} game(s) (${seedList(groups.get(s)!.seeds)}), first seen ${state.signatures[s]!.firstSeen}`);
@@ -266,7 +274,7 @@ if (skipped.size > 0) {
 // cards left out when it was shrunk): played again at the start of each night, in focus games.
 const savedCorpus: string[] = [];
 for (const [signature, group] of groups) {
-    if (/^(NO RESULT|SLOW GAME|WORKER FAILED|INVALID SET)/.test(signature)) continue;
+    if (/^(NO RESULT|SLOW GAME|WORKER FAILED|INVALID SET)/.test(signature) || isBigStack(signature)) continue;
     const s = shrunk.get(signature);
     for (const seed of [...group.seeds].sort((a, b) => a - b).slice(0, 2)) {
         const game = games.find(g => g.seed === seed);
