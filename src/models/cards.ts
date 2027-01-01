@@ -758,15 +758,22 @@ class Card {
             if (!copied) return false; // Already restored, or the card left play.
             // Call all cleanup functions to restore original state
             const ran = this._cleanup.slice(originalState.cleanup.length);
-            for (let i = this._cleanup.length - 1; i >= originalState.cleanup.length; i--) {
-                const cleaner = this._cleanup[i];
-                // Gone: a cleaner that ran ended the copy itself (an Isaac-like ability restoring its D6s), which ran
-                // the ones left and shortened the list.
-                if (cleaner === undefined) continue;
-                // Emptied before it runs: a cleaner that removes another one (removeCleaner) and runs it
-                // must not run one that already ran (e.g. a conditional stat modifier would be removed twice).
-                this._cleanup[i] = () => {};
-                cleaner();
+            // Cleaning up meanwhile: a "while" ability of the copy, checked as a cleaner emits (an Isaac-like ability restoring
+            // its D6s), isn't set up again before its own cleaner takes it off (see whileConditionEffect).
+            this._cleaningUp++;
+            try {
+                for (let i = this._cleanup.length - 1; i >= originalState.cleanup.length; i--) {
+                    const cleaner = this._cleanup[i];
+                    // Gone: a cleaner that ran ended the copy itself (an Isaac-like ability restoring its D6s), which ran
+                    // the ones left and shortened the list.
+                    if (cleaner === undefined) continue;
+                    // Emptied before it runs: a cleaner that removes another one (removeCleaner) and runs it
+                    // must not run one that already ran (e.g. a conditional stat modifier would be removed twice).
+                    this._cleanup[i] = () => {};
+                    cleaner();
+                }
+            } finally {
+                this._cleaningUp--;
             }
             for (const cleaner of ran)
                 this._copyCleaners.delete(cleaner);

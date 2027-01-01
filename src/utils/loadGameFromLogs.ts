@@ -95,8 +95,12 @@ function assertStateMatches(game: Game, recorded: DetailedState | undefined): vo
     throw replayError(`Current game state does not match GameState entry from logs. Differences:\n${found.map((difference, i) => `${i + 1}. ${difference}`).join("\n")}`);
 }
 
-/** Answers the game's prompts with the SubmitSelection entries of the logs instead of waiting for the players. */
-function answerPromptsFromLogs(game: Game, logs: HistoricEntry[]): void {
+/**
+ * Answers the game's prompts with the SubmitSelection entries of the logs instead of waiting for the players. The hook's
+ * `beforePrompt` runs as a prompt opens, before it is answered.
+ */
+function answerPromptsFromLogs(game: Game, logs: HistoricEntry[]): { beforePrompt?: () => void } {
+  const hook: { beforePrompt?: () => void } = {};
   // Prompts open in requestId order: each one takes the first remaining answer of its player.
   const answers = logs
     .filter((entry): entry is SubmitSelectionEntry => isUserRequestEntry(entry) && entry.type === "SubmitSelection")
@@ -112,6 +116,10 @@ function answerPromptsFromLogs(game: Game, logs: HistoricEntry[]): void {
   };
 
   game.selectMultiple = async (selections) => {
+    hook.beforePrompt?.();
+    // The state is dispatched as the prompts open and after each answer, as live (SelectionHandler.selectMultiple and
+    // submitSelection): dispatch() changes the game (it ends a combat left without a monster), at the same moments.
+    game.dispatch();
     const results = [];
     for (const selection of selections) {
       const index = answers.findIndex((answer) => answer.issuer === selection.player.id);
@@ -131,11 +139,13 @@ function answerPromptsFromLogs(game: Game, logs: HistoricEntry[]): void {
         return option;
       });
       results.push({ playerId: answer.issuer, selected, remaining: selection.options.filter((option) => !selected.includes(option)) });
+      game.dispatch();
       if (waiting.length > 0)
         queueMicrotask(releaseNext);
     }
     return results;
   };
+  return hook;
 }
 
 /** Rebuilds a game by replaying the requests of its logs; the prompts they open get the recorded answers. */
@@ -148,7 +158,7 @@ export async function loadGameFromLogs(
 
   const game = new Game(findInitialSeed(logs));
   const liveSelectMultiple = game.selectMultiple;
-  answerPromptsFromLogs(game, logs);
+  const prompts = answerPromptsFromLogs(game, logs);
   const playerOf = (request: { issuer: string }) => game.entityHandler.getPlayerById(request.issuer);
   const seedsAppliedDuringStart = new Set<HistoricEntry>();
   let startNotAwaited = false;
@@ -187,18 +197,38 @@ export async function loadGameFromLogs(
             void game.start(entry.players);
             game.addToHistory(entry);
             startNotAwaited = true;
+            // What start() draws up to where it waits for the players (a prompt) or ends, it drew live with the game's seed:
+            // the reseed at the end of this function comes after (a rollback of the first request would otherwise change
+            // the rolls of a "when this enters play" seen before it).
+            await game.waitUntilSettled();
             break;
           }
+          // Seeds before the first request come from loads during the start, which reseeded (see the end of this function)
+          // where it settled (branch above): at its first prompt, or once it ended. Applied at the same point, the rest of
+          // start() consumes the same random values.
+          const seeds: RandomSeedEntry[] = [];
+          for (const next of logs.slice(index + 1)) {
+            if (isRandomSeed(next)) {
+              seeds.push(next);
+              seedsAppliedDuringStart.add(next);
+            } else if (isUserRequestEntry(next) && !IGNORED_REQUESTS.has(next.type)) break;
+          }
+          let reseeded = false;
+          const reseed = (): void => {
+            if (reseeded) return;
+            reseeded = true;
+            for (const next of seeds)
+              game.seed = next.seed;
+          };
+          prompts.beforePrompt = reseed;
           const started = game.start(entry.players);
           game.addToHistory(entry);
-          // Seeds right after Start come from loads that reseeded (see the end of this function) without awaiting
-          // start() (branch above): apply them at the same point so the rest of start() consumes the same random values.
-          for (const next of logs.slice(index + 1)) {
-            if (!isRandomSeed(next)) break;
-            game.seed = next.seed;
-            seedsAppliedDuringStart.add(next);
+          try {
+            await started;
+          } finally {
+            prompts.beforePrompt = undefined;
           }
-          await started;
+          reseed();
           await game.awaitPromises();
           break;
         }

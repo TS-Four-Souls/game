@@ -1100,7 +1100,9 @@ export class Game {
   private checkState(): void {
     if (this._checkingState || this.stateCheckers.size === 0) return;
     this._checkingState = true;
-    try { for (const check of [...this.stateCheckers]) check(); } finally { this._checkingState = false; }
+    // One a check before it took off (its card lost its abilities: "each item … loses all other abilities") isn't run: it
+    // would set up again, on a card without the ability, what nothing then undoes.
+    try { for (const check of [...this.stateCheckers]) if (this.stateCheckers.has(check)) check(); } finally { this._checkingState = false; }
   }
   /** Run at each dispatch: lasting abilities "while …" (whileConditionEffect). */
   readonly stateCheckers = new Set<() => void>();

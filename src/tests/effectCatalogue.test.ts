@@ -465,6 +465,11 @@ describe("Costs", () => {
         it(`"${cost.text}" is paid before the effect`, async () => {
             const n = cost.slots?.map(([min]) => min);
             const ability: AbilityNode = { kind: "paid", cost: { id: cost.id, n }, effect: { kind: "leaf", id: "gain-xc", n: [1] } };
+            // On an item, "Discard your hand:" is free with no loot card: refused (see the validator's loops).
+            if (cost.id === "discard-your-hand") {
+                expect(validateAbility(ability, "item").map(i => i.message.key)).toEqual(["customIssues.ability.freeWithEmptyHand"]);
+                return;
+            }
             expect(validateAbility(ability, "item")).toEqual([]);
             const w = await makeWorld();
             const card = makeCard(w.game, "item", [renderAbility(ability)]) as ItemCard;

@@ -1210,6 +1210,16 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
                 if (!cost) issues.push({ path: ["cost"], message: msg("customIssues.ability.unknownCost", { id: node.cost.id }) });
                 else checkNumbers(cost.slots, node.cost.n, ["cost"], issues);
             } else if (node.kind === "paid") issues.push({ path: ["cost"], message: msg("customIssues.ability.paidNeedsCost") });
+            const said = renderEffect(node.effect).toLowerCase();
+            // Loops a bot (or a player) can run forever, found by the fuzz (stacks of 2000 effects): "[Tap Effect] … Recharge
+            // this." with the ability kept (officially: on a roll's result, or once this became a copy of another item)…
+            if (node.kind === "tap" && /(^|[.\n] *)recharge this\b/.test(said) && !/\bthis becomes a copy\b/.test(said))
+                issues.push({ path: ["effect"], message: msg("customIssues.ability.rechargesItself") });
+            // … and "Discard your hand:" on a card used again and again (not a loot card, played once), free with no loot
+            // card, for an effect that doesn't use them (officially: a loot card's "where x is the number of loot cards
+            // discarded").
+            if (node.cost?.id === "discard-your-hand" && kind !== "loot" && !/\bdiscarded\b/.test(said))
+                issues.push({ path: ["cost"], message: msg("customIssues.ability.freeWithEmptyHand") });
             checkEffect(node.effect, { ...top, cost: node.cost?.id, destroyed: node.cost?.id === "destroy-this" }, ["effect"], issues);
             break;
         }
@@ -1255,6 +1265,11 @@ export function validateAbility(node: AbilityNode, kind: CardKind): CatalogueIss
                 issues.push({ path: ["effect"], message: msg("customIssues.ability.saysOr", { ...words("or"), example: "would roll a 1 or 2" }) });
             if (trigger.theyAsYou && renderEffect(node.effect).includes("they"))
                 issues.push({ path: ["effect"], message: msg("customIssues.ability.saysThey", words("they", "you")) });
+            // "Each time you would deal damage …, the active player deals 3 damage …": sets itself off again and again (not
+            // on a roll's result, nor a choice to; officially: combat damage, not set off by the damage it deals).
+            const effectText = renderEffect(node.effect).toLowerCase();
+            if ((node.id === "you-deal-damage" || node.id === "you-would-deal-damage") && /\bdeals? /.test(effectText) && !/roll-|\bmay\b/.test(effectText))
+                issues.push({ path: ["effect"], message: msg("customIssues.ability.triggersItself") });
             const as = trigger.as && !(trigger.thisStays && /^this\b/.test(renderEffect(node.effect))) ? trigger.as : undefined;
             checkEffect(node.effect, { ...top, family: as ?? family, thisIsMonster: as !== undefined && family === "m", modes: ["r"], gives: trigger.gives, inTrigger: true, trigger: node.id, aboutThis: /\bthis\b/.test(trigger.text), afterVerbWord: trigger.they === true, they: trigger.they === true, theyMay: trigger.theyMay === true }, ["effect"], issues);
             break;

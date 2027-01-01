@@ -4,7 +4,7 @@ import { customCardToEngineJson } from "@/models/customSets";
 import type { Player } from "@/models/entities/player";
 import type { Game } from "@/models/game";
 import type { CustomCard } from "@/shared/customCards";
-import { eachText, renderAbility, validateAbility, type AbilityNode, type EffectNode } from "@/shared/effectCatalogue";
+import { eachText, renderAbility, validateAbility, type AbilityNode, type CardKind, type EffectNode } from "@/shared/effectCatalogue";
 import { makeWorld, type World } from "../../scripts/effectAuditWorld";
 import { TargetBuilder } from "@/models/targetBuilder";
 import { EffectData } from "@/models/cards";
@@ -227,6 +227,28 @@ describe("Forms the fuzz found refused by the parser", () => {
         const w = await makeWorld();
         expect(() => makeCard(w.game, "loot", [text("loot", { kind: "play", effect: { kind: "sequence", link: "then", parts: [loot, double] } })])).not.toThrow();
     });
+
+    // Fuzz run of 2027-01-01: the 4 slowest games were loops a bot ran on and on (stacks of 2000 effects).
+    it("refuses abilities that can be used, or set themselves off, again and again", () => {
+        const keys = (node: AbilityNode, kind: CardKind = "item") => validateAbility(node, kind).map(i => i.message.key);
+        const leaf = (id: string, n?: number[]): EffectNode => ({ kind: "leaf", id, ...(n ? { n } : {}) });
+        const recharge = leaf("recharge-this"), gain = leaf("gain-xc", [4]);
+        // "[Tap Effect] Gain 4¢. Recharge this." — but on a roll's result, or once this became a copy, as official cards.
+        expect(keys({ kind: "tap", effect: { kind: "sequence", link: "period", parts: [gain, recharge] } })).toContain("customIssues.ability.rechargesItself");
+        expect(keys({ kind: "tap", effect: { kind: "roll", results: [{ from: 1, to: 5, effect: gain }, { from: 6, to: 6, effect: recharge }] } })).toEqual([]);
+        expect(keys({ kind: "tap", effect: leaf("choose-a-shop-item-this-becomes-a-copy-of-that-item-till-the-sta") })).toEqual([]);
+        // "Each time you would deal damage …, the active player deals 3 damage divided …" — but not on a roll's result.
+        const deal = leaf("the-active-player-deals-x-damage-divided-as-they-choose-to-any-n", [3]);
+        expect(keys({ kind: "trigger", id: "you-would-deal-damage", effect: deal })).toContain("customIssues.ability.triggersItself");
+        expect(keys({ kind: "trigger", id: "you-deal-damage", effect: leaf("deal-x-damage-to-a-monster-or-player", [1]) })).toContain("customIssues.ability.triggersItself");
+        expect(keys({ kind: "trigger", id: "you-deal-damage", effect: gain })).toEqual([]);
+        expect(keys({ kind: "trigger", id: "you-would-deal-damage", effect: { kind: "roll", results: [{ from: 1, to: 3, effect: deal }, { from: 4, to: 6, effect: gain }] } })).toEqual([]);
+        // "[Paid Effect] Discard your hand: Gain 4¢." is free with no loot card, on an item (a loot card is played once);
+        // "… where X is the number of loot cards discarded" uses them.
+        expect(keys({ kind: "paid", cost: { id: "discard-your-hand" }, effect: gain })).toContain("customIssues.ability.freeWithEmptyHand");
+        expect(keys({ kind: "paid", cost: { id: "discard-your-hand" }, effect: gain }, "loot")).toEqual([]);
+        expect(keys({ kind: "paid", cost: { id: "discard-your-hand" }, effect: leaf("deal-x-damage-divided-as-you-choose-to-any-number-of-monsters-or") }, "loot")).toEqual([]);
+    });
 });
 
 describe("\"Destroy a soul you control\" as a cost", () => {
@@ -326,6 +348,44 @@ describe("While: what the ability sets up", () => {
         holds = false;
         w.game.dispatch();
         expect(on).toBe(0);
+    });
+
+    // Fuzz run of 2027-01-01: "While you have no loot cards in your hand, … each item … loses all other abilities." turned
+    // on at a dispatch, and the other items' "while" abilities, taken off by it, were still checked in that dispatch: one
+    // set up "you take no combat damage …" again on an item without it, which nothing undid.
+    it("isn't checked in a dispatch once a check before it took it off", async () => {
+        const w = await makeWorld();
+        const [first, second] = [0, 1].map(() => makeCard(w.game, "item", ["Gain 1¢."]) as ItemCard);
+        for (const item of [first!, second!]) w.game.cardHandler.addInPlay(w.p1, item);
+        let holds = false;
+        let on = 0;
+        // The first one's ability takes the second one's off (as its card losing its abilities would).
+        whileConditionEffect(() => holds, [() => { second!.unsubscribeOwnAbilities(); return true; }], w.game)(new EffectData(first!, () => w.p1, []));
+        whileConditionEffect(() => holds, [() => { on++; second!.cleaners.push(() => { on--; }); return true; }], w.game)(new EffectData(second!, () => w.p1, []));
+        holds = true;
+        w.game.dispatch();
+        expect(on).toBe(0);
+    });
+
+    // Fuzz run of 2027-01-01: a copy of the card with "While you have no loot cards in your hand, each item has "↷ …" and
+    // eternal and loses all other abilities" ended; restoring the D6s emitted, and the copy's "while", checked then, set
+    // up again what the end of the copy then dropped without undoing it (a listener left for good).
+    it("isn't set up again while the end of a copy of its card undoes it", async () => {
+        const w = await makeWorld();
+        const item = makeCard(w.game, "item", ["Gain 1¢."]) as ItemCard;
+        w.game.cardHandler.addInPlay(w.p1, item);
+        const { restore } = item.becomesCopyOf(item);
+        let holds = false;
+        let on = 0;
+        whileConditionEffect(() => holds, [() => { on++; item.cleaners.push(() => { on--; }); return true; }], w.game)(new EffectData(item, () => w.p1, []));
+        item.cleaners.push(() => w.game.dispatch()); // a cleaner that emits, run after what the ability set up
+        holds = true;
+        w.game.dispatch();
+        expect(on).toBe(1);
+        restore();
+        expect(on).toBe(0);
+        w.game.dispatch();
+        expect(on).toBe(0); // gone with the copy
     });
 });
 
