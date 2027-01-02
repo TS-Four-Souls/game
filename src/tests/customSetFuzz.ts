@@ -336,10 +336,8 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
                 const choices = (["top", ...game.shop.cardsOnTop.map((_, i) => i)] as ("top" | number)[]).filter(i => game.actions.canPurchase(bot.me, i) === true);
                 (action as PurchaseAction).index = choices.length > 0 ? choices[Math.floor(game.random() * choices.length)]! : 0;
             } else if (action.type === ActionType.USE_ITEM) {
-                const a = action as UseItemAction;
-                const targets = TargetBuilder.buildRandomValidTargets(game, bot.me, a.item, "inPlay");
-                if (typeof targets === "string") continue;
-                a.targets = targets.targets; a.index = targets.index;
+                // An ability it may still use this turn (Bot.MAX_SAME_ABILITY_USES_PER_TURN), with its targets.
+                if (!bot.chooseUse(action as UseItemAction)) continue;
             } else if (action.type === ActionType.PLAY_LOOT) {
                 const a = action as PlayLootAction;
                 const targets = TargetBuilder.buildRandomValidTargets(game, bot.me, bot.me.hand.playableCards[a.index]!, "hand");

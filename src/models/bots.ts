@@ -158,9 +158,17 @@ export class UseItemAction extends Action {
     private _targets: any[] = []
     private _index: number | "tap" = 0;
     private _item: ItemCard;
-    constructor(me: Player, item: ItemCard) {
+    private _allows: (index: number | "tap") => boolean;
+    /** @param allows the abilities (by index) that may be used: all of them by default. */
+    constructor(me: Player, item: ItemCard, allows: (index: number | "tap") => boolean = () => true) {
         super(ActionType.USE_ITEM, async (game) => {await game.activateItem(me, item, this._targets, this._index)}, me);
         this._item = item;
+        this._allows = allows;
+    }
+
+    /** Whether the ability with this index may be used. */
+    allows(index: number | "tap"): boolean {
+        return this._allows(index);
     }
 
     set targets(targets: any[]) {
@@ -169,6 +177,9 @@ export class UseItemAction extends Action {
     set index(index: number | "tap") {
         this._index = index;
     }
+    get index(): number | "tap" {
+        return this._index;
+    }
     get item(): ItemCard {
         return this._item;
     }
@@ -176,7 +187,7 @@ export class UseItemAction extends Action {
     isFeasible(game: Game): boolean {
         const me = this.me;
         if (!me.canIActivateThisTurn) return false;
-        if(!this._item.activeEffectList.some(e => TargetBuilder.validTargetExists(game, me, this._item, e.index, e.visualEffectBox.startIndex) === true)) return false;
+        if(!this._item.activeEffectList.some(e => this._allows(e.index) && TargetBuilder.validTargetExists(game, me, this._item, e.index, e.visualEffectBox.startIndex) === true)) return false;
         return game.actions.canActivate(this._item, me) === true;
     }
 }
@@ -194,14 +205,55 @@ export class CancelPurchaseAction extends Action {
 
 // todo: randomize item targets and index.
 export class Bot {
+    /**
+     * Uses of one ability of one item a turn, at most: a cheap ability used over and over ("Put a counter on this:", each
+     * use adding a delayed effect) makes long turns, and stacks, that test nothing more.
+     */
+    static readonly MAX_SAME_ABILITY_USES_PER_TURN = 3;
     private _game: Game;
     private _me: Player;
     private _maxNbActivationsPerTurn: number = 100; // To avoid long loops.
     public _useItemThisTurnCount: number = 0;
+    /** This turn's uses of each ability, by item (globalId) and ability index. */
+    private _abilityUses = new Map<string, number>();
+    private _turnId: number | undefined = undefined;
 
     constructor(game: Game, me: Player) {
         this._game = game;
         this._me = me;
+    }
+
+    /** The counts of this turn: a new turn starts them again. */
+    private startTurnCounts(): void {
+        const turnId = this._game.turnHandler.turnId;
+        if (turnId === this._turnId) return;
+        this._turnId = turnId;
+        this._abilityUses.clear();
+        this._useItemThisTurnCount = 0;
+    }
+
+    private static abilityKey(item: ItemCard, index: number | "tap"): string {
+        return `${item.globalId}:${index}`;
+    }
+
+    /** Whether the bot may still use this ability of the item this turn. */
+    mayUse(item: ItemCard, index: number | "tap"): boolean {
+        this.startTurnCounts();
+        return (this._abilityUses.get(Bot.abilityKey(item, index)) ?? 0) < Bot.MAX_SAME_ABILITY_USES_PER_TURN;
+    }
+
+    /**
+     * Picks one of the item's abilities the bot may still use this turn, with random valid targets, and counts the use.
+     * @returns false when there is none (none it may use has valid targets, or can be paid).
+     */
+    chooseUse(action: UseItemAction): boolean {
+        const chosen = TargetBuilder.buildRandomValidTargets(this._game, this._me, action.item, "inPlay", index => action.allows(index));
+        if (typeof chosen === "string") return false;
+        action.targets = chosen.targets;
+        action.index = chosen.index;
+        const key = Bot.abilityKey(action.item, chosen.index);
+        this._abilityUses.set(key, (this._abilityUses.get(key) ?? 0) + 1);
+        return true;
     }
 
     get game(): Game {
@@ -221,7 +273,7 @@ export class Bot {
             new RollAction(this._me),
             new ResolveStackAction(this._me),
             ...this._me.hand.playableCards.map((card, index) => new PlayLootAction(this._me, index)),
-            ...this._me.inPlay.filter(card => card.activeEffectList.length > 0).map(card => new UseItemAction(this._me, card as ItemCard)),
+            ...this._me.inPlay.filter(card => card.activeEffectList.length > 0).map(card => new UseItemAction(this._me, card as ItemCard, index => this.mayUse(card as ItemCard, index))),
             ...(this._me.isEngagedInCombat ? [new DeclareAttackOnEntityAction(this._me, "topDeck"), ...this.game.attackableEntities.map(e => new DeclareAttackOnEntityAction(this._me, e))] : []),
             new PurchaseAction(this._me),
             new CancelPurchaseAction(this._me),
@@ -243,6 +295,7 @@ export class Bot {
     }
 
     get randomFeasibleAction(): Action | null {
+        this.startTurnCounts();
         const all = this.allActions;
         shuffle(this._game.random, all);
         for(const action of all) {

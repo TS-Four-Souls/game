@@ -860,11 +860,13 @@ export class TargetBuilder {
         return true;
     }
 
+    /** @param allows the abilities (by index) that may be chosen: all of them by default (a bot's limit on uses). */
     static buildRandomValidTargets(
         game: Game,
         player: Player,
         item: ItemCard,
-        where: "inPlay" | "hand"
+        where: "inPlay" | "hand",
+        allows: (index: number | "tap") => boolean = () => true
     ): string | {index: number | "tap"; targets: any[]} {
         
         if(!item)
@@ -878,6 +880,9 @@ export class TargetBuilder {
         for(const id of indices)
         {
             const effectId = id.index;
+            // Skipped after the shuffle: the same random draws whatever is allowed.
+            if(!allows(effectId))
+                continue;
             if(effectId !== "tap")
                 {
                     const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, item.activeEffectList.find(e => e.index === effectId)?.description || "");

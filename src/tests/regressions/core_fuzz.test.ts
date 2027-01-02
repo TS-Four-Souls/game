@@ -37,10 +37,7 @@ describe("Random-play fuzz (opt-in: FUZZ_GAMES=n)", () => {
                         if (action.type === ActionType.PURCHASE) {
                             (action as PurchaseAction).index = game.actions.canPurchase(bot.me, "top") === true ? "top" : 0;
                         } else if (action.type === ActionType.USE_ITEM) {
-                            const a = action as UseItemAction;
-                            const r = TargetBuilder.buildRandomValidTargets(game, bot.me, a.item, "inPlay");
-                            if (typeof r === "string") continue;
-                            a.targets = r.targets; a.index = r.index;
+                            if (!bot.chooseUse(action as UseItemAction)) continue;
                         } else if (action.type === ActionType.PLAY_LOOT) {
                             const a = action as PlayLootAction;
                             const card = bot.me.hand.playableCards[a.index]!;
