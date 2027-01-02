@@ -953,8 +953,9 @@ box: the author made the cards and images, or may share them, and agrees to thei
 - Kept for review (`network/customSetSubmissions.ts`): the file as `db/custom-submissions/<id>.fscards` (named by its
   id: nothing the sender wrote is in a path), its details in the `custom_set_submissions` table of `db/db.sqlite`.
 - Limits (`CUSTOM_CARD_LIMITS.submission`): a 3000-character message, 3 sets an hour per address and 30 from all
-  addresses (an address behind a proxy is read from its header, which can be forged), 2 GiB of files in all. The same
-  content twice (manifest and images, whatever the zip settings) is refused.
+  addresses (`network/rateLimit.ts`: behind a proxy, the address is read from the proxy's header only, see
+  INSTALLATION.md; a submission counts as it begins, and is given back if it isn't kept), 2 GiB of files in all. The
+  same content twice (manifest and images, whatever the zip settings) is refused.
 
 **Reviewing.** The admin page lists the submissions ("Custom set submissions"): set, author, cards, languages, size,
 email, message. Its status is `new`, `reviewed`, `imported` or `declined` (`adminChangeSubmissionStatus`); imported and

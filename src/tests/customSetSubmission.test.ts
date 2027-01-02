@@ -141,6 +141,25 @@ describe("Custom set submissions", () => {
     const justFits = { ...store, storedBytes: () => CUSTOM_CARD_LIMITS.submission.storedBytesTotal - fullSet.byteLength };
     expect((await submitCustomSet(fullSet, form(), address(), justFits)).status).toBe(200);
   });
+
+  it("counts a submission as it begins: sent at once from an address, 3 are kept and the 4th refused", async () => {
+    const { store } = memoryStore();
+    const one = address();
+    const sets = await Promise.all([1, 2, 3, 4].map((i) => archive(manifest(`atonce${i}`, [lootCard("zap")]))));
+    // All sent before the first is checked (each waits in the upload queue): each counts already.
+    const statuses = await Promise.all(sets.map((set) => submitCustomSet(set, form(), one, store).then((r) => r.status)));
+    expect(statuses.toSorted()).toEqual([200, 200, 200, 429]);
+    expect(store.list()).toHaveLength(3);
+  });
+
+  it("gives back a submission that isn't kept: refused ones don't count", async () => {
+    const { store } = memoryStore();
+    const one = address();
+    const badImage = await archive(manifest("badimage", [lootCard("zap")]), { "images/zap/en.png": await cardImage("landscape") });
+    for (let i = 0; i < 4; i++) expect((await submitCustomSet(badImage, form(), one, store)).status).toBe(400);
+    const sets = await Promise.all([1, 2, 3].map((i) => archive(manifest(`after${i}`, [lootCard("zap")]))));
+    for (const set of sets) expect((await submitCustomSet(set, form(), one, store)).status).toBe(200);
+  });
 });
 
 class FakeSocket {

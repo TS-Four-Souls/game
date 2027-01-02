@@ -4,9 +4,12 @@ import type { ClientToServerEvents, ServerToClientEvents } from "./shared/api";
 import { enterIntroStep } from "./network/introStep";
 import { roomManager } from "./network/roomManager";
 import { handleCustomSetRequest } from "./network/customSetHttp";
+import { senderAddress } from "./network/rateLimit";
 
 const PORT = process.env.PORT || 3000;
 const HOSTNAME = process.env.HOSTNAME || "localhost";
+/** A proxy with a public address (a CDN) is in front of the server: its headers give the sender's address. */
+const TRUST_PROXY_HEADERS = process.env.TRUST_PROXY_HEADERS === "true";
 const io = new Server<ClientToServerEvents, ServerToClientEvents>();
 
 const engine = new Engine({
@@ -53,9 +56,8 @@ export default {
   ...engineHandler,
   // Custom set uploads, catalogues and images (network/customSetHttp.ts); everything else is socket.io.
   fetch(req: Request, server: Parameters<typeof engineHandler.fetch>[1]) {
-    // Behind a proxy, the sender's address is in its header.
-    const address = (): string =>
-      req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? server.requestIP(req)?.address ?? "unknown";
+    // Behind a proxy, the sender's address is in its header (only a proxy's: see senderAddress).
+    const address = (): string => senderAddress(req.headers, server.requestIP(req)?.address, TRUST_PROXY_HEADERS ? () => true : undefined);
     return handleCustomSetRequest(req, address) ?? engineHandler.fetch(req, server);
   },
 };

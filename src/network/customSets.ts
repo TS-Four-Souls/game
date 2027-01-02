@@ -28,6 +28,7 @@ import {
   validateCustomSetManifest,
 } from "@/shared/customCards";
 import type { GenericCardType } from "@/types/cardTypes";
+import { SlidingWindowLimiter } from "./rateLimit";
 import { RoomManager } from "./roomManager";
 import type { Room } from "./types";
 
@@ -56,18 +57,8 @@ export const customSetMemory = {
   },
 };
 
-const uploadTimes = new Map<string, number[]>();
-/** Records an upload for this connection, or returns false when it went over the limit. */
-function allowUpload(connectionId: string, now = Date.now()): boolean {
-  const recent = (uploadTimes.get(connectionId) ?? []).filter((t) => now - t < 60_000);
-  if (recent.length >= L.server.uploadsPerConnectionPerMinute) {
-    uploadTimes.set(connectionId, recent);
-    return false;
-  }
-  recent.push(now);
-  uploadTimes.set(connectionId, recent);
-  return true;
-}
+/** Uploads of the last minute, by connection. */
+const uploads = new SlidingWindowLimiter(L.server.uploadsPerConnectionPerMinute, 60_000);
 
 const MAX_WAITING = 20;
 let running = 0;
@@ -142,7 +133,7 @@ const MB = 1024 * 1024;
 export async function addCustomSetToRoom(room: Room, archive: Uint8Array, connectionId: string): Promise<CustomSetUploadResponse> {
   if (room.game !== undefined) return failure(409, GAME_STARTED);
   if (uploading.has(room)) return failure(409, customIssue("customIssues.upload.uploading"));
-  if (!allowUpload(connectionId)) return failure(429, customIssue("customIssues.upload.tooMany"));
+  if (!uploads.take(connectionId)) return failure(429, customIssue("customIssues.upload.tooMany"));
 
   uploading.add(room);
   try {

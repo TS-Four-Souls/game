@@ -22,6 +22,7 @@ import {
 import { checkCardImage } from "@/models/customSetImages";
 import { customManifestHash, validateCustomSet } from "@/models/customSets";
 import { inQueue } from "./customSets";
+import { SlidingWindowLimiter } from "./rateLimit";
 
 const L = CUSTOM_CARD_LIMITS.submission;
 
@@ -166,28 +167,33 @@ export function removeSubmissionFiles(dir: string): void {
 /* Rate limits */
 
 const HOUR = 60 * 60_000;
-/** Submissions of the last hour, by address, and all together: an address can be spoofed through a proxy header. */
-const recent = new Map<string, number[]>();
-let recentAll: number[] = [];
 /** More than that, from all addresses together, in an hour, is refused. */
 export const SUBMISSIONS_PER_HOUR_TOTAL = 30;
+/** Submissions of the last hour, by address, and from all addresses together (someone can send from many). */
+const byAddress = new SlidingWindowLimiter(L.perAddressPerHour, HOUR);
+const fromAll = new SlidingWindowLimiter(SUBMISSIONS_PER_HOUR_TOTAL, HOUR);
+const ALL = "all";
 
-function allowSubmission(address: string, now: number): boolean {
-  recentAll = recentAll.filter((t) => now - t < HOUR);
-  const mine = (recent.get(address) ?? []).filter((t) => now - t < HOUR);
-  recent.set(address, mine);
-  return mine.length < L.perAddressPerHour && recentAll.length < SUBMISSIONS_PER_HOUR_TOTAL;
+/**
+ * Counts a submission as it begins, or returns false when it is over a limit. Those still being checked count: several
+ * sent at once can't all pass before the first is kept. One that isn't kept is given back (releaseSubmission).
+ */
+function takeSubmission(address: string, now: number): boolean {
+  if (!byAddress.allows(address, now) || !fromAll.allows(ALL, now)) return false;
+  byAddress.record(address, now);
+  fromAll.record(ALL, now);
+  return true;
 }
 
-function recordSubmission(address: string, now: number): void {
-  recent.get(address)!.push(now);
-  recentAll.push(now);
+function releaseSubmission(address: string, now: number): void {
+  byAddress.release(address, now);
+  fromAll.release(ALL, now);
 }
 
 /** For tests: forgets the submissions of the last hour. */
 export function resetSubmissionRateLimits(): void {
-  recent.clear();
-  recentAll = [];
+  byAddress.clear();
+  fromAll.clear();
 }
 
 /* Submit */
@@ -229,17 +235,23 @@ export async function submitCustomSet(
   if (email !== "" && !EMAIL.test(email)) return failure(400, customIssue("customIssues.submit.invalidEmail"));
   if (archive.byteLength > CUSTOM_CARD_LIMITS.setFileMaxBytes)
     return failure(413, customIssue("customIssues.file.tooLarge", { max: CUSTOM_CARD_LIMITS.setFileMaxBytes / 1024 / 1024 }));
-  if (!allowSubmission(address, now)) return failure(429, customIssue("customIssues.submit.tooMany"));
+  if (!takeSubmission(address, now)) return failure(429, customIssue("customIssues.submit.tooMany"));
 
-  const checked = await inQueue(() => checkSubmission(archive));
-  if (checked === "busy") return failure(503, customIssue("customIssues.server.busy"));
-  if ("error" in checked) return checked;
-  if (store.hasContent(checked.contentHash)) return failure(409, customIssue("customIssues.submit.alreadySent"));
-  if (store.storedBytes() + archive.byteLength > L.storedBytesTotal) return failure(503, customIssue("customIssues.submit.serverFull"));
+  // Only a submission kept counts: a refused one is given back.
+  let kept = false;
+  try {
+    const checked = await inQueue(() => checkSubmission(archive));
+    if (checked === "busy") return failure(503, customIssue("customIssues.server.busy"));
+    if ("error" in checked) return checked;
+    if (store.hasContent(checked.contentHash)) return failure(409, customIssue("customIssues.submit.alreadySent"));
+    if (store.storedBytes() + archive.byteLength > L.storedBytesTotal) return failure(503, customIssue("customIssues.submit.serverFull"));
 
-  recordSubmission(address, now);
-  const id = store.add({ manifest: checked.manifest, message, email: email === "" ? null : email, contentHash: checked.contentHash, archive }, new Date(now));
-  return { status: 200, id };
+    const id = store.add({ manifest: checked.manifest, message, email: email === "" ? null : email, contentHash: checked.contentHash, archive }, new Date(now));
+    kept = true;
+    return { status: 200, id };
+  } finally {
+    if (!kept) releaseSubmission(address, now);
+  }
 }
 
 async function checkSubmission(archive: Uint8Array): Promise<{ manifest: CustomSetManifest; contentHash: string } | Failure> {

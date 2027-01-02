@@ -113,6 +113,8 @@ HOSTNAME=localhost
 
 Optional flags: `USE_REQUIEM=true` enables the unreleased Requiem and Warp Zone sets by default, and `USE_ROOMS=true` enables rooms by default. Tests set the flags they need themselves.
 
+The custom set submissions are rate limited by the sender's address. Behind a proxy on the same machine or a private network (nginx…), the server reads it from the proxy's `X-Real-IP` header, or the last address of `X-Forwarded-For`. Behind a proxy with a public address (a CDN), set `TRUST_PROXY_HEADERS=true`: otherwise every sender has the proxy's address.
+
 ## Configure the front end
 
 Create `front-astro/.env` with the same API key:
