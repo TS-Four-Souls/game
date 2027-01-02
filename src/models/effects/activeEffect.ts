@@ -714,6 +714,14 @@ function endCopyLayer(card: Card, layer: CopyLayer): void {
 }
 
 /**
+ * A character stays a character: "this becomes a copy" would make it that item, its stats with it. The card maker
+ * refuses it on one (validateCard); an uploaded set may still say it: the copy isn't made.
+ */
+function staysCharacter(card: Card): boolean {
+    return card instanceof CharacterCard;
+}
+
+/**
  * Makes the card a copy of another card, as a new copy layer.
  * @param setEndPoint subscribes the end of the copy, calling end(); returns the unsubscriber (a copy cleaner).
  */
@@ -742,7 +750,7 @@ export function becomesCopyOfItemIndefinitelyEffect(game: Game): SyncEffectFunct
     return (data: EffectData) => {
         const itemToCopy = data.next as ItemCard;
         const thisItem = data.it as ItemCard;
-        if (!game.getOwner(thisItem)) return false;
+        if (!game.getOwner(thisItem) || staysCharacter(thisItem)) return false;
         // A new indefinite copy ends the earlier one; temporary copies made since then go on, on top of it.
         for (const layer of copyLayersOf(thisItem).filter(l => l.kind === "indefinite"))
             endCopyLayer(thisItem, layer);
@@ -755,7 +763,7 @@ export function becomesCopyOfItemUntilEndOfTurnEffect(game: Game): SyncEffectFun
     return (data: EffectData) => {
         const itemToCopy = data.next as ItemCard;
         const thisItem = data.it as ItemCard;
-        if (!game.getOwner(thisItem)) return false;
+        if (!game.getOwner(thisItem) || staysCharacter(thisItem)) return false;
         // Made on top of the copies it already is (e.g. Undefined as a copy of Placebo copying Diplopia's ability):
         // it is a copy of them again when this one ends.
         addCopyLayer(game, thisItem, itemToCopy, "temporary", data.it,
@@ -770,7 +778,7 @@ export function becomesCopyOfItemUntilStartOfYourNextTurnAndRechargeEffect(game:
         const thisItem = data.it as ItemCard;
         // "Your next turn": the turn of the player controlling it now.
         const owner = game.getOwner(thisItem);
-        if (!owner) return false;
+        if (!owner || staysCharacter(thisItem)) return false;
         game.cardHandler.recharge(thisItem, data.it);
         // The copy ends as the next turn starts, before its "at the start of your turn" abilities trigger (e.g. Undefined's own).
         addCopyLayer(game, thisItem, itemToCopy, "temporary", data.it,
@@ -2633,6 +2641,8 @@ export function becomesCopyOfEternalItemLosesEternalEffect(game: Game): SyncEffe
             return false;
         if(!data.it || !(data.it instanceof ItemCard))
             throw GameError.behavior("Invalid source item for becomesCopyOfEternalItemLosesEternalEffect.");
+        if(staysCharacter(data.it))
+            return false;
         // Before the copy, so "on:card:copy:changed" listeners see it non-eternal.
         data.it.setEternal(false);
         data.it.becomesCopyOf(target, (card) => {

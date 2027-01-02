@@ -322,6 +322,13 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         for (const a of [destroyed, given, swapped]) expect(validateCard([a], "item")).toEqual([]);
     });
 
+    it("a character stays a character: the card maker refuses what would make it a copy of an item (the engine leaves it)", () => {
+        const copied: AbilityNode = { kind: "tap", effect: { kind: "leaf", id: "choose-a-non-eternal-passive-item-this-becomes-a-copy-of-that-it" } };
+        expect(validateCard([copied], "item", { character: true }).map(i => strictEnglish(i.message))).toEqual(["A character always stays a character: \"this becomes a copy\" can't make it an item."]);
+        // An item may.
+        expect(validateCard([copied], "item")).toEqual([]);
+    });
+
     it("attack modifiers come off in any order: a +1 leaving play after a -2 doesn't throw (a room discarded mid-resolution)", async () => {
         const { game, player1 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["b2-isaac", "b2-lilith"] });
         const base = player1.attackPoints;
@@ -454,6 +461,27 @@ describe("Found by the custom set bot games, second round (heavy M9)", () => {
         expect(player2!.inPlay).not.toContain(character);
         expect(player2!.inPlay).toContain(item);
         expect([player1.healthPoints, player1.attackPoints]).toEqual(stats);
+    });
+
+    // Set 1042231 (a fuzz night): "… Choose a non-eternal passive item. This becomes a copy of that item till end of turn."
+    // on the custom character made it that item, with the item's stats (none: its player had 0 [hp]).
+    it("a custom character's \"This becomes a copy of that item\" leaves the character as it is", async () => {
+        const card = (id: string, extra: Record<string, unknown>) => ({ id, boxes: {}, i18n: { en: { name: id } }, count: 1, minimumPlayers: 1, ...extra }) as unknown as CustomCard;
+        const hero = card("hero", { type: "character", effectOutcome: ["[Tap Effect] Choose a non-eternal passive item. This becomes a copy of that item till end of turn."], stats: { healthPoints: 2, attackPoints: 1 }, eternalCard: "relic" });
+        const relic = card("relic", { type: "eternal", effectOutcome: ["[Tap Effect] Loot 1."] });
+        const { game, player1, player2 } = await setupTestGame({ randomSeed: SETUP_SEED, characters: ["custom-start1-hero", "b2-isaac"], customCards: [customCardToEngineJson("start1", hero), customCardToEngineJson("start1", relic)] });
+        await game.resolveEntireStack();
+        const item = game.obtainCard("b2-belly_button") as ItemCard; // passive: no ↷ or paid ability
+        game.cardHandler.addInPlay(player2!, item);
+        const character = player1.character;
+        const before = [character.slug, player1.healthPoints, player1.attackPoints];
+        const target = TargetBuilder.buildRandomValidTargets(game, player1, character, "inPlay") as { index: number | "tap"; targets: never[] };
+        expect(target.targets as unknown[]).toContain(item);
+        await game.actions.useCard("character", player1, 0, target.targets, target.index);
+        for (let i = 0; i < 40 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        expect(player1.character).toBe(character);
+        expect(character.isCopyOfAnotherCard).toBe(false);
+        expect([character.slug, player1.healthPoints, player1.attackPoints]).toEqual(before);
     });
 
     it("an item destroyed while its \"this gains all of that item's abilities\" is on the stack gains nothing in the discard", async () => {

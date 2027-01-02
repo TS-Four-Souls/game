@@ -1336,7 +1336,8 @@ const ABOUT_BEING_ATTACKED = /\bagainst this\b|^when an attack is declared on th
  * - The card becomes an item once at most ("this becomes an item with" is found by its text). An event that becomes an
  *   item as it enters play has the item's abilities besides (abilityKind), at least one; an event that becomes an item
  *   with "…" has no other ability (the engine runs only that one on the event).
- * - A character (read as an item, with `character`) stays in play: nothing moves "this" (the engine leaves it).
+ * - A character (read as an item, with `character`) stays in play: nothing moves "this" (the engine leaves it). It stays
+ *   a character: nothing makes "this" a copy of an item (the engine leaves it too).
  */
 export function validateCard(abilities: readonly AbilityNode[], kind: CardKind, options: { character?: boolean } = {}): CatalogueIssue[] {
     const issues: CatalogueIssue[] = [];
@@ -1363,6 +1364,8 @@ export function validateCard(abilities: readonly AbilityNode[], kind: CardKind, 
             issues.push({ path: [i], message: ONE_TAP_ABILITY });
         const moves = options.character ? MOVES_THIS.exec(texts[i]!) : null;
         if (moves) issues.push({ path: [i], message: msg("customIssues.abilities.characterStays", { text: moves[0].toLowerCase() }) });
+        const copies = options.character ? BECOMES_A_COPY.exec(texts[i]!) : null;
+        if (copies) issues.push({ path: [i], message: msg("customIssues.abilities.characterStaysCharacter", { text: copies[0].toLowerCase() }) });
     });
     if (entersAsItem > 0 && abilities.length === entersAsItem)
         issues.push({ path: [abilities.findIndex(a => a.kind === "entersAsItem")], message: msg("customIssues.abilities.itemNeedsAbility") });
@@ -1372,6 +1375,8 @@ export function validateCard(abilities: readonly AbilityNode[], kind: CardKind, 
 const BECOMES_ITEM_WITH = /\b(this|it) becomes an item with "/i;
 /** What takes "this" out of play, or to another player: not a character (validateCard). */
 const MOVES_THIS = /\bdestroy this\b|\bgive this (card )?to\b|\bswap this with\b|\bthis becomes a soul\b|\bput this (into|on|in)\b/i;
+/** What makes "this" a copy of an item: not a character, which would become that item, its stats with it (validateCard). */
+const BECOMES_A_COPY = /\bthis becomes a copy\b/i;
 
 /**
  * The kind of card an ability is validated for (validateAbility): an event that becomes an item as it enters play
