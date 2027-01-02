@@ -31,6 +31,8 @@ export interface CorpusEntry {
     without?: string[];
     /** With `without`: the game of the shrunk set that showed it (the shrinking tries other games of the set), 0 if none. */
     variant?: number;
+    /** The bots' limit on the uses of one ability in a turn its game had (CustomFuzzOptions.sameAbilityUses); none: found before it. */
+    sameAbilityUses?: number;
     /** What the fix was, once fixed (commit or note). */
     fixed?: string;
 }
@@ -72,12 +74,14 @@ export function mixManifest(entry: CorpusEntry, seed: number): CustomSetManifest
  * was shrunk; with the engine of then: another since a fix, most often); then focus games, eternal items in odd ones,
  * every third a mix game (mixManifest).
  */
-export function corpusGame(entry: CorpusEntry, variant: number): Pick<CustomFuzzOptions, "manifest" | "without" | "variant" | "focus"> {
-    if (variant === 0) return { manifest: entry.manifest, without: entry.without ?? [], variant: entry.without?.length ? entry.variant ?? 0 : 0, focus: undefined };
+export function corpusGame(entry: CorpusEntry, variant: number): Pick<CustomFuzzOptions, "manifest" | "without" | "variant" | "focus" | "sameAbilityUses"> {
+    // Its games are played by bots as they were when it was found: without a limit on the uses of an ability before it.
+    const sameAbilityUses = entry.sameAbilityUses ?? Infinity;
+    if (variant === 0) return { manifest: entry.manifest, without: entry.without ?? [], variant: entry.without?.length ? entry.variant ?? 0 : 0, focus: undefined, sameAbilityUses };
     const mixed = variant % 3 === 0 ? mixManifest(entry, entry.seed * 1000 + variant) : undefined;
     // A mix the card maker would refuse (two cards that can't go together): the entry's own set instead.
     const manifest = mixed !== undefined && validateCustomSet(mixed).success ? mixed : entry.manifest;
-    return { manifest, without: manifest !== entry.manifest ? [] : entry.without ?? [], variant, focus: { eternal: variant % 2 === 1 } };
+    return { manifest, without: manifest !== entry.manifest ? [] : entry.without ?? [], variant, focus: { eternal: variant % 2 === 1 }, sameAbilityUses };
 }
 
 /**

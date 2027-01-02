@@ -29,9 +29,19 @@ describe("The fuzz corpus", () => {
     // showed nothing, and its fix seemed done.
     it("plays first the game an entry was found in: the shrunk set's", () => {
         const entry = { ...corpus[0]!, without: ["c6", "c7"], variant: 3 };
-        expect(corpusGame(entry, 0)).toEqual({ manifest: entry.manifest, without: ["c6", "c7"], variant: 3, focus: undefined });
+        expect(corpusGame(entry, 0)).toEqual({ manifest: entry.manifest, without: ["c6", "c7"], variant: 3, focus: undefined, sameAbilityUses: Infinity });
         expect(corpusGame({ ...entry, without: undefined }, 0).variant).toBe(0); // the whole set: the seed's own game
-        expect(corpusGame(entry, 1)).toEqual({ manifest: entry.manifest, without: ["c6", "c7"], variant: 1, focus: { eternal: true } });
+        expect(corpusGame(entry, 1)).toEqual({ manifest: entry.manifest, without: ["c6", "c7"], variant: 1, focus: { eternal: true }, sameAbilityUses: Infinity });
+    });
+
+    // The bots use one ability 3 times a turn at most since 2027-01-02 (Bot.MAX_SAME_ABILITY_USES_PER_TURN): an entry found
+    // before has no limit recorded, and its games are played without one, as when it was found.
+    it("plays its games with the bots' limit on the uses of an ability its game had, none if it has none", () => {
+        const entry = { ...corpus[0]!, sameAbilityUses: undefined };
+        expect(corpusGame(entry, 0).sameAbilityUses).toBe(Infinity);
+        expect(corpusGame(entry, 2).sameAbilityUses).toBe(Infinity);
+        expect(corpusGame({ ...entry, sameAbilityUses: 3 }, 0).sameAbilityUses).toBe(3);
+        expect(corpusGame({ ...entry, sameAbilityUses: 3 }, 2).sameAbilityUses).toBe(3);
     });
 });
 

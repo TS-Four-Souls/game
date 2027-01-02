@@ -51,7 +51,7 @@ const STUCK_MS = 240_000;
 const SHRINK_MS = 45 * 60_000;
 const CORPUS_GAMES = Number(option("corpus-games", "12"));
 
-interface GameLine { seed: number; problems: string[]; steps: number; ms: number; manifest?: unknown; without?: string[] }
+interface GameLine { seed: number; problems: string[]; steps: number; ms: number; manifest?: unknown; without?: string[]; sameAbilityUses?: number }
 interface CorpusLine { corpus: string; seed: number; variant: number; problems: string[]; steps: number; ms: number }
 interface Shrunk { seed: number; signature: string; reproduced: boolean; without: string[]; variant: number; cards: { id: string; type: string; subtype?: string; abilities: string[] }[] }
 interface Seen { firstSeen: string; lastSeen: string; games: number; seeds: number[]; example: string; shrunk?: Shrunk }
@@ -303,7 +303,9 @@ for (const [signature, group] of groups) {
         const without = shrunkHere ? s.without : game.without?.length ? game.without : undefined;
         // The shrunk set's game that showed it (another game of the set, at times): the corpus plays that one first.
         const variant = shrunkHere && s.variant !== 0 ? s.variant : undefined;
-        fs.writeFileSync(path.join(OPEN, `${name}.json`), JSON.stringify({ seed, signatures, found: today, manifest: game.manifest, ...(without ? { without } : {}), ...(variant !== undefined ? { variant } : {}) }) + "\n");
+        // The bots' limit its game had (fuzzCorpus.ts: an entry without it replays its game with none). Infinity is no JSON.
+        const limit = game.sameAbilityUses !== undefined && Number.isFinite(game.sameAbilityUses) ? { sameAbilityUses: game.sameAbilityUses } : {};
+        fs.writeFileSync(path.join(OPEN, `${name}.json`), JSON.stringify({ seed, signatures, found: today, manifest: game.manifest, ...(without ? { without } : {}), ...(variant !== undefined ? { variant } : {}), ...limit }) + "\n");
         savedCorpus.push(name);
     }
 }

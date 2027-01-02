@@ -88,9 +88,15 @@ export interface CustomFuzzOptions {
      * every custom item in play (eternal with `eternal`: nothing takes it away) and its custom loot cards in hand.
      */
     focus?: { eternal: boolean };
+    /**
+     * Uses of one ability of one item a bot makes in a turn, at most (Bot.MAX_SAME_ABILITY_USES_PER_TURN by default).
+     * Infinity: none, as the bots played before it (a corpus entry found then replays its game).
+     */
+    sameAbilityUses?: number;
 }
 
-export const DEFAULT_OPTIONS: CustomFuzzOptions = { steps: 1500, rounds: 12, extra: 0.05, cheats: 0.02, serializeEach: true, roundTrips: true, trace: false, maxStack: MAX_STACK };
+export const DEFAULT_OPTIONS: CustomFuzzOptions = { steps: 1500, rounds: 12, extra: 0.05, cheats: 0.02, serializeEach: true, roundTrips: true, trace: false, maxStack: MAX_STACK,
+    sameAbilityUses: Bot.MAX_SAME_ABILITY_USES_PER_TURN };
 
 export interface CustomFuzzResult {
     problems: string[];
@@ -256,7 +262,7 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
         // this enters play" ability) is an object of the card it stands for: that card is what must stay in the game.
         const root = (c: Card): Card => { while (c.standsFor !== undefined) c = c.standsFor; return c; };
         const initialCards = new Set(allZones(game).map(([, c]) => root(c)));
-        const bots = game.players.map(p => new Bot(game, p));
+        const bots = game.players.map(p => new Bot(game, p, options.sameAbilityUses));
         let turn = game.turnHandler.turnId;
         /** The temporary effects before the step being run: a turn change checks those only. */
         let temporaryBefore = temporaryEffectsNow(game);

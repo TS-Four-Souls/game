@@ -206,21 +206,24 @@ export class CancelPurchaseAction extends Action {
 // todo: randomize item targets and index.
 export class Bot {
     /**
-     * Uses of one ability of one item a turn, at most: a cheap ability used over and over ("Put a counter on this:", each
-     * use adding a delayed effect) makes long turns, and stacks, that test nothing more.
+     * Uses of one ability of one item a turn, at most, by default: a cheap ability used over and over ("Put a counter on
+     * this:", each use adding a delayed effect) makes long turns, and stacks, that test nothing more.
      */
     static readonly MAX_SAME_ABILITY_USES_PER_TURN = 3;
     private _game: Game;
     private _me: Player;
     private _maxNbActivationsPerTurn: number = 100; // To avoid long loops.
     public _useItemThisTurnCount: number = 0;
+    private _maxSameAbilityUses: number;
     /** This turn's uses of each ability, by item (globalId) and ability index. */
     private _abilityUses = new Map<string, number>();
     private _turnId: number | undefined = undefined;
 
-    constructor(game: Game, me: Player) {
+    /** @param maxSameAbilityUses uses of one ability of one item a turn, at most (Infinity: no limit, as bots had before). */
+    constructor(game: Game, me: Player, maxSameAbilityUses: number = Bot.MAX_SAME_ABILITY_USES_PER_TURN) {
         this._game = game;
         this._me = me;
+        this._maxSameAbilityUses = maxSameAbilityUses;
     }
 
     /** The counts of this turn: a new turn starts them again. */
@@ -239,7 +242,7 @@ export class Bot {
     /** Whether the bot may still use this ability of the item this turn. */
     mayUse(item: ItemCard, index: number | "tap"): boolean {
         this.startTurnCounts();
-        return (this._abilityUses.get(Bot.abilityKey(item, index)) ?? 0) < Bot.MAX_SAME_ABILITY_USES_PER_TURN;
+        return (this._abilityUses.get(Bot.abilityKey(item, index)) ?? 0) < this._maxSameAbilityUses;
     }
 
     /**

@@ -29,17 +29,20 @@ function seeds(): number[] {
     return spec.split(",").filter(Boolean).map(Number);
 }
 
+/** FUZZ_SAME_ABILITY_USES=Infinity plays a night's game from before the bots' limit on the uses of an ability (CustomFuzzOptions). */
+const sameAbilityUses = process.env.FUZZ_SAME_ABILITY_USES === undefined ? DEFAULT_OPTIONS.sameAbilityUses : Number(process.env.FUZZ_SAME_ABILITY_USES);
+
 async function play(seed: number, without: readonly string[], variant = 0) {
     const started = Date.now();
     try {
-        const r = await playCustomSetGame(seed, { ...DEFAULT_OPTIONS, without, variant });
+        const r = await playCustomSetGame(seed, { ...DEFAULT_OPTIONS, without, variant, sameAbilityUses });
         const ms = Date.now() - started; // the game's own (judged slow by its steps)
         const replays = Number(process.env.FUZZ_REPLAYS ?? 5);
         // (Not with cards left out: the replay plays the whole set.)
         const replayed = replays > 0 && seed % replays === 0 && without.length === 0 && variant === 0
             ? (await replayCustomSetGame(seed)).map(p => `REPLAY ${p}`) : [];
         const problems = [...r.problems, ...replayed];
-        return { seed, problems, steps: r.steps, ms, ...(problems.length > 0 ? { manifest: customFuzzSet(seed).manifest, without } : {}) };
+        return { seed, problems, steps: r.steps, ms, ...(problems.length > 0 ? { manifest: customFuzzSet(seed).manifest, without, sameAbilityUses } : {}) };
     } catch (e) {
         return { seed, problems: [`TEST THREW ${(e as Error).message} <- ${(e as Error).stack?.split("\n").filter(l => /^\s+at /.test(l)).slice(0, 5).join(" <- ")}`], steps: 0, ms: Date.now() - started };
     }
