@@ -587,8 +587,12 @@ export class CardHandler {
     this.ensureEffectsAttached(card);
     this.game.emit("on:enter:play", { eventIssuer: player, card: card });
     // Ensure the card knows its current owner and its effects are subscribed to that owner.
-    if (entersPlay)
+    if (entersPlay) {
+      // A new object: the counters saved with the abilities it had from items with gold counters (see
+      // copyAbilitiesFromGoldCounterItemsEffect) were on the card that left play.
+      delete card.tags.goldenCopyCounters;
       card.onAddInPlay(() => player);
+    }
     else {
       card.resubscribe(() => player);
       if (changeOfControl)

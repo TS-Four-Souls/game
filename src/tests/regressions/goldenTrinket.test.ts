@@ -1,8 +1,10 @@
 import { ItemCard, LootCard } from "@/models/cards";
-import { dischargeEachItemsAndRemoveCoins, emptyHands, setupTestGame } from "@/tests/testHelpers";
+import { dischargeEachItemsAndRemoveCoins, emptyHands, mockGameSelections, setupTestGame } from "@/tests/testHelpers";
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Player } from "@/models/entities/player";
 import { Game } from "@/models/game";
+import { customCardToEngineJson } from "@/models/customSets";
+import type { CustomCard } from "@/shared/customCards";
 
 // Found with the round-trip fuzz (inv-i229-1-289, inv-i287-8-1176): Golden Trinket kept the abilities an item with a gold
 // counter had when they were copied, not those it had after Magic Marker changed one of its numbers (or after that
@@ -132,5 +134,69 @@ describe("r-golden_trinket using an ability whose cost is to destroy it", () => 
         expect(game.cardHandler.isInPlay(trinket)).toBe(false);
         expect(player1.inPlay).toContain(boy);
         expect(player1.coins).toBeGreaterThan(0);
+    });
+});
+
+// The counters on the abilities an item has from items with gold counters (put on "this": the item) stay with it as it
+// changes control, as counters stay with an object till it leaves play (rules, Counters). Under a "while …", undoing what
+// the ability set up as it changed control also forgot them: the copies started again with none.
+describe("the counters on the abilities of items with gold counters", () => {
+    const WHILE = "While you have no loot cards in your hand, this has the abilities of other items with gold counters on them.";
+    const TRINKET = "This has the abilities of other items with gold counters on them.";
+    const custom = (text: string) => customCardToEngineJson("gw", { id: "g", type: "treasure", subtype: "ptreasure", effectOutcome: [text], boxes: {},
+        i18n: { en: { name: "g" } }, count: 1, minimumPlayers: 1 } as unknown as CustomCard);
+
+    /** b2-spoon_bender with a gold counter, then the custom item, in play for player 1, 2 counters on its copy. */
+    const setUp = async (text: string) => {
+        const { game, player1, player2 } = await setupTestGame({ characters: ["b2-isaac", "b2-lilith"], customCards: [custom(text)] });
+        await game.resolveEntireStack();
+        mockGameSelections(game);
+        for (const p of [player1, player2!]) for (const c of [...p.hand.cards]) game.cardHandler.takeFromZone(c);
+        const gold = game.obtainCard("b2-spoon_bender") as ItemCard;
+        game.cardHandler.addInPlay(player1, gold);
+        game.cardHandler.addToCounter(player1, gold, "golden", 1);
+        const item = game.obtainCard("custom-gw-g") as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        await game.resolveEntireStack();
+        const copies = () => (item.tags.copiedCards ?? []) as ItemCard[];
+        expect(copies().map(c => (c.tags.copiedFrom as ItemCard).slug)).toEqual(["b2-spoon_bender"]);
+        game.cardHandler.addToCounter(player1, copies()[0]!, "normal", 2);
+        /** The counters on its copy of b2-spoon_bender (none: no copy), and on the item. */
+        const counters = () => [copies().map(c => c.counters.value("normal")), item.counters.value("normal")];
+        expect(counters()).toEqual([[2], 2]);
+        return { game, player1, player2: player2!, item, counters };
+    };
+    const changeControl = async (game: Game, from: Player, to: Player, card: ItemCard) => {
+        game.cardHandler.removeInPlay(from, card, false, true);
+        game.cardHandler.addInPlay(to, card, true);
+        await game.resolveEntireStack();
+    };
+
+    for (const [label, text] of [["under a \"while …\"", WHILE], ["without one (as Golden Trinket)", TRINKET]] as const)
+        it(`stay through a change of control and back, ${label}`, async () => {
+            const { game, player1, player2, item, counters } = await setUp(text);
+            await changeControl(game, player1, player2, item);
+            expect(counters()).toEqual([[2], 2]);
+            await changeControl(game, player2, player1, item);
+            expect(counters()).toEqual([[2], 2]);
+        });
+
+    it("are back as the \"while …\" holds again", async () => {
+        const { game, player1, counters } = await setUp(WHILE);
+        const loot = game.obtainCard("b2-a_penny") as LootCard;
+        game.cardHandler.addCardToHand(player1, loot);
+        game.dispatch();
+        expect(counters()).toEqual([[], 0]); // it doesn't have the abilities now
+        game.cardHandler.takeFromZone(loot);
+        game.dispatch();
+        expect(counters()).toEqual([[2], 2]);
+    });
+
+    it("are not there once the item left play and entered it again: it is a new object", async () => {
+        const { game, player1, item, counters } = await setUp(WHILE);
+        game.cardHandler.takeFromZone(item);
+        game.cardHandler.addInPlay(player1, item);
+        await game.resolveEntireStack();
+        expect(counters()).toEqual([[0], 0]);
     });
 });

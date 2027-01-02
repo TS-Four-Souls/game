@@ -2365,18 +2365,11 @@ export function copyAbilitiesFromGoldCounterItemsEffect(game: Game): SyncEffectF
         data.it.tags.goldenAbilityRunning = true;
         // "Other items with gold counters on them": any item in play, whoever controls it.
         const goldenItems = game.inPlayItems.map(({ card }) => card).filter(item => copiable(item) && item.counters.value("golden") > 0);
-        // The copies' counters (levels...) when this changed control: the same gains go on, they don't start again.
-        // A copy cleaner forgets them, as when this leaves play (cleanup() runs it after the cleaner below saved them).
+        // The copies' counters (levels...) as the cleaner below saved them, this ability taken off (a change of control,
+        // a "while …" that stopped holding, a number changed): they are counters on this, which stay till it leaves play
+        // (rules, Counters): the same gains go on. Forgotten as it enters play again, a new object (CardHandler.addInPlay).
         const saved = data.it.tags.goldenCopyCounters as Map<ItemCard, Map<CounterType, number>> | undefined;
         data.it.tags.goldenCopyCounters = undefined;
-        if (data.it.tags.goldenCopyCountersForgotten !== true) {
-            data.it.tags.goldenCopyCountersForgotten = true;
-            const it = data.it;
-            it.pushCopyCleaner(() => {
-                it.tags.goldenCopyCounters = undefined;
-                it.tags.goldenCopyCountersForgotten = undefined;
-            });
-        }
         data.it.swapEffectInterfaces();
         let goldenCopies: ItemCard[] = [];
         for (const item of goldenItems) {
