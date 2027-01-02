@@ -54,13 +54,26 @@ function findInitialSeed(logs: HistoricEntry[]): string {
   return seed;
 }
 
+/**
+ * Clears the replacement groups' ids in a stack element, and in the stack elements it targets ("Cancel the effect of a
+ * loot card being played"): numbered as the game goes (Stack.newGroupId).
+ */
+function clearGroupIds(value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const item of value) clearGroupIds(item);
+  } else if (isObject(value)) {
+    if (isObject(value.reordering) && typeof value.reordering.groupId === "string") value.reordering.groupId = "";
+    for (const item of Object.values(value)) clearGroupIds(item);
+  }
+}
+
 /** Clears what legitimately differs between a game and its replay. */
-function normalizeState(state: DetailedState): DetailedState {
+export function normalizeState(state: DetailedState): DetailedState {
   const normalized = structuredClone(state);
   normalized.lastStackElementTimeStamp = 0;
   normalized.animations = [];
-  for (const element of [...normalized.history, ...normalized.stack])
-    if (element.reordering) element.reordering.groupId = "";
+  clearGroupIds(normalized.history);
+  clearGroupIds(normalized.stack);
   if (normalized.me.pendingSelection) normalized.me.pendingSelection.requestId = 0;
   return normalized;
 }
@@ -292,7 +305,7 @@ export async function loadGameFromLogs(
           helper.executeDebugGainCoinsRequest(game, entry.payload, playerOf(entry));
           break;
         case "DebugPutMonsterCardInSlot":
-          helper.executeDebugPutMonsterCardInSlotRequest(game, entry.payload, playerOf(entry));
+          await helper.executeDebugPutMonsterCardInSlotRequest(game, entry.payload, playerOf(entry));
           break;
         case "DebugGainTreasure":
           helper.executeDebugGainTreasureRequest(game, entry.payload, playerOf(entry));
@@ -301,10 +314,10 @@ export async function loadGameFromLogs(
           helper.executeDebugChangeDiceResultRequest(game, entry.payload, playerOf(entry));
           break;
         case "DebugPutRoom":
-          helper.executeDebugPutRoomRequest(game, entry.payload, playerOf(entry));
+          await helper.executeDebugPutRoomRequest(game, entry.payload, playerOf(entry));
           break;
         case "DebugRemoveCards":
-          helper.executeDebugRemoveCardsRequest(game, entry.payload, playerOf(entry));
+          await helper.executeDebugRemoveCardsRequest(game, entry.payload, playerOf(entry));
           break;
         default:
           throw replayError(`Unsupported log entry type for replay: ${(entry as HistoricEntry).type}`);

@@ -252,7 +252,10 @@ export async function playCustomSetGame(seed: number, options: CustomFuzzOptions
     // A card put into a zone while still in another (see ZoneMarker.enter) as the game was set up.
     for (const c of zoneConflicts.splice(0)) problems.push(`${c} | before the game`);
     await isolated(game, logged, async () => {
-        const initialCards = new Set(allZones(game).map(([, c]) => c));
+        // A stand-in (a monster turned into an item as it died during the setup: Peeper, a monster dealt damage by a "when
+        // this enters play" ability) is an object of the card it stands for: that card is what must stay in the game.
+        const root = (c: Card): Card => { while (c.standsFor !== undefined) c = c.standsFor; return c; };
+        const initialCards = new Set(allZones(game).map(([, c]) => root(c)));
         const bots = game.players.map(p => new Bot(game, p));
         let turn = game.turnHandler.turnId;
         /** The temporary effects before the step being run: a turn change checks those only. */

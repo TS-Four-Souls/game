@@ -93,7 +93,7 @@ describe("infinite loops", () => {
         const item = [...game.decks.treasure.cards, ...game.shop.itemsInShop].find(c => c?.slug === LOOP_ITEM)!;
         expect(room).toBeDefined();
         expect(item).toBeDefined();
-        helper.executeDebugPutRoomRequest(game, { card: room.jsonAPI, toCover: game.rooms!.activeRooms[0]!.jsonAPI }, me);
+        await helper.executeDebugPutRoomRequest(game, { card: room.jsonAPI, toCover: game.rooms!.activeRooms[0]!.jsonAPI }, me);
         helper.executeDebugGainTreasureRequest(game, { cards: [item.jsonAPI] }, me);
         // Resolving the loot step loots: the loop starts.
         let votesCast = 0;

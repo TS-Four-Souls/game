@@ -74,6 +74,19 @@ export class Effect {
     get effectTargetsSelector(): TargetsSelector[] {
         return this._targetsSelector;
     }
+    /**
+     * Where the effect's own targets start among those chosen on activation: after the cost's, each of its selectors'
+     * up to its maximum, closed by END_OF_TARGETS when it took fewer (as TargetBuilder lays them out). A sentinel after
+     * the cost's is the effect's: its first selector took fewer than its maximum ("Deal 1 damage to up to 4 monsters or
+     * players": none).
+     */
+    effectTargetsStart(targets: readonly any[]): number {
+        let index = 0;
+        for (const selector of this._paymentTargetsSelector)
+            for (let taken = 0; taken < selector.max && index < targets.length; taken++)
+                if (targets[index++] === END_OF_TARGETS) break;
+        return index;
+    }
     set effectFunction(effectFunction: EffectFunction) {
         this._effectFunction = effectFunction;
     }
@@ -292,6 +305,12 @@ class PassiveEffectHandler extends EffectHandler {
         }
     }
 }
+/**
+ * An activated ability: the ↷ ability ("tap", a loot card's when it is played), a $ ability (its index), or the ↷ ability
+ * without its cost ("tapWithoutCost"): a copy of it, which only chooses the targets of the effect (rules, Copying an
+ * Ability: no cost is paid; Copying a Loot: a cost paid to put it on the stack is not paid again).
+ */
+export type AbilityId = number | "tap" | "tapWithoutCost";
 class ActiveEffectHandler extends EffectHandler {
     protected _activeEffect: Effect | null = null;
     private _requiresDiceWillRoll: boolean = false;
@@ -341,9 +360,11 @@ class ActiveEffectHandler extends EffectHandler {
         return paidEffects;
     }
 
-    getTargetSelectors(index: number | "tap"): TargetsSelector[] {
+    getTargetSelectors(index: AbilityId): TargetsSelector[] {
         if (index === "tap")
             return this.getActiveEffect().targetsSelector || [];
+        else if (index === "tapWithoutCost")
+            return this.getActiveEffect().effectTargetsSelector;
         else
             return this._effects[index]?.targetsSelector || [];
     }
@@ -444,8 +465,8 @@ export class EffectInterface {
     /**
      * Pays the cost of a loot card written as "[Paid Effect] cost: effect", when it is played.
      * Values recorded by the payment (e.g. the number of discarded cards) are appended to the targets.
-     * Returns the targets the payment left unread: the effect's own (the cost's come first, "[Paid Effect] Destroy an
-     * item you control:\nChoose one-…"), as an item's ability reads on from its paid cost.
+     * Returns the effect's own targets (the cost's come first, "[Paid Effect] Destroy an item you control:\nChoose
+     * one-…": Effect.effectTargetsStart), with what the payment recorded, as an item's ability reads on from its paid cost.
      * Stays synchronous when the payment is synchronous.
      */
     payPlayCost(issuer: Player, targets: any[]): any[] | Promise<any[]> {
@@ -460,7 +481,7 @@ export class EffectInterface {
                 throw new GameError(`Payment denied for ${this.it.slug}, with targets: "${JSON.stringify(TargetBuilder.convertToSelectionItems(targets))}".`,
                     toSerializedTranslation("error.paymentDenied", { card: this.it.nameKey })
                 );
-            return data.unread; // "up to" targets keep where they end (END_OF_TARGETS)
+            return data.targets.slice(effect.effectTargetsStart(targets)); // "up to" targets keep where they end (END_OF_TARGETS)
         };
         const paid = effect.executePayment(data);
         return paid instanceof Promise ? paid.then(checkPayment) : checkPayment(paid);
@@ -491,7 +512,7 @@ export class EffectInterface {
         return this.activeEffects.getActiveEffect();
     }
 
-    getTargetSelectors(index: number | "tap"): TargetsSelector[] {
+    getTargetSelectors(index: AbilityId): TargetsSelector[] {
         return this.activeEffects.getTargetSelectors(index);
     }
     // Lifecycle methods for loot cards, events and curses - onPlay takes targets as parameter and returns a resolve function
@@ -527,9 +548,13 @@ export class EffectInterface {
 
     targetStillValid(
         player: Player,
-        effectId: number | "tap",
+        effectId: AbilityId,
         targets: any[]
     ): boolean {
+        if (effectId === "tapWithoutCost") {
+            const effect = this.activeEffects.getActiveEffect();
+            return effect.targetStillValid(player, targets, effect.effectTargetsSelector);
+        }
         const effect = effectId === "tap" ? this.activeEffects.getActiveEffect() : this.activeEffects.getPaidEffect(effectId);
         return effect.targetStillValid(player, targets);
     }

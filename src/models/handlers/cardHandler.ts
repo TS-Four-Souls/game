@@ -904,7 +904,10 @@ export class CardHandler {
     this.game.dispatch();
   }
   flip(entity: Entity, card: Card): void {
-    this.game.assert.gameOngoing();
+    // An effect flips a card as the game is set up too (an eternal item starting with the counters that flip it: "This
+    // starts with 3 counters." and "If this has 3+ counters, flip it."): refused once the game is over only.
+    if (this.game.turnHandler.isInitialized)
+      this.game.assert.gameOngoing();
     if (entity instanceof Player && !(this.game.getOwner(card) === entity)) {
       return;
     }
@@ -1692,13 +1695,18 @@ export class CardHandler {
         gainer.addEffect(grantedAbility);
     }
     const copied = this.copyCard(toCopy, issuer) as ItemCard;
+    // An item's abilities: on a loot card, a trinket's, not what the loot card does as it is played. The copy is made
+    // from the card's json, a loot card's for a loot card that became an item, and for an item that became a copy of one
+    // (which is no LootCard itself: its copy was a loot card played, "Each time you lose a soul, …" activated as Golden
+    // Trinket's ↷ ability, once more at each use).
+    const asTrinket = copied instanceof LootCard && !copied.trinket;
     // The abilities the item has now, not its printed ones: e.g. a loot card that became an item (Pills: "This becomes
     // an item with ..."), or a number changed till end of turn (Magic Marker).
-    if (JSON.stringify(copied.effectOutcomes) !== JSON.stringify(toCopy.effectOutcomes)) {
+    if (asTrinket || JSON.stringify(copied.effectOutcomes) !== JSON.stringify(toCopy.effectOutcomes)) {
       copied.resetEffects();
       copied.effectOutcomes = [...toCopy.effectOutcomes];
-      if (toCopy instanceof LootCard && copied instanceof LootCard)
-        copied.trinket = toCopy.trinket;
+      if (copied instanceof LootCard)
+        copied.trinket = true;
       this.attachEffectsToCard(copied, true);
     }
     copied.parentCard = gainer.slug;

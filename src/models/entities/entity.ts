@@ -111,10 +111,13 @@ export abstract class Entity {
   }
 
   heal(amount:number|"full" = "full"): void {
-    if(amount === "full")
-      this._currentHealthPoints = this._healthPoints;
-    else
-      this._currentHealthPoints = Math.min(this._currentHealthPoints + amount, this._healthPoints);
+    const most = this.mostCurrentHealthPoints;
+    this._currentHealthPoints = amount === "full" ? most : Math.min(this._currentHealthPoints + amount, most);
+  }
+
+  /** The most HP an entity can have: its HP stat, or none when that is under 0 ("-2 [hp]" on a character with 1 HP). */
+  private get mostCurrentHealthPoints(): number {
+    return Math.max(this._healthPoints, 0);
   }
 
   die(): void {
@@ -153,9 +156,7 @@ export abstract class Entity {
     this._healthPoints += amount;
     if(amount > 0)
       this._currentHealthPoints += amount;
-    if (amount < 0 && this._currentHealthPoints > this._healthPoints) {
-      this._currentHealthPoints = this._healthPoints;
-    }
+    this._currentHealthPoints = Math.min(this._currentHealthPoints, this.mostCurrentHealthPoints);
   }
   
   addAttackPoints(amount: number): void {

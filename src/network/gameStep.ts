@@ -431,8 +431,8 @@ export const enterGameStep = (
           payload,
           schemas.debugRemoveCardsRequest,
           callback,
-          (payload) => {
-            helper.executeDebugRemoveCardsRequest(room.game, payload, player);
+          async (payload) => {
+            await helper.executeDebugRemoveCardsRequest(room.game, payload, player);
             return callback({
               status: 200,
             });
@@ -521,8 +521,8 @@ export const enterGameStep = (
           payload,
           schemas.debugPutMonsterCardInSlotRequest,
           callback,
-          (payload) => {
-            helper.executeDebugPutMonsterCardInSlotRequest(
+          async (payload) => {
+            await helper.executeDebugPutMonsterCardInSlotRequest(
               room.game,
               payload,
               player,
@@ -568,8 +568,8 @@ export const enterGameStep = (
           payload,
           schemas.debugPutRoomRequest,
           callback,
-          (payload) => {
-            helper.executeDebugPutRoomRequest(
+          async (payload) => {
+            await helper.executeDebugPutRoomRequest(
               room.game,
               payload,
               player,

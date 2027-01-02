@@ -1217,8 +1217,9 @@ describe("Loot Card", () => {
         const itemToDestroy = game.shop.obtainCard("b2-blank_card") as ItemCard;
         player1.addInPlay(itemToDestroy);
 
-        // Get item from shop
-        const shopItem = game.shop.itemsInShop[0] as ItemCard;
+        // Get item from shop: a non-eternal one, the only kind it can steal (the shop is random: Keeper's Sack is eternal)
+        const shopItem = game.shop.itemsInShop.find(item => item !== undefined && !item.eternal) as ItemCard;
+        expect(shopItem).toBeDefined();
 
         const originalSelect = game.select;
         

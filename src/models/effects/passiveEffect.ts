@@ -181,15 +181,16 @@ export class Lasting {
 
     constructor(private readonly game: Game) {}
 
-    /** Listens till it ends. */
+    /** Listens till it ends (once it ended: not at all). */
     on<T extends TriggerEvent>(event: T, listener: (eventData: TriggerEventDataMap[T]) => void): this {
-        this.ends.push(this.game.emitter.on(event, listener));
+        if (!this.ended) this.ends.push(this.game.emitter.on(event, listener));
         return this;
     }
 
-    /** Undoes something as it ends. */
+    /** Undoes something as it ends (once it ended: now). */
     atEnd(undo: () => void): this {
-        this.ends.push(undo);
+        if (this.ended) undo();
+        else this.ends.push(undo);
         return this;
     }
 
@@ -910,12 +911,11 @@ export function rollAndMayChangeNextRollForThis(game: Game): SyncParsedEffect {
         effectFunction:(data: EffectData): boolean => {
             if(!(data.issuer instanceof Player))
                 throw GameError.behavior("rollAndMayChangeNextRollForThis issuer should be a player.");
-            let offEndTurn: (() => void) | null = null;
-            let offRoll: (() => void) | null = null;
-
             const savedRoll = game.rollDice(data.issuer, data.it);
+            // Till the end of the turn: the saved roll resolving after it ended ("end the turn") sets up nothing.
+            const lasting = new Lasting(game);
             const effect = (effectData: EffectData): boolean => {
-                offRoll = game.emitter.on("on:dice:being-rolled", ({ diceRoll }) => {
+                lasting.on("on:dice:being-rolled", ({ diceRoll }) => {
                     if(diceRoll.card === data.it || diceRoll.issuer !== data.issuer)
                         return; // only your own next roll uses it up
                     const effect:EffectFunction = async (effectData: EffectData): Promise<boolean> => {
@@ -931,21 +931,12 @@ export function rollAndMayChangeNextRollForThis(game: Game): SyncParsedEffect {
                         return true;
                     }
                     addPassiveEffectToStack(game, effect, data, "Choose the result of this dice roll.");
-                    offRoll!();
-                    offRoll = null;
-                    offEndTurn!();
-                    offEndTurn = null;
+                    lasting.end();
                 });
                 return true;
             };
             savedRoll.attachEffect(effect, data.it, data.targets, data.issuer);
-
-            offEndTurn = game.emitter.on("till:turn:end", ({ eventIssuer }) => {
-                offRoll?.();
-                offRoll = null;
-                offEndTurn?.();
-                offEndTurn = null;
-            });
+            lasting.tillEndOfTurn();
             return true;
         }, targetSelectors: []
     };
@@ -2669,15 +2660,14 @@ export function gainAbilitiesUntilEffect(game: Game, triggerEvent: TriggerEvent,
 
 export function copyNextNonTrinketNonAmbushLootThisTurnEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        const temp: TemporaryEffect = getTemporaryEffect(data);
-        data.issuer.addTemporaryEffect(temp);
-        const lasting = new Lasting(game).atEnd(() => data.issuer.removeTemporaryEffect(temp));
+        // "You": who it resolved for, whoever controls the card later (a delayed effect of an ability that resolved).
+        const you = data.issuer;
+        const lasting = new Lasting(game).shown(you, getTemporaryEffect(data));
 
         // Listen for the next loot event on this player
         lasting.on("on:loot:played", (eventData: OnLootPlayedData) => {
-            let { eventIssuer, card, targets } = eventData;
-            card = card;
-            if (data.issuer !== eventIssuer) return;
+            const { eventIssuer, card } = eventData;
+            if (you !== eventIssuer) return;
             if( card.trinket) return;
             if(card.effectOutcomes.includes("Ambush")) return;
             
@@ -2685,7 +2675,8 @@ export function copyNextNonTrinketNonAmbushLootThisTurnEffect(game: Game): SyncE
             const effect = async (effectData: EffectData): Promise<boolean> => {
                 if (!(effectData.issuer instanceof Player)) return false;
                 try{
-                    const newTargets = await TargetBuilder.buildTargetsOnResolve(game, eventIssuer, card, "tap");
+                    // A cost paid to play it is not paid again (rules, Copying a Loot): the effect's targets only.
+                    const newTargets = await TargetBuilder.buildTargetsOnResolve(game, eventIssuer, card, "tapWithoutCost");
                     const copy = game.cardHandler.copyCard(card, eventIssuer) as LootCard; 
                     copy.parentCard = data.it.slug;
                     copy.afterEffect = "nothing";
@@ -3805,31 +3796,14 @@ export function takeDamagePlusEffect(
 
 export function addAttackToYourNextAttackRollEffect(game: Game, amount: number): SyncEffectFunction {
     return (data: EffectData) => {
-        let offEffect: (() => void) | null = null;
-        let offEndTurn: (() => void) | null = null;
-        const temp: TemporaryEffect = getTemporaryEffect(data);
-        data.issuer.addTemporaryEffect(temp);
-        let active = true;
-        // Listen for the next damage event on this player
-        offEffect = game.emitter.on("on:attack:roll:modifier", (eventData: OnRollData) => {
-            const { eventIssuer, dice } = eventData;
-            if (data.issuer !== eventIssuer) return;
-            if(!active) return;
-            active = false;
+        // "You": who it resolved for. Used by their next attack roll this turn, its badge going with it.
+        const you = data.issuer;
+        const lasting = new Lasting(game).shown(you, getTemporaryEffect(data)).tillEndOfTurn();
+        lasting.on("on:attack:roll:modifier", ({ eventIssuer, dice }: OnRollData) => {
+            if (you !== eventIssuer) return;
             dice.additionalDamageDealt += amount;
-            offEffect?.();
-            offEffect = null;
+            lasting.end();
         });
-
-        offEndTurn = game.emitter.on("till:turn:end", (eventData: OnTurnEndData) => {
-            const { eventIssuer } = eventData;
-            data.issuer.removeTemporaryEffect(temp);
-            offEffect?.();
-            offEffect = null;
-            offEndTurn?.();
-            offEndTurn = null;
-        });
-
         return true;
     };
 }
@@ -3838,10 +3812,9 @@ export function addAttackToYourNextAttackRollEffect(game: Game, amount: number):
 // Card text: "If you would loot any number of loot cards, loot double that number instead."
 export function lootDoubleThisTurnEffect(game: Game): SyncEffectFunction {
     return (data: EffectData) => {
-        const temp: TemporaryEffect = getTemporaryEffect(data);
-        data.issuer.addTemporaryEffect(temp);
         const target = data.next;
-        const lasting = new Lasting(game).atEnd(() => data.issuer.removeTemporaryEffect(temp));
+        // Shown on who it resolved for: taken off them, whoever controls the card as it ends.
+        const lasting = new Lasting(game).shown(data.issuer, getTemporaryEffect(data));
         lasting.atEnd(onGainReplacement(game, "on:loot:would", (eventData: OnLootWouldData) => {
             if (target !== eventData.eventIssuer) return;
             addReplacement(game, eventData, data, () => {

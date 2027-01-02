@@ -16,7 +16,7 @@ describe("Cheats: removing cards", () => {
         const curse = game.obtainCard("fsp2-curse_of_impulse") as MonsterCard;
         await game.cardHandler.addCurse(player1, curse);
         expect(player1.curses).toContain(curse);
-        helper.executeDebugRemoveCardsRequest(game, { cards: [curse.jsonAPI] } as never, player1);
+        await helper.executeDebugRemoveCardsRequest(game, { cards: [curse.jsonAPI] } as never, player1);
         expect(player1.curses).not.toContain(curse);
         expect(game.decks.monster.discard).toContain(curse);
     });

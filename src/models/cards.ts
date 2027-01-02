@@ -2,7 +2,7 @@ import { type ActiveEffectEntry, type CounterType, type BonusSoulCard, type Desc
 import type { BonusSoulCardType, CardRewards, CharacterCardType, EternalCardType, FlipData, GenericCardType, InPlayCardType, LootCardType, MonsterCardType, RoomCardType, TreasureCardType } from '@/types/cardTypes';
 import { print, shuffle } from '@/utils/auxiliary';
 import { toSerializedTranslation, translationKeyFromCardSlug } from '@/utils/translation';
-import { Effect, EffectInterface, PassiveEffect } from './effects/effects';
+import { type AbilityId, Effect, EffectInterface, PassiveEffect } from './effects/effects';
 import type { Entity } from './entities/entity';
 import { Player } from './entities/player';
 import { GameError } from "@/models/GameError";
@@ -665,8 +665,10 @@ class Card {
         if (otherCard !== this)
             this._copyOf = otherCard;
         const previousParent = this instanceof ItemCard ? this.parentCard : null;
+        // The card it really is (shown as its "parent"): already a copy, it still is the card it was first, not the
+        // card it copied till now (an eternal item that became a copy of a treasure, then of another).
         if(this instanceof ItemCard)
-            this.parentCard = originalState.slug;
+            this.parentCard = previousParent ?? originalState.slug;
         // Create a new effect interface
         const currentEffectInterface = this._effectInterface;
         this._effectInterface = new EffectInterface(this);
@@ -759,8 +761,9 @@ class Card {
             if (this._tags.restoreIndefinite === restore)
                 this._tags.restoreIndefinite = undefined;
             copied = false;
+            // As it was before this copy: a copy still (of the card it copied before), or itself.
             if(this instanceof ItemCard)
-                this.parentCard = null;
+                this.parentCard = previousParent ?? null;
         };
         this.pushCopyCleaner(restoreOriginalState);
         this._tags.lastCopiedRestoreOriginalStateIndex = this._cleanup.length - 1; // Store the index of the restore function in tags for potential external access
@@ -877,7 +880,7 @@ export class ItemCard extends Card {
       this._inplayType === InplayType.UNCHARGED
     );
   }
-  getEffectTarget(effectId: number | "tap"): TargetsSelector[] {
+  getEffectTarget(effectId: AbilityId): TargetsSelector[] {
     return this._effectInterface.getTargetSelectors(effectId);
   }
   getEffectIdAndChooseOneChoiceFromSeparatorId(id: number): { effectId: number | "tap"; choice?: SerializedChooseOne[] }
@@ -926,7 +929,7 @@ export class ItemCard extends Card {
   }
   targetStillValid(
     player: Player,
-    effectId: number | "tap",
+    effectId: AbilityId,
     targets: any[]
   ): boolean {
     return this._effectInterface.targetStillValid(player, effectId, targets);

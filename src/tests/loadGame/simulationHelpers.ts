@@ -24,7 +24,7 @@ export async function sendRandomRequest(
   // FUZZ_CHEATS: probability of a cheat request instead (cheat options are on by default).
   const cheatRate = Number(process.env.FUZZ_CHEATS ?? 0);
   if (cheatRate > 0 && rng() < cheatRate) {
-    sendRandomCheat(game, me, rng, pick);
+    await sendRandomCheat(game, me, rng, pick);
     return;
   }
   const extra = rng();
@@ -109,7 +109,7 @@ export async function sendRandomRequest(
 }
 
 /** A random cheat request, through the same helpers as the socket endpoints. */
-function sendRandomCheat(game: Game, me: Player, rng: () => number, pick: <T>(array: T[]) => T): void {
+function sendRandomCheat(game: Game, me: Player, rng: () => number, pick: <T>(array: T[]) => T): Promise<void> | void {
   const card = <T>(array: T[]): T | undefined => (array.length === 0 ? undefined : pick(array));
   switch (Math.floor(rng() * 9)) {
     case 0: return helper.executeDebugLootTopRequest(game, me);
@@ -127,13 +127,13 @@ function sendRandomCheat(game: Game, me: Player, rng: () => number, pick: <T>(ar
     case 4: return helper.executeDebugGainCoinsRequest(game, { coins: 1 + Math.floor(rng() * 5) } as never, me);
     case 5: {
       const removed = card(game.playerCardsAndGameOwnedCards(me));
-      if (removed) helper.executeDebugRemoveCardsRequest(game, { cards: [removed.jsonAPI] } as never, me);
+      if (removed) return helper.executeDebugRemoveCardsRequest(game, { cards: [removed.jsonAPI] } as never, me);
       return;
     }
     case 6: {
       const monster = card(game.decks.monster.cards);
       const covers = game.encounters.nonAttackedSlots;
-      if (monster) helper.executeDebugPutMonsterCardInSlotRequest(game, { card: monster.jsonAPI, toCover: rng() < 0.3 || covers.length === 0 ? "top" : pick(covers).jsonAPI } as never, me);
+      if (monster) return helper.executeDebugPutMonsterCardInSlotRequest(game, { card: monster.jsonAPI, toCover: rng() < 0.3 || covers.length === 0 ? "top" : pick(covers).jsonAPI } as never, me);
       return;
     }
     case 7: {
@@ -144,7 +144,7 @@ function sendRandomCheat(game: Game, me: Player, rng: () => number, pick: <T>(ar
     default: {
       const room = card(game.decks.room?.cards ?? []);
       const active = game.rooms?.activeRooms ?? [];
-      if (room && active.length > 0) helper.executeDebugPutRoomRequest(game, { card: room.jsonAPI, toCover: pick(active).jsonAPI } as never, me);
+      if (room && active.length > 0) return helper.executeDebugPutRoomRequest(game, { card: room.jsonAPI, toCover: pick(active).jsonAPI } as never, me);
     }
   }
 }

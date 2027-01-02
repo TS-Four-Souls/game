@@ -314,7 +314,7 @@ export function executeDebugRemoveCardsRequest(
   game: Game,
   payload: Requests.DebugRemoveCards,
   player: Player,
-): void {
+): Promise<void> {
   game.assert.startOfGameResolved();
 if (payload.cards !== undefined) {
   const cardsToRemove = game
@@ -331,6 +331,9 @@ game.addToHistory({
   payload,
   issuer: player.id,
 });
+  // Cleanups (a covered or removed card's) may have taken elements off the stack: what waited for them goes on (the rest
+  // of the end of a turn), as after any request. Checked synchronously, refused with nothing changed: the rest is awaited.
+  return game.resolveCallbacks();
 }
 export function executeDebugGainTreasureRequest(
   game: Game,
@@ -372,7 +375,7 @@ export function executeDebugPutMonsterCardInSlotRequest(
   game: Game,
   payload: Requests.DebugPutMonsterCardInSlot,
   player: Player,
-): void {
+): Promise<void> {
   game.assert.startOfGameResolved();
   // Resolve the slot before obtainCard, which removes the card from its zone.
   const index = 
@@ -414,6 +417,9 @@ export function executeDebugPutMonsterCardInSlotRequest(
     payload,
     issuer: player.id,
   });
+  // Cleanups (a covered or removed card's) may have taken elements off the stack: what waited for them goes on (the rest
+  // of the end of a turn), as after any request. Checked synchronously, refused with nothing changed: the rest is awaited.
+  return game.resolveCallbacks();
 }
 
 export function executeDebugChangeDiceResultRequest(
@@ -438,10 +444,10 @@ export function executeDebugPutRoomRequest(
   game: Game,
   payload: Requests.DebugPutRoom,
   player: Player,
-): void {
+): Promise<void> {
   game.assert.startOfGameResolved();
   if(game.rooms === undefined)
-    return;
+    return Promise.resolve();
   // Validate the slot before obtainCard, which removes the card from its zone.
   const idx =  game.rooms.activeRooms
     .map((slot) => slot.globalId)
@@ -455,7 +461,7 @@ export function executeDebugPutRoomRequest(
   if (found) game.assert.cardMatchesDeck("room", found);
   const room = game.obtainCard(payload.card.slug, payload.card.globalId);
   if(room === undefined || room instanceof RoomCard === false)
-    return;
+    return Promise.resolve();
 
   game.addToHistory({
     type: "DebugPutRoom",
@@ -464,4 +470,7 @@ export function executeDebugPutRoomRequest(
   });
   game.rooms?.forceRoomAtSlot(idx, room);
   game.dispatch();
+  // Cleanups (a covered or removed card's) may have taken elements off the stack: what waited for them goes on (the rest
+  // of the end of a turn), as after any request. Checked synchronously, refused with nothing changed: the rest is awaited.
+  return game.resolveCallbacks();
 }

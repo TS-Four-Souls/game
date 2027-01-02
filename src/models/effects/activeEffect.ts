@@ -408,6 +408,11 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
         throw GameError.behavior(`invalid 'choose one' effect format. s=${s}$ lines=${lines}$`);
     }
     const effects: ParsedEffect[] = lines.slice(1).map(line => effectParser(line, game));
+    // Chosen as it resolves (a triggered ability, an event): each part of the option chooses its own targets as it resolves,
+    // as in any ability whose targets are chosen then. "Each time a player would roll a 2, choose one- … / Force that
+    // player to reroll it, then … steal 4¢ from a player": the trigger's roll is rerolled, then the player is chosen (the
+    // option's targets chosen all at once came first: "that player" read the player chosen to steal from).
+    const onResolve: ParsedEffect[] | undefined = selectionOnResolve ? lines.slice(1).map(line => effectParser(line, game, true)) : undefined;
     
     return {
         
@@ -430,9 +435,9 @@ export function chooseOneEffect(s: string, game: Game, selectionOnResolve: boole
             data.visualEffectBox = data.it.chooseOneOptionBox(description, lines.slice(1));
             for(let i = 0; i < effects.length; i++) {
                 if (description === lines[i+1]) {
-                    // Chosen as it resolves (a triggered ability, an event): the option's own targets are chosen now too.
-                    // Otherwise they were chosen with the option, as the ability was put on the stack.
-                    return selectionOnResolve ? selectTargetsOnResolveEffect(game, effects[i]!)(data) : effects[i]!.effectFunction(data);
+                    // Chosen as it resolves: the option's own targets are chosen now too (onResolve). Otherwise they were
+                    // chosen with the option, as the ability was put on the stack.
+                    return (onResolve ?? effects)[i]!.effectFunction(data);
                 }
             }
             console.log(lines);
@@ -640,7 +645,8 @@ export function copyTapAbilityEffect(game: Game): AsyncEffectFunction {
             throw new GameError("Effect issuer is not a player.", toSerializedTranslation("error.effectIssuerMustBePlayer"));
         let newTargets: any[];
         try{
-            newTargets = await TargetBuilder.buildTargetsOnResolve(game, player, itemToCopy, "tap");
+            // The effect's targets only: a copy pays no cost (rules, Copying an Ability).
+            newTargets = await TargetBuilder.buildTargetsOnResolve(game, player, itemToCopy, "tapWithoutCost");
         }catch(e) {
             return false;
         };
@@ -1733,9 +1739,10 @@ export function copyNonTrinketNonAmbushLootOnStackEffect(game: Game): AsyncEffec
         if( card.trinket) return false;
         if (!(data.issuer instanceof Player)) return false;
         // Rulebook (Copying a Loot): the player copying the loot controls the copy, and its targets and choices
-        // are not copied: they are decided again as the copy is put on the stack.
+        // are not copied: they are decided again as the copy is put on the stack. A cost paid to play it is not paid
+        // again: the effect's targets only.
         try{
-            const newTargets = await TargetBuilder.buildTargetsOnResolve(game, data.issuer, card, "tap");
+            const newTargets = await TargetBuilder.buildTargetsOnResolve(game, data.issuer, card, "tapWithoutCost");
             const copy = game.cardHandler.copyCard(card, data.issuer) as LootCard;
             copy.parentCard = data.it.slug;
             copy.afterEffect = "nothing";
@@ -2117,7 +2124,8 @@ export function rerollEachItemEffect(game: Game, target: "issuer" | "currentPlay
                 : target === "eachPlayer" 
                     ? game.players 
                     : [data.next] as Player[];
-        for (const player of players) {
+        // A monster controls no item ("… reroll each item you control" on a loot card that ambushed: "you" is the monster).
+        for (const player of players.filter(p => p instanceof Player)) {
             const inplayItems = player.inPlay.filter((card) => card instanceof ItemCard && !card.eternal) as ItemCard[];
             for (const card of inplayItems) {
                 game.cardHandler.reroll(card);
@@ -2164,6 +2172,11 @@ export function changeNumberInEffectTextEffect(game: Game, val: number, min: num
         let cleanTarget = (): void => {};
         const target = data.next as (ItemCard | LootCardEffect);
         if(!target || !(target instanceof ItemCard || target instanceof LootCardEffect))
+            return false;
+        // A loot no longer being played (cancelled by what resolved before: "Cancel the effect of a loot card being
+        // played, then change a number in … loot being played" with the same loot chosen twice): nothing to change.
+        // Rebuilt below in its place on the stack, it would have been put nowhere, its card lost.
+        if(target instanceof LootCardEffect && !game.stack.elements.includes(target))
             return false;
         const targetCard = target instanceof ItemCard ? target : target.card;
         const numberChoices = findEffectTextNumbers(targetCard.effectOutcomes)

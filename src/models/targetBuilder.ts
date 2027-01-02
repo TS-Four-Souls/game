@@ -10,6 +10,7 @@ import { isCardEffectOptions, isChooseOneOptions, type ChooseOneOptions } from "
 import { toSerializedTranslation } from "@/utils/translation";
 import { EffectTextNumber } from "./effectTextNumber";
 import { END_OF_TARGETS } from "./types/cardTypes";
+import type { AbilityId } from "./effects/effects";
 import { apiBox } from "@/utils/apiBox";
 
 /**
@@ -129,7 +130,7 @@ export class TargetBuilder {
      * cost's); every request sends it again first. The targets built stay in the ability's order: the cost reads its own
      * first (data.next), then "choose one" its option.
      */
-    private static optionInItsPlace(game: Game, player: Player, item: ItemCard, choices: SelectionItem[], effectId: number | "tap", throwIfNotCharged: boolean): SelectionItem[] {
+    private static optionInItsPlace(game: Game, player: Player, item: ItemCard, choices: SelectionItem[], effectId: AbilityId, throwIfNotCharged: boolean): SelectionItem[] {
         if (choices[0]?.type !== "chooseOne") return choices;
         const [option, ...rest] = choices as [SelectionItem, ...SelectionItem[]];
         for (let reached = 0; reached <= rest.length; reached++) {
@@ -164,7 +165,7 @@ export class TargetBuilder {
         player: Player,
         item: ItemCard,
         partialChoices: SelectionItem[] = [],
-        effectId: number | "tap" = "tap",
+        effectId: AbilityId = "tap",
         throwIfNotCharged: boolean = true,
         bypassAsserPendingSelection: boolean = false,
         placeOption: boolean = true
@@ -326,7 +327,7 @@ export class TargetBuilder {
         player: Player,
         item: ItemCard,
         partialChoices: SelectionItem[] = [],
-        effectId: number | "tap" = "tap",
+        effectId: AbilityId = "tap",
         throwIfNotCharged: boolean = true,
         bypassAsserPendingSelection: boolean = false
     ): TargetSelectorResponse {
@@ -533,7 +534,7 @@ export class TargetBuilder {
         player: Player,
         item: ItemCard,
         partialChoices: SelectionItem[],
-        effectId: number | "tap" = "tap"
+        effectId: AbilityId = "tap"
     ): any[] {
         const validTargets = TargetBuilder.validTargetExists(game, player, item, effectId);
         if(validTargets !== true)
@@ -623,14 +624,14 @@ export class TargetBuilder {
         game: Game,
         player: Player,
         item: ItemCard,
-        effectId: number | "tap",
+        effectId: AbilityId,
         partialTargets: any[] | undefined = undefined,
     ): Promise<any[]> {
         if(!item)
             throw new GameError(`Item not found or has no active effect.`, toSerializedTranslation("error.itemNotFoundOrNoActiveEffect"));
         if(isTrinketBeingPlayed(item))
             return [];
-        if(effectId === "tap"){
+        if(effectId === "tap" || effectId === "tapWithoutCost"){
             const activeEffect = item.getActiveEffect();
             if (!activeEffect)
                 throw new GameError(`Item ${item.name} has no active effect to copy.`, toSerializedTranslation("error.noActiveEffectToCopy", { card: item.nameKey }));
@@ -731,7 +732,7 @@ export class TargetBuilder {
         game: Game,
         player: Player,
         item: ItemCard,
-        effectId: number | "tap" = "tap",
+        effectId: AbilityId = "tap",
         visualEffectId?: number
     ): Capability {
         const remembered = TargetBuilder.remembered?.game === game && item ? TargetBuilder.remembered.walks : undefined;
@@ -775,9 +776,9 @@ export class TargetBuilder {
      * The walk asked: the player's, through that ability. A text box that is the ability's only one (not a "choose one"
      * option, chosen first) walks as the ability does without a box (walkToValidTargets): the same walk.
      */
-    private static walkKey(player: Player, item: ItemCard, effectId: number | "tap", visualEffectId: number | undefined): string {
+    private static walkKey(player: Player, item: ItemCard, effectId: AbilityId, visualEffectId: number | undefined): string {
         try {
-            if (visualEffectId !== undefined && item.isWholeAbilityBox(visualEffectId, effectId)) visualEffectId = undefined;
+            if (visualEffectId !== undefined && effectId !== "tapWithoutCost" && item.isWholeAbilityBox(visualEffectId, effectId)) visualEffectId = undefined;
         } catch {
             // No such ability: the walk answers it, as asked.
         }
@@ -788,7 +789,7 @@ export class TargetBuilder {
     private static readonly MAX_WALK_STEPS = 500;
 
     /** getNextSelector during a walk, or null when the choices so far lead nowhere (a selector refuses them). */
-    private static nextSelectorOrNull(game: Game, player: Player, item: ItemCard, targets: SelectionItem[], effectId: number | "tap"): TargetSelectorResponse | null {
+    private static nextSelectorOrNull(game: Game, player: Player, item: ItemCard, targets: SelectionItem[], effectId: AbilityId): TargetSelectorResponse | null {
         try {
             return TargetBuilder.getNextSelector(game, player, item, targets, effectId, false, true);
         } catch (error) {
@@ -801,7 +802,7 @@ export class TargetBuilder {
         game: Game,
         player: Player,
         item: ItemCard,
-        effectId: number | "tap",
+        effectId: AbilityId,
         visualEffectId?: number
     ): Capability {
         if(!item)
@@ -809,10 +810,13 @@ export class TargetBuilder {
         if(isTrinketBeingPlayed(item))
             return true;
         // The list has an entry per text box of each ability (a roll's or "choose one"'s lines): found by the ability's index.
-        const description = effectId === "tap" ? item.getActiveEffect()?.description : item.activeEffectList.find(e => e.index === effectId)?.description;
-        const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, description || "");
-        if(paiement !== true)
-            return paiement;
+        // A copy of the ability pays no cost (tapWithoutCost).
+        if (effectId !== "tapWithoutCost") {
+            const description = effectId === "tap" ? item.getActiveEffect()?.description : item.activeEffectList.find(e => e.index === effectId)?.description;
+            const paiement = TargetBuilder.verifyPaiementCanBeMade(game, player, item, description || "");
+            if(paiement !== true)
+                return paiement;
+        }
         // A box clicked on the card is a "choose one" option, chosen first: it stays chosen.
         let targets: SelectionItem[] = [];
         if (visualEffectId !== undefined) {
