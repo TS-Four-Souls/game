@@ -2617,6 +2617,7 @@ export function soulDiffDCModifierOnYourTurnEffect(game: Game): SyncEffectFuncti
 
 export function gainAbilitiesUntilEffect(game: Game, triggerEvent: TriggerEvent, targetsSelector: TargetsSelector, recharge: boolean): AsyncEffectFunction {
     return async (data: EffectData) => {
+        // Who chooses the shop item: "they" in "Choose another player. They choose a shop item. …".
         const issuer = data.issuer;
         if(data.it instanceof ItemCard === false)
             throw GameError.behavior("gainAbilitiesUntilEffect card must be an ItemCard.");
@@ -2628,20 +2629,26 @@ export function gainAbilitiesUntilEffect(game: Game, triggerEvent: TriggerEvent,
         // that item …"), it gains nothing: in the discard pile the gain would never end.
         if(!game.cardHandler.isInPlay(data.it))
             return false;
+        // "This gains …": the abilities are this card's, for its controller, whoever chose them; "your next turn" is
+        // theirs too.
+        const you = game.cardHandler.getOwner(data.it, "inplay");
+        if(!(you instanceof Player))
+            return false;
         if(targetsSelector.selector(issuer, data.it).length === 0)
             return false;
         const target = (await data.selectAndRecord(game, issuer, 1, 1, targetsSelector.selector(issuer, data.it), toSerializedTranslation("pending.cardToGainAbilities"), data.serializedCardAndBox, true)).selected[0]!;
         if(!target || !(target instanceof ItemCard)) {
             throw GameError.behavior("gainAbilitiesUntilEffect target must be a Card.");
         }
-        const copiedRef = game.cardHandler.gainAbilities(issuer, data.it, target, true); // lasts till its end point
+        const copiedRef = game.cardHandler.gainAbilities(you, data.it, target, true); // lasts till its end point
         
         if(recharge)
             game.cardHandler.recharge(data.it as ItemCard, data.it);
 
         offTrigger = game.emitter.on(triggerEvent, (eventData: any) => {
-            if (data.issuer !== eventData.eventIssuer) return;
-            // console.log("Cleaning up gainAbilitiesUntilEffect for", data.it.name);
+            // "Till end of turn": the end of this turn, whoever's turn it is (an ability activated on another player's
+            // turn); "till the start of your next turn": the start of the controller's.
+            if (triggerEvent === "on:turn:start" && you !== eventData.eventIssuer) return;
             game.cardHandler.removeGainedAbilities(copiedRef);
             offTrigger?.();
             offTrigger = null;

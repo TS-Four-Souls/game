@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { Card, ItemCard, LootCard, MonsterCard, RoomCard } from "@/models/cards";
+import type { Card, ItemCard, LootCard, MonsterCard, RoomCard, TreasureCard } from "@/models/cards";
 import type { Game } from "@/models/game";
 import type { Player } from "@/models/entities/player";
 import { DiceRoll } from "@/models/stackElement";
@@ -356,5 +356,55 @@ describe("fuzz nights 2027-01-01 and 02: a card flipped as the game is set up", 
         const mine = player1.inPlay.find(c => c.slug === "custom-night4-relic");
         expect(mine?.counters.value("normal")).toBe(3);
         expect(game.turnHandler.isInitialized).toBe(true);
+    });
+});
+
+describe("fuzz nights 2027-01-02: an item gaining the abilities of a shop item", () => {
+    // Set 1248545: "[Paid Effect] Pay 1 [hp]: Choose another player. They choose a shop item. This gains the abilities of
+    // that item till end of turn." gave the abilities to the player who chose the item, till the end of their own turn:
+    // they had Belly Button's extra loot play on their turn (a change of control and back gave it to the controller).
+    const GAIN = "this gains the abilities of that item ";
+    const belly = "b2-belly_button"; // "You may play an additional loot card on your turn."
+
+    /** Player 1 controls the custom item with the ability, a Belly Button is the shop item. */
+    async function gainer(ability: string) {
+        const { game, player1, player2 } = await twoPlayers([customCardToEngineJson("night4", custom("gainer", "eternal", undefined, [ability]))]);
+        mockGameSelections(game);
+        const item = game.obtainCard("custom-night4-gainer") as ItemCard;
+        game.cardHandler.addInPlay(player1, item);
+        game.shop.setSlots([[game.obtainCard(belly) as TreasureCard]]);
+        const gained = () => ((item.tags.copiedCards ?? []) as ItemCard[]).map(c => (c.tags.copiedFrom as ItemCard).slug);
+        const activate = async () => {
+            const built = TargetBuilder.buildRandomValidTargets(game, player1, item, "inPlay") as { index: number | "tap"; targets: unknown[] };
+            await game.actions.useCard("inPlay", player1, player1.inPlay.indexOf(item), built.targets as never[], built.index);
+            expect(await resolveQuietly(game)).toEqual([]);
+            expect(gained()).toEqual([belly]);
+        };
+        /** Ends the turn, everything resolved, till the next player's turn started. */
+        const nextTurn = async () => {
+            await game.endTurn();
+            for (let i = 0; i < 60 && !game.stack.isEmpty(); i++) await game.actions.resolveStack();
+        };
+        return { game, player1, player2, gained, activate, nextTurn };
+    }
+
+    it("chosen by another player, the abilities are still its controller's, till the end of this turn", async () => {
+        const { game, player1, player2, gained, activate, nextTurn } = await gainer(`[Paid Effect] Pay 1 [hp]:\nChoose another player. They choose a shop item. ${GAIN}till end of turn.`);
+        const plays = [player1.remainingLootPlay, player2.remainingLootPlay];
+        await activate();
+        expect([player1.remainingLootPlay, player2.remainingLootPlay]).toEqual([plays[0]! + 1, plays[1]!]);
+        await nextTurn();
+        expect(game.currentPlayer).toBe(player2);
+        expect(gained()).toEqual([]);
+    });
+
+    it("gained on another player's turn, \"till end of turn\" ends with that turn", async () => {
+        const { game, player1, player2, gained, activate, nextTurn } = await gainer(`[Paid Effect] Pay 1 [hp]:\nChoose a shop item. ${GAIN}till end of turn.`);
+        await nextTurn();
+        expect(game.currentPlayer).toBe(player2);
+        await activate();
+        await nextTurn();
+        expect(game.currentPlayer).toBe(player1);
+        expect(gained()).toEqual([]);
     });
 });
